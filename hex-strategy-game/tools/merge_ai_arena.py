@@ -20,7 +20,37 @@ def parse_args() -> argparse.Namespace:
         default="",
         help="Reproducible checkpoint provenance such as artifact:123 or run:456/file.pt",
     )
+    parser.add_argument(
+        "--experiment-record-root",
+        default="",
+        help="Experiment-record root to update after the merged manifest is written",
+    )
+    parser.add_argument("--experiment-id", default="")
+    parser.add_argument("--recorded-at", default="")
+    parser.add_argument("--arena-started-at", default="")
+    parser.add_argument("--pipeline-ended-at", default="")
+    parser.add_argument("--candidate-pipeline-elapsed-seconds", type=float)
+    parser.add_argument("--final-evaluation-elapsed-seconds", type=float)
+    parser.add_argument("--total-experiment-elapsed-seconds", type=float)
+    parser.add_argument("--raw-artifact-reference", default="")
     return parser.parse_args()
+
+
+def _validate_experiment_record_args(args: argparse.Namespace) -> None:
+    values = (
+        args.experiment_id,
+        args.recorded_at,
+        args.arena_started_at,
+        args.pipeline_ended_at,
+        args.candidate_pipeline_elapsed_seconds,
+        args.final_evaluation_elapsed_seconds,
+        args.total_experiment_elapsed_seconds,
+        args.raw_artifact_reference,
+    )
+    if not args.experiment_record_root and any(value not in ("", None) for value in values):
+        raise SystemExit("--experiment-record-root is required for Experiment record reporting")
+    if args.experiment_record_root and any(value in ("", None) for value in values):
+        raise SystemExit("all Experiment record reporting arguments are required together")
 
 
 def _new_action_counter() -> dict:
@@ -51,6 +81,7 @@ def _freeze_action_counter(counter: dict) -> dict:
 
 def main() -> int:
     args = parse_args()
+    _validate_experiment_record_args(args)
     root = Path(args.input_root)
     manifests = sorted(root.glob("**/manifest.json"))
     if not manifests:
@@ -304,6 +335,21 @@ def main() -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "manifest.json").write_text(json.dumps(merged, indent=2) + "\n")
+    if args.experiment_record_root:
+        from experiment_records import compile_merged_arena
+
+        compile_merged_arena(
+            Path(args.experiment_record_root),
+            args.experiment_id,
+            merged,
+            args.recorded_at,
+            args.arena_started_at,
+            args.pipeline_ended_at,
+            args.candidate_pipeline_elapsed_seconds,
+            args.final_evaluation_elapsed_seconds,
+            args.total_experiment_elapsed_seconds,
+            args.raw_artifact_reference,
+        )
 
     unresolved_games = [
         game["game_id"] for game in games if game["winner_agent"] == "unresolved"

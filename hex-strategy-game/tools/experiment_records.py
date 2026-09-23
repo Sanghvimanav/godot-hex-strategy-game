@@ -38,7 +38,7 @@ EXPERIMENT_ID_PATTERN = re.compile(r"^exp-[a-z0-9][a-z0-9-]*$")
 AMENDMENT_ID_PATTERN = re.compile(r"^amd-[a-z0-9][a-z0-9-]*$")
 TERMINAL_STATUSES = {"completed", "invalidated"}
 ALLOWED_TRANSITIONS = {
-    "planned": {"planned", "in_progress", "invalidated"},
+    "planned": {"planned", "in_progress", "completed", "invalidated"},
     "in_progress": {"in_progress", "completed", "invalidated"},
 }
 
@@ -510,10 +510,170 @@ def append_amendment(root: Path, experiment_id: str, amendment: dict[str, Any]) 
     rebuild(root)
 
 
+def _canonical_json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def _arena_count(values: Any, key: str) -> int:
+    mapping = _require_mapping(values, "merged Arena accounting")
+    value = mapping.get(key, 0)
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValidationError(f"merged Arena accounting {key!r} must be a non-negative integer")
+    return value
+
+
+def _append_unique_by_key(values: list[dict[str, Any]], item: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    if any(existing[key] == item[key] for existing in values):
+        return values
+    return [*values, item]
+
+
+def _arena_search_observation(arena: dict[str, Any], agent: str) -> dict[str, Any]:
+    source = _require_mapping(arena.get(f"{agent}_search"), f"merged Arena {agent}_search")
+    fields = ("decisions", "mean_decision_ms", "max_decision_ms", "simulations")
+    result: dict[str, Any] = {}
+    for field in fields:
+        value = source.get(field)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+            raise ValidationError(f"merged Arena {agent}_search.{field} must be a non-negative number")
+        result[field] = value
+    return result
+
+
+def _assert_arena_matches_frozen_conditions(record: dict[str, Any], arena: dict[str, Any]) -> None:
+    conditions = record["frozen_conditions"]
+    expected_fixture = f"{arena.get('arena_suite_version')}:{arena.get('preset')}:{arena.get('seed_base')}"
+    if conditions["rules_version"] != arena.get("rules_version"):
+        raise ValidationError("merged Arena rules_version does not match frozen_conditions")
+    if conditions["fixture_or_seed_source"] != expected_fixture:
+        raise ValidationError("merged Arena fixture/seed provenance does not match frozen_conditions")
+    challenger = conditions["challenger"]
+    if challenger["kind"] != str(arena.get("challenger_evaluator", "not_recorded")):
+        raise ValidationError("merged Arena Challenger AI kind does not match frozen_conditions")
+    if challenger["identifier"] != str(arena.get("challenger_profile", "not_recorded")):
+        raise ValidationError("merged Arena Challenger AI identifier does not match frozen_conditions")
+    if challenger["model_or_checkpoint"] != str(arena.get("checkpoint_source") or "not_recorded"):
+        raise ValidationError("merged Arena checkpoint identity does not match frozen_conditions")
+    if challenger["configuration"] != _canonical_json(arena.get("challenger_settings", {})):
+        raise ValidationError("merged Arena Challenger configuration does not match frozen_conditions")
+    handwritten = conditions["handwritten_evaluator"]
+    if handwritten["identifier"] != str(arena.get("champion_profile", "not_recorded")):
+        raise ValidationError("merged Arena Handwritten evaluator identifier does not match frozen_conditions")
+    if handwritten["configuration"] != _canonical_json(arena.get("champion_settings", {})):
+        raise ValidationError("merged Arena Handwritten evaluator configuration does not match frozen_conditions")
+
+
+def compile_merged_arena(
+    root: Path,
+    experiment_id: str,
+    arena: dict[str, Any],
+    recorded_at: str,
+    arena_started_at: str,
+    pipeline_ended_at: str,
+    candidate_pipeline_elapsed_seconds: float,
+    final_evaluation_elapsed_seconds: float,
+    total_experiment_elapsed_seconds: float,
+    raw_artifact_reference: str,
+) -> None:
+    """Normalize one merged Arena artifact into an aggregate completed Experiment record."""
+
+    record = validate_record(_load_json(_record_path(root, experiment_id)))
+    if record["status"] not in {"planned", "in_progress"}:
+        raise ValidationError("only planned or in-progress records can compile a merged Arena result")
+    _require_mapping(arena, "merged Arena artifact")
+    for field in ("arena_suite_version", "preset", "seed_base", "rules_version"):
+        if field not in arena:
+            raise ValidationError(f"merged Arena artifact is missing {field}")
+    _assert_arena_matches_frozen_conditions(record, arena)
+    counts = _require_mapping(arena.get("counts"), "merged Arena counts")
+    challenger_wins = _arena_count(counts, "challenger")
+    handwritten_wins = _arena_count(counts, "champion")
+    terminal_draws = _arena_count(counts, "draw")
+    unresolved_games = _arena_count(counts, "unresolved")
+    resolved_games = challenger_wins + handwritten_wins + terminal_draws
+    pair_counts = _require_mapping(arena.get("pair_counts", {}), "merged Arena pair_counts")
+    source_id = f"{arena['arena_suite_version']}:{arena['preset']}:{arena['seed_base']}"
+    record["status"] = "completed"
+    record["evidence_quality"] = "reproducible_raw_output"
+    record["promotion_gate"]["state"] = "diagnostic_only"
+    record["data_sources"] = _append_unique_by_key(
+        record["data_sources"], {"source_id": source_id, "role": "familiar_evaluation"}, "source_id"
+    )
+    record["raw_evidence"] = _append_unique_by_key(
+        record["raw_evidence"],
+        {"reference": _require_string(raw_artifact_reference, "raw_artifact_reference"), "description": "Merged Arena result"},
+        "reference",
+    )
+    arena_cycle = {
+        "cycle_id": f"arena-{source_id}",
+        "started_at": arena_started_at,
+        "ended_at": pipeline_ended_at,
+        "data_volume": {
+            "games": int(arena.get("games_played", 0)),
+            "matched_pairs": int(arena.get("pairs_played", 0)),
+            "generation_shards": int(arena.get("generation_shards", 0)),
+        },
+        "elapsed_seconds": final_evaluation_elapsed_seconds,
+        "diagnostics": {"resolved_games": resolved_games, "unresolved_games": unresolved_games},
+        "interim_result": "Merged Arena evaluation completed.",
+    }
+    record["pipeline"].update(
+        {
+            "ended_at": pipeline_ended_at,
+            "candidate_pipeline_elapsed_seconds": candidate_pipeline_elapsed_seconds,
+            "final_evaluation_elapsed_seconds": final_evaluation_elapsed_seconds,
+            "total_experiment_elapsed_seconds": total_experiment_elapsed_seconds,
+            "cycles": [*record["pipeline"]["cycles"], arena_cycle],
+        }
+    )
+    record["measurements"].append(
+        {
+            "measurement_id": f"arena-{source_id}",
+            "recorded_at": recorded_at,
+            "raw_metrics": {
+                "arena_metadata": {
+                    "manifest_schema_version": arena.get("manifest_schema_version"),
+                    "arena_suite_version": arena["arena_suite_version"],
+                    "preset": arena["preset"],
+                    "seed_base": arena["seed_base"],
+                    "map_profile": arena.get("map_profile", "not_recorded"),
+                },
+                "game_accounting": {
+                    "challenger_wins": challenger_wins,
+                    "handwritten_wins": handwritten_wins,
+                    "terminal_draws": terminal_draws,
+                    "unresolved_games": unresolved_games,
+                    "resolved_games": resolved_games,
+                },
+                "matched_pair_accounting": {
+                    "challenger_wins": _arena_count(pair_counts, "challenger"),
+                    "handwritten_wins": _arena_count(pair_counts, "champion"),
+                    "ties": _arena_count(pair_counts, "tie"),
+                    "unresolved_pairs": _arena_count(pair_counts, "unresolved"),
+                },
+                "matched_pair_results_by_family": arena.get("pair_family_counts", {}),
+                "termination_reasons": arena.get("termination_counts", {}),
+                "per_family_outcomes": arena.get("family_counts", {}),
+                "per_group_outcomes": arena.get("challenger_faction_counts", {}),
+                "winner_group_outcomes": arena.get("winner_faction_counts", {}),
+                "search_observations": {
+                    "handwritten": _arena_search_observation(arena, "champion"),
+                    "challenger": _arena_search_observation(arena, "challenger"),
+                },
+            },
+        }
+    )
+    record["strongest_result"] = (
+        f"{challenger_wins} Challenger AI wins, {handwritten_wins} Handwritten evaluator wins, "
+        f"and {terminal_draws} terminal draws across {resolved_games} Resolved games."
+    )
+    write_record(root, record)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for name in ("write", "validate", "amend", "rebuild"):
+    for name in ("write", "validate", "amend", "rebuild", "compile-arena"):
         subparsers.add_parser(name)
 
     write = subparsers.choices["write"]
@@ -530,6 +690,18 @@ def parse_args() -> argparse.Namespace:
 
     rebuild = subparsers.choices["rebuild"]
     rebuild.add_argument("--root", required=True, type=Path)
+
+    compile_arena = subparsers.choices["compile-arena"]
+    compile_arena.add_argument("--root", required=True, type=Path)
+    compile_arena.add_argument("--experiment-id", required=True)
+    compile_arena.add_argument("--arena", required=True, type=Path)
+    compile_arena.add_argument("--recorded-at", required=True)
+    compile_arena.add_argument("--arena-started-at", required=True)
+    compile_arena.add_argument("--pipeline-ended-at", required=True)
+    compile_arena.add_argument("--candidate-pipeline-elapsed-seconds", required=True, type=float)
+    compile_arena.add_argument("--final-evaluation-elapsed-seconds", required=True, type=float)
+    compile_arena.add_argument("--total-experiment-elapsed-seconds", required=True, type=float)
+    compile_arena.add_argument("--raw-artifact-reference", required=True)
     return parser.parse_args()
 
 
@@ -542,6 +714,19 @@ def main() -> int:
             write_record(args.root, _load_json(args.record))
         elif args.command == "amend":
             append_amendment(args.root, args.experiment_id, _load_json(args.amendment))
+        elif args.command == "compile-arena":
+            compile_merged_arena(
+                args.root,
+                args.experiment_id,
+                _load_json(args.arena),
+                args.recorded_at,
+                args.arena_started_at,
+                args.pipeline_ended_at,
+                args.candidate_pipeline_elapsed_seconds,
+                args.final_evaluation_elapsed_seconds,
+                args.total_experiment_elapsed_seconds,
+                args.raw_artifact_reference,
+            )
         else:
             rebuild(args.root)
     except ValidationError as error:

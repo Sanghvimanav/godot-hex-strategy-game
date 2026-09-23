@@ -8,6 +8,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOL = REPO_ROOT / "hex-strategy-game" / "tools" / "experiment_records.py"
+MERGE_TOOL = REPO_ROOT / "hex-strategy-game" / "tools" / "merge_ai_arena.py"
 
 
 def planned_record() -> dict:
@@ -66,6 +67,116 @@ def planned_record() -> dict:
     }
 
 
+def arena_planned_record() -> dict:
+    record = planned_record()
+    record["experiment_id"] = "exp-neural-arena-2026-09"
+    record["frozen_conditions"] = {
+        "code_revision": "git:abcdef012345",
+        "rules_version": "rules-v1",
+        "fixture_or_seed_source": "arena-v7:fast:77",
+        "challenger": {
+            "kind": "neural",
+            "identifier": "challenger-fast",
+            "model_or_checkpoint": "artifact:42/value.pt",
+            "configuration": '{"own_max_plans":2}',
+        },
+        "handwritten_evaluator": {
+            "identifier": "champion-fast",
+            "configuration": '{"own_max_plans":2}',
+        },
+        "execution": {
+            "runner_type": "github_actions",
+            "hardware": "ubuntu-cpu",
+            "worker_count": 4,
+            "decision_time_budget_ms": 30000,
+        },
+    }
+    return record
+
+
+def merged_arena_artifact() -> dict:
+    return {
+        "manifest_schema_version": 1,
+        "arena_suite_version": "arena-v7",
+        "preset": "fast",
+        "seed_base": 77,
+        "rules_version": "rules-v1",
+        "map_profile": "legacy-v1",
+        "checkpoint_source": "artifact:42/value.pt",
+        "champion_profile": "champion-fast",
+        "challenger_profile": "challenger-fast",
+        "champion_evaluator": "handwritten",
+        "challenger_evaluator": "neural",
+        "champion_settings": {"own_max_plans": 2},
+        "challenger_settings": {"own_max_plans": 2},
+        "generation_shards": 4,
+        "games_played": 4,
+        "pairs_played": 2,
+        "counts": {"challenger": 1, "champion": 1, "draw": 1, "unresolved": 1},
+        "pair_counts": {"challenger": 0, "champion": 1, "tie": 0, "unresolved": 1},
+        "family_counts": {"crossfire": {"challenger": 1, "champion": 1, "draw": 1, "unresolved": 1}},
+        "pair_family_counts": {"crossfire": {"challenger": 0, "champion": 1, "tie": 0, "unresolved": 1}},
+        "challenger_faction_counts": {
+            "terran": {"challenger": 1, "champion": 0, "draw": 1, "unresolved": 0},
+            "zerg": {"challenger": 0, "champion": 1, "draw": 0, "unresolved": 1},
+        },
+        "winner_faction_counts": {"terran": 1, "zerg": 1, "draw": 1, "unresolved": 1},
+        "termination_counts": {"elimination": 2, "draw": 1, "turn_limit": 1},
+        "champion_search": {"decisions": 8, "mean_decision_ms": 12.5, "max_decision_ms": 20, "simulations": 32},
+        "challenger_search": {"decisions": 8, "mean_decision_ms": 14.5, "max_decision_ms": 25, "simulations": 28},
+        "games": [{"game_id": "raw-game", "raw_trace": "must-not-be-embedded"}],
+    }
+
+
+def arena_shard_manifest() -> dict:
+    return {
+        "manifest_schema_version": 1,
+        "arena_suite_version": "arena-v7",
+        "preset": "fast",
+        "seed_base": 77,
+        "rules_version": "rules-v1",
+        "map_profile": "legacy-v1",
+        "champion_profile": "champion-fast",
+        "challenger_profile": "challenger-fast",
+        "champion_evaluator": "handwritten",
+        "challenger_evaluator": "neural",
+        "champion_settings": {"own_max_plans": 2},
+        "challenger_settings": {"own_max_plans": 2},
+        "preset_games": 2,
+        "preset_pairs": 1,
+        "shard_index": 0,
+        "shard_count": 1,
+        "games": [
+            {
+                "game_id": "game-1",
+                "pair_id": "pair-1",
+                "challenger_group": "terran",
+                "winner_agent": "challenger",
+                "winner_group": "terran",
+                "termination_reason": "elimination",
+                "base_scenario_id": "crossfire",
+                "turns_played": 5,
+                "max_non_progress_streak": 0,
+                "champion_search": {"elapsed_ms": 10, "decisions": 1, "simulations": 2, "max_elapsed_ms": 10},
+                "challenger_search": {"elapsed_ms": 12, "decisions": 1, "simulations": 3, "max_elapsed_ms": 12},
+            },
+            {
+                "game_id": "game-2",
+                "pair_id": "pair-1",
+                "challenger_group": "zerg",
+                "winner_agent": "challenger",
+                "winner_group": "zerg",
+                "termination_reason": "elimination",
+                "base_scenario_id": "crossfire",
+                "turns_played": 5,
+                "max_non_progress_streak": 0,
+                "champion_search": {"elapsed_ms": 11, "decisions": 1, "simulations": 2, "max_elapsed_ms": 11},
+                "challenger_search": {"elapsed_ms": 13, "decisions": 1, "simulations": 3, "max_elapsed_ms": 13},
+            },
+        ],
+    }
+
+
 class ExperimentRecordCliTests(unittest.TestCase):
     def run_tool(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -104,6 +215,174 @@ class ExperimentRecordCliTests(unittest.TestCase):
             )
             self.assertIn("# Experiment exp-neural-batch-leaves-2026-09", view)
             self.assertIn("Awaiting measured evidence.", view)
+
+    def test_compile_arena_turns_merged_artifact_into_aggregate_completed_record(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "experiment-records"
+            record = arena_planned_record()
+            record_source = self.write_input(Path(tmp), "planned.json", record)
+            arena_source = self.write_input(Path(tmp), "merged-arena.json", merged_arena_artifact())
+            self.run_tool("write", "--root", str(root), "--record", str(record_source))
+            record["status"] = "in_progress"
+            record["data_sources"] = [
+                {"source_id": "self-play-v2", "role": "self_play_training"}
+            ]
+            record["raw_evidence"] = [
+                {"reference": "artifact:98/self-play.json", "description": "Self-play training data"}
+            ]
+            record["pipeline"]["cycles"] = [
+                {
+                    "cycle_id": "cycle-training",
+                    "started_at": "2026-09-23T12:30:00Z",
+                    "ended_at": "2026-09-23T13:00:00Z",
+                    "data_volume": {"examples": 100},
+                    "elapsed_seconds": 3600,
+                    "diagnostics": {"loss": 0.5},
+                    "interim_result": "Training complete.",
+                }
+            ]
+            record_source.write_text(json.dumps(record), encoding="utf-8")
+            self.run_tool("write", "--root", str(root), "--record", str(record_source))
+
+            self.run_tool(
+                "compile-arena",
+                "--root",
+                str(root),
+                "--experiment-id",
+                record["experiment_id"],
+                "--arena",
+                str(arena_source),
+                "--recorded-at",
+                "2026-09-23T15:00:00Z",
+                "--arena-started-at",
+                "2026-09-23T13:00:00Z",
+                "--pipeline-ended-at",
+                "2026-09-23T15:00:00Z",
+                "--candidate-pipeline-elapsed-seconds",
+                "3600",
+                "--final-evaluation-elapsed-seconds",
+                "7200",
+                "--total-experiment-elapsed-seconds",
+                "10800",
+                "--raw-artifact-reference",
+                "artifact:99/merged-arena.json",
+            )
+
+            stored = json.loads(
+                (root / "records" / f"{record['experiment_id']}.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(stored["status"], "completed")
+            self.assertEqual(stored["evidence_quality"], "reproducible_raw_output")
+            self.assertEqual(stored["promotion_gate"]["state"], "diagnostic_only")
+            metrics = stored["measurements"][0]["raw_metrics"]
+            self.assertEqual(metrics["game_accounting"]["terminal_draws"], 1)
+            self.assertEqual(metrics["game_accounting"]["resolved_games"], 3)
+            self.assertEqual(metrics["matched_pair_accounting"]["handwritten_wins"], 1)
+            self.assertEqual(metrics["matched_pair_results_by_family"]["crossfire"]["champion"], 1)
+            self.assertEqual(metrics["per_group_outcomes"]["zerg"]["unresolved"], 1)
+            self.assertEqual(metrics["search_observations"]["challenger"]["simulations"], 28)
+            self.assertEqual([cycle["cycle_id"] for cycle in stored["pipeline"]["cycles"]], ["cycle-training", "arena-arena-v7:fast:77"])
+            self.assertEqual([source["source_id"] for source in stored["data_sources"]], ["self-play-v2", "arena-v7:fast:77"])
+            self.assertEqual([evidence["reference"] for evidence in stored["raw_evidence"]], ["artifact:98/self-play.json", "artifact:99/merged-arena.json"])
+            self.assertEqual(stored["raw_evidence"][-1]["reference"], "artifact:99/merged-arena.json")
+            self.assertNotIn("must-not-be-embedded", json.dumps(stored))
+            self.assertIn("Experiment exp-neural-arena-2026-09", (root / "views" / f"{record['experiment_id']}.md").read_text())
+
+    def test_compile_arena_marks_absent_optional_metadata_without_copying_raw_games(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "experiment-records"
+            record = arena_planned_record()
+            record["experiment_id"] = "exp-neural-arena-metadata-2026-09"
+            record["frozen_conditions"]["challenger"]["model_or_checkpoint"] = "not_recorded"
+            artifact = merged_arena_artifact()
+            del artifact["checkpoint_source"]
+            del artifact["map_profile"]
+            record_source = self.write_input(Path(tmp), "planned.json", record)
+            arena_source = self.write_input(Path(tmp), "merged-arena.json", artifact)
+            self.run_tool("write", "--root", str(root), "--record", str(record_source))
+
+            self.run_tool(
+                "compile-arena", "--root", str(root), "--experiment-id", record["experiment_id"],
+                "--arena", str(arena_source), "--recorded-at", "2026-09-23T15:00:00Z",
+                "--arena-started-at", "2026-09-23T13:00:00Z",
+                "--pipeline-ended-at", "2026-09-23T15:00:00Z",
+                "--candidate-pipeline-elapsed-seconds", "3600",
+                "--final-evaluation-elapsed-seconds", "7200",
+                "--total-experiment-elapsed-seconds", "10800",
+                "--raw-artifact-reference", "artifact:100/merged-arena.json",
+            )
+
+            stored = json.loads(
+                (root / "records" / f"{record['experiment_id']}.json").read_text(encoding="utf-8")
+            )
+            metadata = stored["measurements"][0]["raw_metrics"]["arena_metadata"]
+            self.assertEqual(metadata["map_profile"], "not_recorded")
+            self.assertEqual(stored["frozen_conditions"]["challenger"]["model_or_checkpoint"], "not_recorded")
+
+    def test_compile_arena_writes_deterministic_normalized_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            artifact = merged_arena_artifact()
+            reordered_artifact = {key: artifact[key] for key in reversed(artifact)}
+            roots = []
+            for index, arena in enumerate((artifact, reordered_artifact)):
+                root = Path(tmp) / f"experiment-records-{index}"
+                record_source = self.write_input(Path(tmp), f"planned-{index}.json", arena_planned_record())
+                arena_source = self.write_input(Path(tmp), f"merged-arena-{index}.json", arena)
+                self.run_tool("write", "--root", str(root), "--record", str(record_source))
+                self.run_tool(
+                    "compile-arena", "--root", str(root), "--experiment-id", "exp-neural-arena-2026-09",
+                    "--arena", str(arena_source), "--recorded-at", "2026-09-23T15:00:00Z",
+                    "--arena-started-at", "2026-09-23T13:00:00Z",
+                    "--pipeline-ended-at", "2026-09-23T15:00:00Z",
+                    "--candidate-pipeline-elapsed-seconds", "3600",
+                    "--final-evaluation-elapsed-seconds", "7200",
+                    "--total-experiment-elapsed-seconds", "10800",
+                    "--raw-artifact-reference", "artifact:99/merged-arena.json",
+                )
+                roots.append(root)
+
+            for relative_path in (
+                Path("records/exp-neural-arena-2026-09.json"),
+                Path("catalog.json"),
+                Path("views/exp-neural-arena-2026-09.md"),
+            ):
+                self.assertEqual(
+                    (roots[0] / relative_path).read_bytes(),
+                    (roots[1] / relative_path).read_bytes(),
+                )
+
+    def test_merge_arena_optionally_compiles_its_completed_experiment_record(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "experiment-records"
+            shards = Path(tmp) / "shards" / "shard-0"
+            shards.mkdir(parents=True)
+            (shards / "manifest.json").write_text(json.dumps(arena_shard_manifest()), encoding="utf-8")
+            (shards / "traces.jsonl").write_text(
+                "\n".join(json.dumps({"game_id": game_id, "history": []}) for game_id in ("game-1", "game-2")) + "\n",
+                encoding="utf-8",
+            )
+            record_source = self.write_input(Path(tmp), "planned.json", arena_planned_record())
+            self.run_tool("write", "--root", str(root), "--record", str(record_source))
+
+            subprocess.run(
+                [
+                    sys.executable, str(MERGE_TOOL), "--input-root", str(shards.parent), "--out", str(Path(tmp) / "merged"),
+                    "--checkpoint-source", "artifact:42/value.pt", "--experiment-record-root", str(root),
+                    "--experiment-id", "exp-neural-arena-2026-09", "--recorded-at", "2026-09-23T15:00:00Z",
+                    "--arena-started-at", "2026-09-23T13:00:00Z",
+                    "--pipeline-ended-at", "2026-09-23T15:00:00Z", "--candidate-pipeline-elapsed-seconds", "3600",
+                    "--final-evaluation-elapsed-seconds", "7200", "--total-experiment-elapsed-seconds", "10800",
+                    "--raw-artifact-reference", "artifact:99/merged-arena.json",
+                ],
+                cwd=REPO_ROOT,
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+
+            stored = json.loads((root / "records/exp-neural-arena-2026-09.json").read_text())
+            self.assertEqual(stored["status"], "completed")
+            self.assertEqual(stored["measurements"][0]["raw_metrics"]["game_accounting"]["resolved_games"], 2)
 
     def test_validator_rejects_missing_required_lifecycle_context(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
