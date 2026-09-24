@@ -761,6 +761,17 @@ def complete_arena(
     )
 
 
+def invalidate_experiment(root: Path, experiment_id: str, reason: str) -> None:
+    """Close an unfinished Experiment when its measured path cannot continue."""
+
+    record = validate_record(_load_json(_record_path(root, experiment_id)))
+    if record["status"] not in {"planned", "in_progress"}:
+        raise ValidationError("only planned or in-progress records can be invalidated")
+    record["status"] = "invalidated"
+    record["invalidation_reason"] = _require_string(reason, "invalidation_reason")
+    write_record(root, record)
+
+
 def _arena_search_observation(arena: dict[str, Any], agent: str) -> dict[str, Any]:
     source = _require_mapping(arena.get(f"{agent}_search"), f"merged Arena {agent}_search")
     fields = ("decisions", "mean_decision_ms", "max_decision_ms", "simulations")
@@ -1097,7 +1108,7 @@ def compile_merged_arena(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for name in ("write", "validate", "amend", "rebuild", "start", "capture-cycle", "compile-arena", "complete-arena"):
+    for name in ("write", "validate", "amend", "rebuild", "start", "capture-cycle", "compile-arena", "complete-arena", "invalidate"):
         subparsers.add_parser(name)
 
     write = subparsers.choices["write"]
@@ -1144,6 +1155,11 @@ def parse_args() -> argparse.Namespace:
     complete.add_argument("--arena-started-at", required=True)
     complete.add_argument("--pipeline-ended-at", required=True)
     complete.add_argument("--raw-artifact-reference", required=True)
+
+    invalidate = subparsers.choices["invalidate"]
+    invalidate.add_argument("--root", required=True, type=Path)
+    invalidate.add_argument("--experiment-id", required=True)
+    invalidate.add_argument("--reason", required=True)
     return parser.parse_args()
 
 
@@ -1183,6 +1199,8 @@ def main() -> int:
                 args.pipeline_ended_at,
                 args.raw_artifact_reference,
             )
+        elif args.command == "invalidate":
+            invalidate_experiment(args.root, args.experiment_id, args.reason)
         else:
             rebuild(args.root)
     except ValidationError as error:

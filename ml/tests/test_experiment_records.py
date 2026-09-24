@@ -442,6 +442,41 @@ class ExperimentRecordCliTests(unittest.TestCase):
             self.assertIn("## Pipeline chronology", view)
             self.assertIn("targeted-human-01", view)
 
+    def test_fresh_experiment_can_be_invalidated_after_capturing_a_cycle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "experiment-records"
+            record = arena_planned_record()
+            plan_source = self.write_input(Path(tmp), "experiment-plan.json", record)
+            self.run_tool("start", "--root", str(root), "--plan", str(plan_source))
+            cycle_source = self.write_input(
+                Path(tmp),
+                "self-play-cycle.json",
+                {
+                    "cycle_id": "self-play-01",
+                    "started_at": "2026-09-23T12:10:00Z",
+                    "ended_at": "2026-09-23T12:20:00Z",
+                    "data_sources": [{"source_id": "self-play-01", "role": "self_play_training"}],
+                    "data_volume": {"positions": 200},
+                    "elapsed_seconds": 600,
+                    "diagnostics": {"unique_openings": 12},
+                    "interim_result": "Collected self-play positions.",
+                    "identity": {"code_revision": "git:abcdef012345", "model_or_checkpoint": "not_applicable"},
+                    "raw_evidence": [{"reference": "artifact:1/self-play.jsonl", "description": "Self-play positions"}],
+                },
+            )
+            self.run_tool(
+                "capture-cycle", "--root", str(root), "--experiment-id", record["experiment_id"], "--cycle", str(cycle_source)
+            )
+            self.run_tool(
+                "invalidate", "--root", str(root), "--experiment-id", record["experiment_id"],
+                "--reason", "The candidate checkpoint did not meet the interim diagnostic threshold.",
+            )
+
+            stored = json.loads((root / "records" / f"{record['experiment_id']}.json").read_text(encoding="utf-8"))
+            self.assertEqual(stored["status"], "invalidated")
+            self.assertEqual(stored["pipeline"]["cycles"][0]["cycle_id"], "self-play-01")
+            self.assertIn("did not meet", stored["invalidation_reason"])
+
     def test_compile_arena_separates_promotion_eligibility_from_its_raw_result(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "experiment-records"
