@@ -33,6 +33,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--final-evaluation-elapsed-seconds", type=float)
     parser.add_argument("--total-experiment-elapsed-seconds", type=float)
     parser.add_argument("--raw-artifact-reference", default="")
+    parser.add_argument("--runner-type", default="")
+    parser.add_argument("--hardware", default="")
+    parser.add_argument("--worker-count", type=int)
+    parser.add_argument("--champion-decision-time-budget-ms", type=float)
+    parser.add_argument("--challenger-decision-time-budget-ms", type=float)
+    parser.add_argument("--unit-time-limit-ms", type=float)
     return parser.parse_args()
 
 
@@ -51,6 +57,33 @@ def _validate_experiment_record_args(args: argparse.Namespace) -> None:
         raise SystemExit("--experiment-record-root is required for Experiment record reporting")
     if args.experiment_record_root and any(value in ("", None) for value in values):
         raise SystemExit("all Experiment record reporting arguments are required together")
+
+
+def _execution_provenance(args: argparse.Namespace) -> dict | None:
+    values = (
+        args.runner_type,
+        args.hardware,
+        args.worker_count,
+        args.champion_decision_time_budget_ms,
+        args.challenger_decision_time_budget_ms,
+        args.unit_time_limit_ms,
+    )
+    if all(value in ("", None) for value in values):
+        return None
+    if any(value in ("", None) for value in values):
+        raise SystemExit("all Arena execution provenance arguments are required together")
+    if args.worker_count < 1:
+        raise SystemExit("--worker-count must be positive")
+    if any(value <= 0 for value in values[3:]):
+        raise SystemExit("Arena decision-time and unit-time limits must be positive")
+    return {
+        "runner_type": args.runner_type,
+        "hardware": args.hardware,
+        "worker_count": args.worker_count,
+        "champion_decision_time_budget_ms": args.champion_decision_time_budget_ms,
+        "challenger_decision_time_budget_ms": args.challenger_decision_time_budget_ms,
+        "unit_time_limit_ms": args.unit_time_limit_ms,
+    }
 
 
 def _new_action_counter() -> dict:
@@ -82,6 +115,7 @@ def _freeze_action_counter(counter: dict) -> dict:
 def main() -> int:
     args = parse_args()
     _validate_experiment_record_args(args)
+    execution_provenance = _execution_provenance(args)
     root = Path(args.input_root)
     manifests = sorted(root.glob("**/manifest.json"))
     if not manifests:
@@ -95,6 +129,7 @@ def main() -> int:
         "preset",
         "seed_base",
         "rules_version",
+        "code_revision",
         "map_profile",
         "champion_profile",
         "challenger_profile",
@@ -299,6 +334,7 @@ def main() -> int:
         "preset": first["preset"],
         "seed_base": first["seed_base"],
         "rules_version": first["rules_version"],
+        "code_revision": first["code_revision"],
         "map_profile": first.get("map_profile", "legacy_v1"),
         "checkpoint_source": args.checkpoint_source,
         "champion_profile": first["champion_profile"],
@@ -331,6 +367,8 @@ def main() -> int:
         "champion_search": champion_search,
         "challenger_search": challenger_search,
     }
+    if execution_provenance is not None:
+        merged["execution_provenance"] = execution_provenance
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

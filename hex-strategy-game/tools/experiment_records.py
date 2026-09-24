@@ -145,6 +145,14 @@ def _validate_pipeline(value: Any) -> dict[str, Any]:
         _require_string(item.get("interim_result"), "pipeline.cycles[].interim_result")
     if cycle_starts != sorted(cycle_starts):
         raise ValidationError("pipeline cycles must be ordered by started_at")
+    if "training_source_ids" in pipeline:
+        training_source_ids = _require_list(pipeline["training_source_ids"], "pipeline.training_source_ids")
+        seen_source_ids: set[str] = set()
+        for source_id in training_source_ids:
+            source_id = _require_string(source_id, "pipeline.training_source_ids[]")
+            if source_id in seen_source_ids:
+                raise ValidationError(f"duplicate pipeline training source_id: {source_id}")
+            seen_source_ids.add(source_id)
     return pipeline
 
 
@@ -169,6 +177,56 @@ def _validate_raw_evidence(value: Any) -> list[Any]:
         _require_string(reference.get("reference"), "raw_evidence[].reference")
         _require_string(reference.get("description"), "raw_evidence[].description")
     return evidence
+
+
+def _validate_promotion_gate(value: Any, status: str) -> dict[str, Any]:
+    promotion_gate = _require_mapping(value, "promotion_gate")
+    _require_string(promotion_gate.get("gate_version"), "promotion_gate.gate_version")
+    if promotion_gate.get("state") not in GATE_STATES:
+        raise ValidationError(f"promotion_gate.state must be one of {sorted(GATE_STATES)}")
+    snapshot = _require_mapping(promotion_gate.get("snapshot"), "promotion_gate.snapshot")
+    if not snapshot:
+        raise ValidationError("promotion_gate.snapshot must not be empty")
+    assessment = promotion_gate.get("eligibility_assessment")
+    if assessment is None:
+        return promotion_gate
+    assessment = _require_mapping(assessment, "promotion_gate.eligibility_assessment")
+    if not isinstance(assessment.get("eligible"), bool):
+        raise ValidationError("promotion_gate.eligibility_assessment.eligible must be a boolean")
+    for field in ("checks", "outcome_checks", "blocking_reasons"):
+        _require_list(assessment.get(field), f"promotion_gate.eligibility_assessment.{field}")
+    for check_group in ("checks", "outcome_checks"):
+        for check in assessment[check_group]:
+            check = _require_mapping(check, f"promotion_gate.eligibility_assessment.{check_group}[]")
+            _require_string(check.get("check_id"), f"promotion_gate.eligibility_assessment.{check_group}[].check_id")
+            if not isinstance(check.get("passed"), bool):
+                raise ValidationError(
+                    f"promotion_gate.eligibility_assessment.{check_group}[].passed must be a boolean"
+                )
+            _require_string(check.get("detail"), f"promotion_gate.eligibility_assessment.{check_group}[].detail")
+    for reason in assessment["blocking_reasons"]:
+        _require_string(reason, "promotion_gate.eligibility_assessment.blocking_reasons[]")
+    checks = assessment["checks"]
+    outcome_checks = assessment["outcome_checks"]
+    calculated_eligibility = all(check["passed"] for check in checks)
+    if assessment["eligible"] != calculated_eligibility:
+        raise ValidationError("promotion_gate.eligibility_assessment.eligible must match its integrity checks")
+    expected_reasons = [check["detail"] for check in checks if not check["passed"]]
+    if assessment["blocking_reasons"] != expected_reasons:
+        raise ValidationError("promotion_gate.eligibility_assessment.blocking_reasons must explain failed integrity checks")
+    if status == "completed":
+        if not checks or not outcome_checks:
+            raise ValidationError("completed records require Promotion gate integrity and outcome checks")
+        expected_state = (
+            "diagnostic_only"
+            if not calculated_eligibility
+            else "eligible_pass"
+            if all(check["passed"] for check in outcome_checks)
+            else "eligible_fail"
+        )
+        if promotion_gate["state"] != expected_state:
+            raise ValidationError("promotion_gate.state must match its eligibility assessment")
+    return promotion_gate
 
 
 def _validate_amendment(amendment: Any) -> None:
@@ -228,13 +286,7 @@ def validate_record(record: Any) -> dict[str, Any]:
     if evidence_quality not in EVIDENCE_QUALITIES:
         raise ValidationError(f"evidence_quality must be one of {sorted(EVIDENCE_QUALITIES)}")
 
-    promotion_gate = _require_mapping(item.get("promotion_gate"), "promotion_gate")
-    _require_string(promotion_gate.get("gate_version"), "promotion_gate.gate_version")
-    if promotion_gate.get("state") not in GATE_STATES:
-        raise ValidationError(f"promotion_gate.state must be one of {sorted(GATE_STATES)}")
-    snapshot = _require_mapping(promotion_gate.get("snapshot"), "promotion_gate.snapshot")
-    if not snapshot:
-        raise ValidationError("promotion_gate.snapshot must not be empty")
+    promotion_gate = _validate_promotion_gate(item.get("promotion_gate"), status)
 
     measurements = _require_list(item.get("measurements"), "measurements")
     measurement_ids: set[str] = set()
@@ -256,6 +308,8 @@ def validate_record(record: Any) -> dict[str, Any]:
         raise ValidationError("completed records require at least one raw evidence reference")
     if status == "completed" and promotion_gate["state"] == "not_assessed":
         raise ValidationError("completed records require an assessed promotion_gate.state")
+    if status == "completed" and "eligibility_assessment" not in promotion_gate:
+        raise ValidationError("completed records require promotion_gate.eligibility_assessment")
     if status == "completed":
         if pipeline.get("ended_at") is None:
             raise ValidationError("completed records require pipeline.ended_at")
@@ -377,6 +431,12 @@ def render_view(record: dict[str, Any]) -> str:
         json.dumps(record["frozen_conditions"], indent=2, sort_keys=True),
         "```",
         "",
+        "## Promotion gate",
+        "",
+        "```json",
+        json.dumps(record["promotion_gate"], indent=2, sort_keys=True),
+        "```",
+        "",
         "## Measurements",
         "",
         "```json",
@@ -462,6 +522,8 @@ def _validate_update(previous: dict[str, Any], replacement: dict[str, Any]) -> N
         raise ValidationError("created_at cannot change for an existing record")
     if previous["frozen_conditions"] != replacement["frozen_conditions"]:
         raise ValidationError("frozen_conditions cannot change for an existing record")
+    if previous["promotion_gate"]["snapshot"] != replacement["promotion_gate"]["snapshot"]:
+        raise ValidationError("promotion_gate.snapshot cannot change for an existing record")
     previous_measurements = previous["measurements"]
     replacement_measurements = replacement["measurements"]
     if replacement_measurements[: len(previous_measurements)] != previous_measurements:
@@ -540,27 +602,196 @@ def _arena_search_observation(arena: dict[str, Any], agent: str) -> dict[str, An
     return result
 
 
-def _assert_arena_matches_frozen_conditions(record: dict[str, Any], arena: dict[str, Any]) -> None:
+def _frozen_condition_checks(record: dict[str, Any], arena: dict[str, Any]) -> list[dict[str, Any]]:
     conditions = record["frozen_conditions"]
     expected_fixture = f"{arena.get('arena_suite_version')}:{arena.get('preset')}:{arena.get('seed_base')}"
-    if conditions["rules_version"] != arena.get("rules_version"):
-        raise ValidationError("merged Arena rules_version does not match frozen_conditions")
-    if conditions["fixture_or_seed_source"] != expected_fixture:
-        raise ValidationError("merged Arena fixture/seed provenance does not match frozen_conditions")
     challenger = conditions["challenger"]
-    if challenger["kind"] != str(arena.get("challenger_evaluator", "not_recorded")):
-        raise ValidationError("merged Arena Challenger AI kind does not match frozen_conditions")
-    if challenger["identifier"] != str(arena.get("challenger_profile", "not_recorded")):
-        raise ValidationError("merged Arena Challenger AI identifier does not match frozen_conditions")
-    if challenger["model_or_checkpoint"] != str(arena.get("checkpoint_source") or "not_recorded"):
-        raise ValidationError("merged Arena checkpoint identity does not match frozen_conditions")
-    if challenger["configuration"] != _canonical_json(arena.get("challenger_settings", {})):
-        raise ValidationError("merged Arena Challenger configuration does not match frozen_conditions")
     handwritten = conditions["handwritten_evaluator"]
-    if handwritten["identifier"] != str(arena.get("champion_profile", "not_recorded")):
-        raise ValidationError("merged Arena Handwritten evaluator identifier does not match frozen_conditions")
-    if handwritten["configuration"] != _canonical_json(arena.get("champion_settings", {})):
-        raise ValidationError("merged Arena Handwritten evaluator configuration does not match frozen_conditions")
+    observed_code_revision = arena.get("code_revision")
+    comparisons = (
+        ("matching_code_revision", observed_code_revision not in {None, "", "unknown", "not_recorded"} and conditions["code_revision"] == observed_code_revision, "Arena code revision is recorded and matches frozen conditions."),
+        ("matching_rules_version", conditions["rules_version"] == arena.get("rules_version"), "Arena rules_version matches frozen conditions."),
+        ("matching_fixture_seed", conditions["fixture_or_seed_source"] == expected_fixture, "Arena fixture and seed provenance match frozen conditions."),
+        ("matching_challenger_kind", challenger["kind"] == str(arena.get("challenger_evaluator", "not_recorded")), "Challenger AI kind matches frozen conditions."),
+        ("matching_challenger_identifier", challenger["identifier"] == str(arena.get("challenger_profile", "not_recorded")), "Challenger AI identifier matches frozen conditions."),
+        ("matching_checkpoint", challenger["model_or_checkpoint"] == str(arena.get("checkpoint_source") or "not_recorded"), "Challenger checkpoint matches frozen conditions."),
+        ("matching_challenger_configuration", challenger["configuration"] == _canonical_json(arena.get("challenger_settings", {})), "Challenger configuration matches frozen conditions."),
+        ("matching_handwritten_identifier", handwritten["identifier"] == str(arena.get("champion_profile", "not_recorded")), "Handwritten evaluator identifier matches frozen conditions."),
+        ("matching_handwritten_configuration", handwritten["configuration"] == _canonical_json(arena.get("champion_settings", {})), "Handwritten evaluator configuration matches frozen conditions."),
+    )
+    return [
+        {"check_id": check_id, "passed": passed, "detail": detail}
+        for check_id, passed, detail in comparisons
+    ]
+
+
+def _assessment_check(check_id: str, passed: bool, detail: str) -> dict[str, Any]:
+    return {"check_id": check_id, "passed": passed, "detail": detail}
+
+
+def _number(value: Any) -> float | None:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    return float(value)
+
+
+def _required_number(snapshot: dict[str, Any], key: str) -> float | None:
+    value = _number(snapshot.get(key))
+    return value if value is not None and value >= 0 else None
+
+
+def _assess_promotion_eligibility(
+    record: dict[str, Any],
+    arena: dict[str, Any],
+    resolved_games: int,
+    challenger_wins: int,
+    terminal_draws: int,
+    unresolved_games: int,
+    total_experiment_elapsed_seconds: float,
+) -> dict[str, Any]:
+    """Assess the frozen Arena facts without discarding a diagnostic result."""
+
+    snapshot = record["promotion_gate"]["snapshot"]
+    checks = _frozen_condition_checks(record, arena)
+    execution = arena.get("execution_provenance")
+    if not isinstance(execution, dict):
+        checks.append(_assessment_check("execution_provenance", False, "Arena execution provenance is missing."))
+    else:
+        frozen_execution = record["frozen_conditions"]["execution"]
+        for key, label in (("runner_type", "runner type"), ("hardware", "hardware"), ("worker_count", "worker count")):
+            observed = execution.get(key)
+            expected = frozen_execution[key]
+            checks.append(
+                _assessment_check(
+                    f"matching_{key}",
+                    observed == expected,
+                    f"Observed {label} {'matches' if observed == expected else 'does not match'} frozen conditions.",
+                )
+            )
+        for key in ("required_runner_type", "required_hardware", "required_worker_count"):
+            required = snapshot.get(key)
+            observed = execution.get(key.removeprefix("required_"))
+            checks.append(
+                _assessment_check(
+                    key,
+                    required is not None and observed == required,
+                    f"Observed {key.removeprefix('required_').replace('_', ' ')} {'matches' if required is not None and observed == required else 'does not match or is missing from'} the declared Promotion gate.",
+                )
+            )
+
+        champion_budget = _number(execution.get("champion_decision_time_budget_ms"))
+        challenger_budget = _number(execution.get("challenger_decision_time_budget_ms"))
+        frozen_budget = _number(frozen_execution["decision_time_budget_ms"])
+        checks.append(
+            _assessment_check(
+                "equal_decision_time_budgets",
+                snapshot.get("require_equal_decision_time_budgets") is True
+                and champion_budget is not None
+                and challenger_budget is not None
+                and champion_budget == challenger_budget == frozen_budget,
+                "Handwritten evaluator and Challenger AI decision-time budgets are equal and match frozen conditions.",
+            )
+        )
+        champion_max = _number(arena.get("champion_search", {}).get("max_decision_ms"))
+        challenger_max = _number(arena.get("challenger_search", {}).get("max_decision_ms"))
+        checks.append(
+            _assessment_check(
+                "observed_decision_time_limits",
+                snapshot.get("require_observed_decision_time_within_budget") is True
+                and champion_max is not None
+                and challenger_max is not None
+                and champion_budget is not None
+                and challenger_budget is not None
+                and champion_max <= champion_budget
+                and challenger_max <= challenger_budget,
+                "Observed decision times are present and do not exceed the declared budgets.",
+            )
+        )
+        unit_limit = _number(execution.get("unit_time_limit_ms"))
+        required_unit_limit = _required_number(snapshot, "required_unit_time_limit_ms")
+        checks.append(
+            _assessment_check(
+                "unit_time_limit",
+                unit_limit is not None and required_unit_limit is not None and unit_limit == required_unit_limit,
+                "Observed unit time limit matches the declared Promotion gate.",
+            )
+        )
+
+    maximum_pipeline = _required_number(snapshot, "maximum_pipeline_elapsed_seconds")
+    checks.append(
+        _assessment_check(
+            "pipeline_time_limit",
+            maximum_pipeline is not None and total_experiment_elapsed_seconds <= maximum_pipeline,
+            "Recorded Experiment duration does not exceed the declared pipeline time limit.",
+        )
+    )
+
+    games_played = _number(arena.get("games_played"))
+    counted_games = challenger_wins + _arena_count(arena.get("counts"), "champion") + terminal_draws + unresolved_games
+    checks.append(
+        _assessment_check(
+            "complete_game_coverage",
+            games_played is not None and counted_games == games_played,
+            "Merged outcome accounting covers every declared Arena game.",
+        )
+    )
+    group_outcomes = arena.get("challenger_faction_counts")
+    required_groups = snapshot.get("required_challenger_groups")
+    groups_complete = isinstance(group_outcomes, dict) and isinstance(required_groups, list) and bool(required_groups)
+    if groups_complete:
+        for group in required_groups:
+            row = group_outcomes.get(group) if isinstance(group, str) else None
+            groups_complete = isinstance(row, dict) and sum(_arena_count(row, key) for key in ("challenger", "champion", "draw", "unresolved")) > 0
+            if not groups_complete:
+                break
+    checks.append(
+        _assessment_check("complete_group_coverage", groups_complete, "Each declared Challenger AI group has Arena coverage.")
+    )
+
+    source_roles = {source["source_id"]: source["role"] for source in record["data_sources"]}
+    training_source_ids = record["pipeline"].get("training_source_ids")
+    training_lineage_declared = training_source_ids is not None
+    if training_source_ids is None:
+        training_source_ids = []
+    training_sources_known = all(source_id in source_roles for source_id in training_source_ids)
+    evaluation_in_training = [
+        source_id for source_id in training_source_ids
+        if source_roles.get(source_id) in {"familiar_evaluation", "unfamiliar_evaluation"}
+    ]
+    checks.append(
+        _assessment_check(
+            "training_data_lineage",
+            training_lineage_declared and training_sources_known and not evaluation_in_training,
+            "Training source identifiers are recorded and exclude familiar and unfamiliar evaluation sources.",
+        )
+    )
+    checks.append(
+        _assessment_check("required_raw_evidence", bool(record["raw_evidence"]), "Raw Arena evidence is linked from the Experiment record."))
+
+    integrity_passed = all(check["passed"] for check in checks)
+    blocking_reasons = [check["detail"] for check in checks if not check["passed"]]
+    resolution_rate = resolved_games / games_played if games_played else 0.0
+    challenger_resolved_win_rate = challenger_wins / resolved_games if resolved_games else 0.0
+    minimum_resolution = _required_number(snapshot, "minimum_resolution_rate")
+    minimum_win_rate = _required_number(snapshot, "minimum_challenger_resolved_win_rate")
+    outcome_checks = [
+        _assessment_check(
+            "minimum_resolution_rate",
+            minimum_resolution is not None and resolution_rate >= minimum_resolution,
+            "Resolved-game rate meets the declared Promotion gate.",
+        ),
+        _assessment_check(
+            "minimum_challenger_resolved_win_rate",
+            minimum_win_rate is not None and challenger_resolved_win_rate >= minimum_win_rate,
+            "Challenger AI Resolved-game win rate meets the declared Promotion gate.",
+        ),
+    ]
+    return {
+        "eligible": integrity_passed,
+        "checks": checks,
+        "outcome_checks": outcome_checks,
+        "blocking_reasons": blocking_reasons,
+    }
 
 
 def compile_merged_arena(
@@ -584,7 +815,6 @@ def compile_merged_arena(
     for field in ("arena_suite_version", "preset", "seed_base", "rules_version"):
         if field not in arena:
             raise ValidationError(f"merged Arena artifact is missing {field}")
-    _assert_arena_matches_frozen_conditions(record, arena)
     counts = _require_mapping(arena.get("counts"), "merged Arena counts")
     challenger_wins = _arena_count(counts, "challenger")
     handwritten_wins = _arena_count(counts, "champion")
@@ -595,7 +825,6 @@ def compile_merged_arena(
     source_id = f"{arena['arena_suite_version']}:{arena['preset']}:{arena['seed_base']}"
     record["status"] = "completed"
     record["evidence_quality"] = "reproducible_raw_output"
-    record["promotion_gate"]["state"] = "diagnostic_only"
     record["data_sources"] = _append_unique_by_key(
         record["data_sources"], {"source_id": source_id, "role": "familiar_evaluation"}, "source_id"
     )
@@ -663,6 +892,22 @@ def compile_merged_arena(
             },
         }
     )
+    assessment = _assess_promotion_eligibility(
+        record,
+        arena,
+        resolved_games,
+        challenger_wins,
+        terminal_draws,
+        unresolved_games,
+        total_experiment_elapsed_seconds,
+    )
+    record["promotion_gate"]["eligibility_assessment"] = assessment
+    if not assessment["eligible"]:
+        record["promotion_gate"]["state"] = "diagnostic_only"
+    elif all(check["passed"] for check in assessment["outcome_checks"]):
+        record["promotion_gate"]["state"] = "eligible_pass"
+    else:
+        record["promotion_gate"]["state"] = "eligible_fail"
     record["strongest_result"] = (
         f"{challenger_wins} Challenger AI wins, {handwritten_wins} Handwritten evaluator wins, "
         f"and {terminal_draws} terminal draws across {resolved_games} Resolved games."

@@ -32,6 +32,7 @@ func _run_arena() -> void:
 	var shard_count := int(args.get("shard-count", "1"))
 	var out_dir := str(args.get("out", "user://ai_arena"))
 	var rules_version := str(args.get("rules-version", "unknown"))
+	var code_revision := str(args.get("code-revision", "unknown"))
 
 	if shard_count <= 0 or shard_index < 0 or shard_index >= shard_count:
 		push_error("Invalid arena shard %d/%d" % [shard_index, shard_count])
@@ -184,6 +185,7 @@ func _run_arena() -> void:
 		"preset": preset,
 		"seed_base": seed_base,
 		"rules_version": rules_version,
+		"code_revision": code_revision,
 		"map_profile": map_profile,
 		"champion_profile": champion_profile,
 		"challenger_profile": challenger_profile,

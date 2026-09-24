@@ -91,7 +91,33 @@ def arena_planned_record() -> dict:
             "decision_time_budget_ms": 30000,
         },
     }
+    record["pipeline"]["training_source_ids"] = []
     return record
+
+
+def promotion_gate_snapshot() -> dict:
+    return {
+        "fixture": "micro-arena-v1",
+        "minimum_challenger_resolved_win_rate": 0.75,
+        "minimum_resolution_rate": 0.5,
+        "required_challenger_groups": ["terran", "zerg"],
+        "require_equal_decision_time_budgets": True,
+        "require_observed_decision_time_within_budget": True,
+        "required_runner_type": "github_actions",
+        "required_hardware": "ubuntu-cpu",
+        "required_worker_count": 4,
+        "required_unit_time_limit_ms": 30000,
+        "maximum_pipeline_elapsed_seconds": 10800,
+    }
+
+
+def diagnostic_gate_assessment() -> dict:
+    return {
+        "eligible": False,
+        "checks": [{"check_id": "legacy-diagnostic", "passed": False, "detail": "Legacy diagnostic record."}],
+        "outcome_checks": [{"check_id": "legacy-outcome", "passed": False, "detail": "Legacy diagnostic result."}],
+        "blocking_reasons": ["Legacy diagnostic record."],
+    }
 
 
 def merged_arena_artifact() -> dict:
@@ -100,6 +126,7 @@ def merged_arena_artifact() -> dict:
         "arena_suite_version": "arena-v7",
         "preset": "fast",
         "seed_base": 77,
+        "code_revision": "git:abcdef012345",
         "rules_version": "rules-v1",
         "map_profile": "legacy-v1",
         "checkpoint_source": "artifact:42/value.pt",
@@ -124,8 +151,27 @@ def merged_arena_artifact() -> dict:
         "termination_counts": {"elimination": 2, "draw": 1, "turn_limit": 1},
         "champion_search": {"decisions": 8, "mean_decision_ms": 12.5, "max_decision_ms": 20, "simulations": 32},
         "challenger_search": {"decisions": 8, "mean_decision_ms": 14.5, "max_decision_ms": 25, "simulations": 28},
+        "execution_provenance": {
+            "runner_type": "github_actions",
+            "hardware": "ubuntu-cpu",
+            "worker_count": 4,
+            "champion_decision_time_budget_ms": 30000,
+            "challenger_decision_time_budget_ms": 30000,
+            "unit_time_limit_ms": 30000,
+        },
         "games": [{"game_id": "raw-game", "raw_trace": "must-not-be-embedded"}],
     }
+
+
+def promotion_eligible_arena_artifact() -> dict:
+    artifact = merged_arena_artifact()
+    artifact["counts"] = {"challenger": 3, "champion": 0, "draw": 1, "unresolved": 0}
+    artifact["family_counts"] = {"crossfire": {"challenger": 3, "champion": 0, "draw": 1, "unresolved": 0}}
+    artifact["challenger_faction_counts"] = {
+        "terran": {"challenger": 2, "champion": 0, "draw": 0, "unresolved": 0},
+        "zerg": {"challenger": 1, "champion": 0, "draw": 1, "unresolved": 0},
+    }
+    return artifact
 
 
 def arena_shard_manifest() -> dict:
@@ -134,6 +180,7 @@ def arena_shard_manifest() -> dict:
         "arena_suite_version": "arena-v7",
         "preset": "fast",
         "seed_base": 77,
+        "code_revision": "git:abcdef012345",
         "rules_version": "rules-v1",
         "map_profile": "legacy-v1",
         "champion_profile": "champion-fast",
@@ -188,6 +235,7 @@ class ExperimentRecordCliTests(unittest.TestCase):
         )
 
     def write_input(self, directory: Path, name: str, payload: dict) -> Path:
+        directory.mkdir(parents=True, exist_ok=True)
         path = directory / name
         path.write_text(json.dumps(payload), encoding="utf-8")
         return path
@@ -288,6 +336,119 @@ class ExperimentRecordCliTests(unittest.TestCase):
             self.assertNotIn("must-not-be-embedded", json.dumps(stored))
             self.assertIn("Experiment exp-neural-arena-2026-09", (root / "views" / f"{record['experiment_id']}.md").read_text())
 
+    def test_compile_arena_separates_promotion_eligibility_from_its_raw_result(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "experiment-records"
+            record = arena_planned_record()
+            record["promotion_gate"]["snapshot"] = promotion_gate_snapshot()
+            record_source = self.write_input(Path(tmp), "planned.json", record)
+            arena_source = self.write_input(Path(tmp), "merged-arena.json", promotion_eligible_arena_artifact())
+            self.run_tool("write", "--root", str(root), "--record", str(record_source))
+
+            self.run_tool(
+                "compile-arena", "--root", str(root), "--experiment-id", record["experiment_id"],
+                "--arena", str(arena_source), "--recorded-at", "2026-09-23T15:00:00Z",
+                "--arena-started-at", "2026-09-23T13:00:00Z",
+                "--pipeline-ended-at", "2026-09-23T15:00:00Z",
+                "--candidate-pipeline-elapsed-seconds", "3600",
+                "--final-evaluation-elapsed-seconds", "7200",
+                "--total-experiment-elapsed-seconds", "10800",
+                "--raw-artifact-reference", "artifact:99/merged-arena.json",
+            )
+
+            stored = json.loads((root / "records/exp-neural-arena-2026-09.json").read_text())
+            gate = stored["promotion_gate"]
+            self.assertEqual(gate["snapshot"], promotion_gate_snapshot())
+            self.assertEqual(gate["state"], "eligible_pass")
+            self.assertTrue(gate["eligibility_assessment"]["eligible"])
+            self.assertEqual(gate["eligibility_assessment"]["blocking_reasons"], [])
+            self.assertEqual(stored["measurements"][0]["raw_metrics"]["game_accounting"]["terminal_draws"], 1)
+            view = (root / "views/exp-neural-arena-2026-09.md").read_text()
+            self.assertIn("## Promotion gate", view)
+            self.assertIn("eligibility_assessment", view)
+
+    def test_compile_arena_keeps_failed_integrity_results_diagnostic(self) -> None:
+        cases = (
+            ("unequal-budgets", lambda record, arena: arena["execution_provenance"].update({"challenger_decision_time_budget_ms": 25000}), "equal_decision_time_budgets", "10800"),
+            ("over-observed-limit", lambda record, arena: arena["challenger_search"].update({"max_decision_ms": 30001}), "observed_decision_time_limits", "10800"),
+            ("rules-mismatch", lambda record, arena: arena.update({"rules_version": "rules-v2"}), "matching_rules_version", "10800"),
+            ("code-revision-mismatch", lambda record, arena: arena.update({"code_revision": "git:changed"}), "matching_code_revision", "10800"),
+            ("missing-code-revision", lambda record, arena: arena.pop("code_revision"), "matching_code_revision", "10800"),
+            ("missing-provenance", lambda record, arena: arena.pop("execution_provenance"), "execution_provenance", "10800"),
+            ("missing-training-lineage", lambda record, arena: record["pipeline"].pop("training_source_ids"), "training_data_lineage", "10800"),
+            ("pipeline-over-budget", lambda record, arena: None, "pipeline_time_limit", "10801"),
+            ("incomplete-groups", lambda record, arena: arena["challenger_faction_counts"].pop("zerg"), "complete_group_coverage", "10800"),
+            ("evaluation-leakage", lambda record, arena: (record.update({"data_sources": [{"source_id": "arena-v7:fast:77", "role": "familiar_evaluation"}]}), record["pipeline"].update({"training_source_ids": ["arena-v7:fast:77"]})), "training_data_lineage", "10800"),
+            ("unfamiliar-evaluation-leakage", lambda record, arena: (record.update({"data_sources": [{"source_id": "held-out-v1", "role": "unfamiliar_evaluation"}]}), record["pipeline"].update({"training_source_ids": ["held-out-v1"]})), "training_data_lineage", "10800"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, mutate, expected_check, total_elapsed in cases:
+                with self.subTest(name=name):
+                    root = Path(tmp) / name / "experiment-records"
+                    record = arena_planned_record()
+                    record["experiment_id"] = f"exp-neural-arena-{name}-2026-09"
+                    record["promotion_gate"]["snapshot"] = promotion_gate_snapshot()
+                    artifact = promotion_eligible_arena_artifact()
+                    mutate(record, artifact)
+                    record_source = self.write_input(Path(tmp) / name, "planned.json", record)
+                    arena_source = self.write_input(Path(tmp) / name, "merged-arena.json", artifact)
+                    self.run_tool("write", "--root", str(root), "--record", str(record_source))
+
+                    self.run_tool(
+                        "compile-arena", "--root", str(root), "--experiment-id", record["experiment_id"],
+                        "--arena", str(arena_source), "--recorded-at", "2026-09-23T15:00:00Z",
+                        "--arena-started-at", "2026-09-23T13:00:00Z",
+                        "--pipeline-ended-at", "2026-09-23T15:00:00Z",
+                        "--candidate-pipeline-elapsed-seconds", "3600",
+                        "--final-evaluation-elapsed-seconds", "7200",
+                        "--total-experiment-elapsed-seconds", total_elapsed,
+                        "--raw-artifact-reference", f"artifact:99/{name}.json",
+                    )
+
+                    stored = json.loads((root / "records" / f"{record['experiment_id']}.json").read_text())
+                    assessment = stored["promotion_gate"]["eligibility_assessment"]
+                    self.assertEqual(stored["promotion_gate"]["state"], "diagnostic_only")
+                    self.assertFalse(assessment["eligible"])
+                    self.assertIn(expected_check, {check["check_id"] for check in assessment["checks"] if not check["passed"]})
+                    self.assertEqual(
+                        stored["measurements"][0]["raw_metrics"]["game_accounting"]["challenger_wins"],
+                        artifact["counts"]["challenger"],
+                    )
+
+    def test_compile_arena_counts_draws_but_can_fail_a_qualified_gate_on_results(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "experiment-records"
+            record = arena_planned_record()
+            record["promotion_gate"]["snapshot"] = promotion_gate_snapshot()
+            artifact = promotion_eligible_arena_artifact()
+            artifact["counts"] = {"challenger": 2, "champion": 0, "draw": 1, "unresolved": 1}
+            artifact["family_counts"] = {"crossfire": {"challenger": 2, "champion": 0, "draw": 1, "unresolved": 1}}
+            artifact["challenger_faction_counts"] = {
+                "terran": {"challenger": 2, "champion": 0, "draw": 0, "unresolved": 0},
+                "zerg": {"challenger": 0, "champion": 0, "draw": 1, "unresolved": 1},
+            }
+            record_source = self.write_input(Path(tmp), "planned.json", record)
+            arena_source = self.write_input(Path(tmp), "merged-arena.json", artifact)
+            self.run_tool("write", "--root", str(root), "--record", str(record_source))
+
+            self.run_tool(
+                "compile-arena", "--root", str(root), "--experiment-id", record["experiment_id"],
+                "--arena", str(arena_source), "--recorded-at", "2026-09-23T15:00:00Z",
+                "--arena-started-at", "2026-09-23T13:00:00Z",
+                "--pipeline-ended-at", "2026-09-23T15:00:00Z",
+                "--candidate-pipeline-elapsed-seconds", "3600",
+                "--final-evaluation-elapsed-seconds", "7200",
+                "--total-experiment-elapsed-seconds", "10800",
+                "--raw-artifact-reference", "artifact:99/merged-arena.json",
+            )
+
+            stored = json.loads((root / "records/exp-neural-arena-2026-09.json").read_text())
+            assessment = stored["promotion_gate"]["eligibility_assessment"]
+            self.assertEqual(stored["promotion_gate"]["state"], "eligible_fail")
+            self.assertTrue(assessment["eligible"])
+            self.assertEqual(stored["measurements"][0]["raw_metrics"]["game_accounting"]["terminal_draws"], 1)
+            self.assertEqual(stored["measurements"][0]["raw_metrics"]["game_accounting"]["unresolved_games"], 1)
+
     def test_compile_arena_marks_absent_optional_metadata_without_copying_raw_games(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "experiment-records"
@@ -361,7 +522,9 @@ class ExperimentRecordCliTests(unittest.TestCase):
                 "\n".join(json.dumps({"game_id": game_id, "history": []}) for game_id in ("game-1", "game-2")) + "\n",
                 encoding="utf-8",
             )
-            record_source = self.write_input(Path(tmp), "planned.json", arena_planned_record())
+            record = arena_planned_record()
+            record["promotion_gate"]["snapshot"] = promotion_gate_snapshot()
+            record_source = self.write_input(Path(tmp), "planned.json", record)
             self.run_tool("write", "--root", str(root), "--record", str(record_source))
 
             subprocess.run(
@@ -372,6 +535,9 @@ class ExperimentRecordCliTests(unittest.TestCase):
                     "--arena-started-at", "2026-09-23T13:00:00Z",
                     "--pipeline-ended-at", "2026-09-23T15:00:00Z", "--candidate-pipeline-elapsed-seconds", "3600",
                     "--final-evaluation-elapsed-seconds", "7200", "--total-experiment-elapsed-seconds", "10800",
+                    "--runner-type", "github_actions", "--hardware", "ubuntu-cpu", "--worker-count", "4",
+                    "--champion-decision-time-budget-ms", "30000", "--challenger-decision-time-budget-ms", "30000",
+                    "--unit-time-limit-ms", "30000",
                     "--raw-artifact-reference", "artifact:99/merged-arena.json",
                 ],
                 cwd=REPO_ROOT,
@@ -382,6 +548,7 @@ class ExperimentRecordCliTests(unittest.TestCase):
 
             stored = json.loads((root / "records/exp-neural-arena-2026-09.json").read_text())
             self.assertEqual(stored["status"], "completed")
+            self.assertEqual(stored["promotion_gate"]["state"], "eligible_pass")
             self.assertEqual(stored["measurements"][0]["raw_metrics"]["game_accounting"]["resolved_games"], 2)
 
     def test_validator_rejects_missing_required_lifecycle_context(self) -> None:
@@ -408,6 +575,13 @@ class ExperimentRecordCliTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("frozen_conditions", result.stderr)
             record["frozen_conditions"]["code_revision"] = "git:0123456789abcdef"
+
+            record["promotion_gate"]["snapshot"] = {"fixture": "post-hoc-gate"}
+            source.write_text(json.dumps(record), encoding="utf-8")
+            result = self.run_tool("write", "--root", str(root), "--record", str(source), check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("promotion_gate.snapshot", result.stderr)
+            record["promotion_gate"]["snapshot"] = {"fixture": "micro-arena-v1"}
 
             record["next_decision"] = "Collect the candidate-pipeline timing metadata."
             source.write_text(json.dumps(record), encoding="utf-8")
@@ -437,6 +611,7 @@ class ExperimentRecordCliTests(unittest.TestCase):
                 {"reference": "artifact:123/arena.json", "description": "Merged Arena result"}
             ]
             record["promotion_gate"]["state"] = "diagnostic_only"
+            record["promotion_gate"]["eligibility_assessment"] = diagnostic_gate_assessment()
             record["pipeline"].update(
                 {
                     "ended_at": "2026-09-23T15:00:00Z",
@@ -484,6 +659,7 @@ class ExperimentRecordCliTests(unittest.TestCase):
                 {"reference": "artifact:123/arena.json", "description": "Merged Arena result"}
             ]
             record["promotion_gate"]["state"] = "diagnostic_only"
+            record["promotion_gate"]["eligibility_assessment"] = diagnostic_gate_assessment()
             record["pipeline"].update(
                 {
                     "ended_at": "2026-09-23T15:00:00Z",
@@ -669,6 +845,19 @@ class ExperimentRecordCliTests(unittest.TestCase):
             result = self.run_tool("validate", "--record", str(source), check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("promotion_gate.state", result.stderr)
+
+            completed["promotion_gate"]["state"] = "diagnostic_only"
+            source.write_text(json.dumps(completed), encoding="utf-8")
+            result = self.run_tool("validate", "--record", str(source), check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("eligibility_assessment", result.stderr)
+
+            completed["promotion_gate"]["eligibility_assessment"] = diagnostic_gate_assessment()
+            completed["promotion_gate"]["state"] = "eligible_pass"
+            source.write_text(json.dumps(completed), encoding="utf-8")
+            result = self.run_tool("validate", "--record", str(source), check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("must match", result.stderr)
 
             completed["promotion_gate"]["state"] = "diagnostic_only"
             source.write_text(json.dumps(completed), encoding="utf-8")

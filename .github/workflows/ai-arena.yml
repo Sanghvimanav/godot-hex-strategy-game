@@ -283,6 +283,7 @@ jobs:
             --champion-evaluator="${CHAMPION_EVALUATOR}" \
             --challenger-evaluator="${CHALLENGER_EVALUATOR}" \
             --rules-version="${GITHUB_SHA}" \
+            --code-revision="git:${GITHUB_SHA}" \
             --out="${GITHUB_WORKSPACE}/artifacts/arena" \
             --shard-index="${{ matrix.shard }}" \
             --shard-count="${SHARD_COUNT}"
@@ -400,6 +401,7 @@ jobs:
             --champion-evaluator="${CHAMPION_EVALUATOR}" \
             --challenger-evaluator="${CHALLENGER_EVALUATOR}" \
             --rules-version="${GITHUB_SHA}" \
+            --code-revision="git:${GITHUB_SHA}" \
             --out="${GITHUB_WORKSPACE}/artifacts/arena" \
             --shard-index="${{ matrix.shard }}" \
             --shard-count="${SHARD_COUNT}"
