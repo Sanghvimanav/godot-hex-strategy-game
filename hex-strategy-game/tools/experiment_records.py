@@ -143,6 +143,16 @@ def _validate_pipeline(value: Any) -> dict[str, Any]:
         )
         _require_mapping(item.get("diagnostics"), "pipeline.cycles[].diagnostics")
         _require_string(item.get("interim_result"), "pipeline.cycles[].interim_result")
+        if "source_ids" in item:
+            source_ids = _require_list(item["source_ids"], "pipeline.cycles[].source_ids")
+            for source_id in source_ids:
+                _require_string(source_id, "pipeline.cycles[].source_ids[]")
+        if "identity" in item:
+            identity = _require_mapping(item["identity"], "pipeline.cycles[].identity")
+            for field in ("code_revision", "model_or_checkpoint"):
+                _require_string(identity.get(field), f"pipeline.cycles[].identity.{field}")
+        if "raw_artifact_references" in item:
+            _validate_raw_evidence(item["raw_artifact_references"])
     if cycle_starts != sorted(cycle_starts):
         raise ValidationError("pipeline cycles must be ordered by started_at")
     if "training_source_ids" in pipeline:
@@ -402,6 +412,14 @@ def catalog_entry(record: dict[str, Any]) -> dict[str, Any]:
         "evidence_quality": record["evidence_quality"],
         "strongest_result": _effective_value(record, "strongest_result"),
         "next_decision": _effective_value(record, "next_decision"),
+        "chronology": [
+            {
+                "cycle_id": cycle["cycle_id"],
+                "started_at": cycle["started_at"],
+                "ended_at": cycle["ended_at"],
+            }
+            for cycle in record["pipeline"]["cycles"]
+        ],
     }
 
 
@@ -441,6 +459,12 @@ def render_view(record: dict[str, Any]) -> str:
         "",
         "```json",
         json.dumps(record["measurements"], indent=2, sort_keys=True),
+        "```",
+        "",
+        "## Pipeline chronology",
+        "",
+        "```json",
+        json.dumps(record["pipeline"], indent=2, sort_keys=True),
         "```",
         "",
         "## Interpretation",
@@ -588,6 +612,153 @@ def _append_unique_by_key(values: list[dict[str, Any]], item: dict[str, Any], ke
     if any(existing[key] == item[key] for existing in values):
         return values
     return [*values, item]
+
+
+def _append_data_sources(record: dict[str, Any], sources: list[dict[str, Any]]) -> None:
+    """Add source-role facts without allowing a source to change its role."""
+
+    existing_roles = {source["source_id"]: source["role"] for source in record["data_sources"]}
+    for source in sources:
+        source_id = source["source_id"]
+        role = source["role"]
+        if source_id in existing_roles:
+            if existing_roles[source_id] != role:
+                raise ValidationError(f"data source {source_id!r} cannot change role")
+            continue
+        record["data_sources"].append({"source_id": source_id, "role": role})
+        existing_roles[source_id] = role
+
+
+def _capture_cycle_input(value: Any) -> dict[str, Any]:
+    """Validate the runner-owned facts that make a pipeline cycle meaningful."""
+
+    cycle = _require_mapping(value, "cycle capture")
+    for field in ("cycle_id", "started_at", "ended_at", "interim_result"):
+        _require_string(cycle.get(field), f"cycle capture.{field}")
+    started_at = _parse_timestamp(cycle["started_at"], "cycle capture.started_at")
+    ended_at = _parse_timestamp(cycle["ended_at"], "cycle capture.ended_at")
+    if ended_at < started_at:
+        raise ValidationError("cycle capture.ended_at cannot precede started_at")
+    data_sources = _require_list(cycle.get("data_sources", []), "cycle capture.data_sources")
+    for source in data_sources:
+        source = _require_mapping(source, "cycle capture.data_sources[]")
+        _require_string(source.get("source_id"), "cycle capture.data_sources[].source_id")
+        if source.get("role") not in SOURCE_ROLES:
+            raise ValidationError(f"cycle capture.data_sources[].role must be one of {sorted(SOURCE_ROLES)}")
+    source_ids = _require_list(cycle.get("source_ids", []), "cycle capture.source_ids")
+    for source_id in source_ids:
+        _require_string(source_id, "cycle capture.source_ids[]")
+    if not data_sources and not source_ids:
+        raise ValidationError("cycle capture requires data_sources or source_ids")
+    _require_mapping(cycle.get("data_volume"), "cycle capture.data_volume")
+    _require_non_negative_number_or_null(cycle.get("elapsed_seconds"), "cycle capture.elapsed_seconds")
+    if cycle.get("elapsed_seconds") is None:
+        raise ValidationError("cycle capture.elapsed_seconds must be recorded")
+    _require_mapping(cycle.get("diagnostics"), "cycle capture.diagnostics")
+    identity = _require_mapping(cycle.get("identity"), "cycle capture.identity")
+    for field in ("code_revision", "model_or_checkpoint"):
+        _require_string(identity.get(field), f"cycle capture.identity.{field}")
+    evidence = _require_list(cycle.get("raw_evidence"), "cycle capture.raw_evidence")
+    if not evidence:
+        raise ValidationError("cycle capture.raw_evidence must not be empty")
+    _validate_raw_evidence(evidence)
+    return cycle
+
+
+def start_experiment(root: Path, plan: dict[str, Any]) -> None:
+    """Durably create a planned Experiment before its runner captures facts."""
+
+    plan = validate_record(plan)
+    if plan["status"] != "planned":
+        raise ValidationError("fresh Experiment plans must start with status 'planned'")
+    if _record_path(root, plan["experiment_id"]).exists():
+        raise ValidationError(f"Experiment record already exists: {plan['experiment_id']}")
+    write_record(root, plan)
+
+
+def capture_cycle(root: Path, experiment_id: str, value: dict[str, Any]) -> None:
+    """Append one measured generation, training, or interim-evaluation cycle."""
+
+    record = validate_record(_load_json(_record_path(root, experiment_id)))
+    if record["status"] not in {"planned", "in_progress"}:
+        raise ValidationError("only planned or in-progress records can capture a pipeline cycle")
+    cycle = _capture_cycle_input(value)
+    if cycle["cycle_id"] in {existing["cycle_id"] for existing in record["pipeline"]["cycles"]}:
+        raise ValidationError(f"duplicate pipeline cycle_id: {cycle['cycle_id']}")
+    captured_sources = list(cycle.get("data_sources", []))
+    _append_data_sources(record, captured_sources)
+    source_roles = {source["source_id"]: source["role"] for source in record["data_sources"]}
+    declared_source_ids = list(cycle.get("source_ids", []))
+    source_ids = [*declared_source_ids, *[source["source_id"] for source in captured_sources]]
+    if len(source_ids) != len(set(source_ids)):
+        raise ValidationError("cycle capture.source_ids must not repeat a data source")
+    for source_id in source_ids:
+        if source_id not in source_roles:
+            raise ValidationError(f"cycle capture references unknown data source: {source_id}")
+
+    training_source_ids = list(record["pipeline"].get("training_source_ids", []))
+    for source_id in source_ids:
+        if source_roles[source_id] in {"self_play_training", "targeted_human_example"}:
+            if source_id not in training_source_ids:
+                training_source_ids.append(source_id)
+        elif declared_source_ids:
+            raise ValidationError("cycle capture.source_ids may only name training data sources")
+
+    record["status"] = "in_progress"
+    record["pipeline"]["training_source_ids"] = training_source_ids
+    record["pipeline"]["cycles"].append(
+        {
+            "cycle_id": cycle["cycle_id"],
+            "started_at": cycle["started_at"],
+            "ended_at": cycle["ended_at"],
+            "source_ids": source_ids,
+            "data_volume": cycle["data_volume"],
+            "elapsed_seconds": cycle["elapsed_seconds"],
+            "diagnostics": cycle["diagnostics"],
+            "interim_result": cycle["interim_result"],
+            "identity": cycle["identity"],
+            "raw_artifact_references": cycle["raw_evidence"],
+        }
+    )
+    for evidence in cycle["raw_evidence"]:
+        record["raw_evidence"] = _append_unique_by_key(record["raw_evidence"], evidence, "reference")
+    write_record(root, record)
+
+
+def complete_arena(
+    root: Path,
+    experiment_id: str,
+    arena: dict[str, Any],
+    recorded_at: str,
+    arena_started_at: str,
+    pipeline_ended_at: str,
+    raw_artifact_reference: str,
+) -> None:
+    """Close a fresh Experiment using runner-derived timings rather than transcription."""
+
+    record = validate_record(_load_json(_record_path(root, experiment_id)))
+    started_at = _parse_timestamp(record["pipeline"]["started_at"], "pipeline.started_at")
+    arena_started = _parse_timestamp(arena_started_at, "arena_started_at")
+    ended_at = _parse_timestamp(pipeline_ended_at, "pipeline_ended_at")
+    if arena_started < started_at or ended_at < arena_started:
+        raise ValidationError("Arena timestamps must fall within the Experiment chronology")
+    candidate_pipeline_elapsed_seconds = sum(
+        cycle["elapsed_seconds"] for cycle in record["pipeline"]["cycles"]
+    )
+    final_evaluation_elapsed_seconds = (ended_at - arena_started).total_seconds()
+    total_experiment_elapsed_seconds = (ended_at - started_at).total_seconds()
+    compile_merged_arena(
+        root,
+        experiment_id,
+        arena,
+        recorded_at,
+        arena_started_at,
+        pipeline_ended_at,
+        candidate_pipeline_elapsed_seconds,
+        final_evaluation_elapsed_seconds,
+        total_experiment_elapsed_seconds,
+        raw_artifact_reference,
+    )
 
 
 def _arena_search_observation(arena: dict[str, Any], agent: str) -> dict[str, Any]:
@@ -837,6 +1008,7 @@ def compile_merged_arena(
         "cycle_id": f"arena-{source_id}",
         "started_at": arena_started_at,
         "ended_at": pipeline_ended_at,
+        "source_ids": [source_id],
         "data_volume": {
             "games": int(arena.get("games_played", 0)),
             "matched_pairs": int(arena.get("pairs_played", 0)),
@@ -845,6 +1017,13 @@ def compile_merged_arena(
         "elapsed_seconds": final_evaluation_elapsed_seconds,
         "diagnostics": {"resolved_games": resolved_games, "unresolved_games": unresolved_games},
         "interim_result": "Merged Arena evaluation completed.",
+        "identity": {
+            "code_revision": str(arena.get("code_revision") or "not_recorded"),
+            "model_or_checkpoint": str(arena.get("checkpoint_source") or "not_recorded"),
+        },
+        "raw_artifact_references": [
+            {"reference": raw_artifact_reference, "description": "Merged Arena result"}
+        ],
     }
     record["pipeline"].update(
         {
@@ -918,7 +1097,7 @@ def compile_merged_arena(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for name in ("write", "validate", "amend", "rebuild", "compile-arena"):
+    for name in ("write", "validate", "amend", "rebuild", "start", "capture-cycle", "compile-arena", "complete-arena"):
         subparsers.add_parser(name)
 
     write = subparsers.choices["write"]
@@ -936,6 +1115,15 @@ def parse_args() -> argparse.Namespace:
     rebuild = subparsers.choices["rebuild"]
     rebuild.add_argument("--root", required=True, type=Path)
 
+    start = subparsers.choices["start"]
+    start.add_argument("--root", required=True, type=Path)
+    start.add_argument("--plan", required=True, type=Path)
+
+    capture = subparsers.choices["capture-cycle"]
+    capture.add_argument("--root", required=True, type=Path)
+    capture.add_argument("--experiment-id", required=True)
+    capture.add_argument("--cycle", required=True, type=Path)
+
     compile_arena = subparsers.choices["compile-arena"]
     compile_arena.add_argument("--root", required=True, type=Path)
     compile_arena.add_argument("--experiment-id", required=True)
@@ -947,6 +1135,15 @@ def parse_args() -> argparse.Namespace:
     compile_arena.add_argument("--final-evaluation-elapsed-seconds", required=True, type=float)
     compile_arena.add_argument("--total-experiment-elapsed-seconds", required=True, type=float)
     compile_arena.add_argument("--raw-artifact-reference", required=True)
+
+    complete = subparsers.choices["complete-arena"]
+    complete.add_argument("--root", required=True, type=Path)
+    complete.add_argument("--experiment-id", required=True)
+    complete.add_argument("--arena", required=True, type=Path)
+    complete.add_argument("--recorded-at", required=True)
+    complete.add_argument("--arena-started-at", required=True)
+    complete.add_argument("--pipeline-ended-at", required=True)
+    complete.add_argument("--raw-artifact-reference", required=True)
     return parser.parse_args()
 
 
@@ -959,6 +1156,10 @@ def main() -> int:
             write_record(args.root, _load_json(args.record))
         elif args.command == "amend":
             append_amendment(args.root, args.experiment_id, _load_json(args.amendment))
+        elif args.command == "start":
+            start_experiment(args.root, _load_json(args.plan))
+        elif args.command == "capture-cycle":
+            capture_cycle(args.root, args.experiment_id, _load_json(args.cycle))
         elif args.command == "compile-arena":
             compile_merged_arena(
                 args.root,
@@ -970,6 +1171,16 @@ def main() -> int:
                 args.candidate_pipeline_elapsed_seconds,
                 args.final_evaluation_elapsed_seconds,
                 args.total_experiment_elapsed_seconds,
+                args.raw_artifact_reference,
+            )
+        elif args.command == "complete-arena":
+            complete_arena(
+                args.root,
+                args.experiment_id,
+                _load_json(args.arena),
+                args.recorded_at,
+                args.arena_started_at,
+                args.pipeline_ended_at,
                 args.raw_artifact_reference,
             )
         else:

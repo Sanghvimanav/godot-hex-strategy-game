@@ -336,6 +336,112 @@ class ExperimentRecordCliTests(unittest.TestCase):
             self.assertNotIn("must-not-be-embedded", json.dumps(stored))
             self.assertIn("Experiment exp-neural-arena-2026-09", (root / "views" / f"{record['experiment_id']}.md").read_text())
 
+    def test_fresh_experiment_automatically_accumulates_cycles_before_arena_completion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "experiment-records"
+            record = arena_planned_record()
+            plan_source = self.write_input(Path(tmp), "experiment-plan.json", record)
+            self.run_tool("start", "--root", str(root), "--plan", str(plan_source))
+            started = json.loads((root / "records" / f"{record['experiment_id']}.json").read_text(encoding="utf-8"))
+            self.assertEqual(started["status"], "planned")
+            self.assertEqual(started["hypothesis"], record["hypothesis"])
+            self.assertEqual(started["frozen_conditions"]["challenger"], record["frozen_conditions"]["challenger"])
+            self.assertEqual(started["promotion_gate"]["snapshot"], record["promotion_gate"]["snapshot"])
+
+            cycle_inputs = [
+                {
+                    "cycle_id": "self-play-01",
+                    "started_at": "2026-09-23T12:10:00Z",
+                    "ended_at": "2026-09-23T12:20:00Z",
+                    "data_sources": [{"source_id": "self-play-01", "role": "self_play_training"}],
+                    "data_volume": {"positions": 200},
+                    "elapsed_seconds": 600,
+                    "diagnostics": {"unique_openings": 12},
+                    "interim_result": "Collected self-play positions.",
+                    "identity": {"code_revision": "git:abcdef012345", "model_or_checkpoint": "not_applicable"},
+                    "raw_evidence": [{"reference": "artifact:1/self-play.jsonl", "description": "Self-play positions"}],
+                },
+                {
+                    "cycle_id": "targeted-human-01",
+                    "started_at": "2026-09-23T12:20:00Z",
+                    "ended_at": "2026-09-23T12:30:00Z",
+                    "data_sources": [{"source_id": "human-01", "role": "targeted_human_example"}],
+                    "data_volume": {"positions": 20},
+                    "elapsed_seconds": 600,
+                    "diagnostics": {"reviewed_examples": 20},
+                    "interim_result": "Captured targeted human examples.",
+                    "identity": {"code_revision": "git:abcdef012345", "model_or_checkpoint": "not_applicable"},
+                    "raw_evidence": [{"reference": "artifact:2/human.jsonl", "description": "Targeted human examples"}],
+                },
+                {
+                    "cycle_id": "training-01",
+                    "started_at": "2026-09-23T12:30:00Z",
+                    "ended_at": "2026-09-23T13:00:00Z",
+                    "source_ids": ["self-play-01", "human-01"],
+                    "data_volume": {"examples": 220, "epochs": 3},
+                    "elapsed_seconds": 1800,
+                    "diagnostics": {"validation_loss": 0.25},
+                    "interim_result": "Trained candidate checkpoint.",
+                    "identity": {"code_revision": "git:abcdef012345", "model_or_checkpoint": "artifact:3/value.pt"},
+                    "raw_evidence": [{"reference": "artifact:3/training.json", "description": "Training metrics"}],
+                },
+                {
+                    "cycle_id": "interim-evaluation-01",
+                    "started_at": "2026-09-23T13:00:00Z",
+                    "ended_at": "2026-09-23T13:10:00Z",
+                    "data_sources": [{"source_id": "interim-suite", "role": "familiar_evaluation"}],
+                    "data_volume": {"games": 4},
+                    "elapsed_seconds": 600,
+                    "diagnostics": {"challenger_wins": 3},
+                    "interim_result": "Candidate advanced to final Arena evaluation.",
+                    "identity": {"code_revision": "git:abcdef012345", "model_or_checkpoint": "artifact:3/value.pt"},
+                    "raw_evidence": [{"reference": "artifact:4/interim.json", "description": "Interim evaluation"}],
+                },
+            ]
+            for index, cycle in enumerate(cycle_inputs):
+                cycle_source = self.write_input(Path(tmp), f"cycle-{index}.json", cycle)
+                result = self.run_tool(
+                    "capture-cycle", "--root", str(root), "--experiment-id", record["experiment_id"], "--cycle", str(cycle_source), check=False
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+            arena_source = self.write_input(Path(tmp), "merged-arena.json", merged_arena_artifact())
+            self.run_tool(
+                "complete-arena",
+                "--root", str(root),
+                "--experiment-id", record["experiment_id"],
+                "--arena", str(arena_source),
+                "--recorded-at", "2026-09-23T13:30:00Z",
+                "--arena-started-at", "2026-09-23T13:10:00Z",
+                "--pipeline-ended-at", "2026-09-23T13:30:00Z",
+                "--raw-artifact-reference", "artifact:5/merged-arena.json",
+            )
+
+            stored = json.loads((root / "records" / f"{record['experiment_id']}.json").read_text(encoding="utf-8"))
+            self.assertEqual(stored["status"], "completed")
+            self.assertEqual(stored["pipeline"]["candidate_pipeline_elapsed_seconds"], 3600)
+            self.assertEqual(stored["pipeline"]["final_evaluation_elapsed_seconds"], 1200)
+            self.assertEqual(stored["pipeline"]["total_experiment_elapsed_seconds"], 5400)
+            self.assertEqual(
+                [cycle["cycle_id"] for cycle in stored["pipeline"]["cycles"]],
+                ["self-play-01", "targeted-human-01", "training-01", "interim-evaluation-01", "arena-arena-v7:fast:77"],
+            )
+            self.assertEqual(stored["pipeline"]["training_source_ids"], ["self-play-01", "human-01"])
+            self.assertEqual(stored["pipeline"]["cycles"][2]["identity"]["model_or_checkpoint"], "artifact:3/value.pt")
+            self.assertEqual(stored["pipeline"]["cycles"][1]["raw_artifact_references"][0]["reference"], "artifact:2/human.jsonl")
+            self.assertEqual(
+                [source["role"] for source in stored["data_sources"]],
+                ["self_play_training", "targeted_human_example", "familiar_evaluation", "familiar_evaluation"],
+            )
+            self.assertIn(stored["promotion_gate"]["state"], {"diagnostic_only", "eligible_pass", "eligible_fail"})
+            catalog = json.loads((root / "catalog.json").read_text(encoding="utf-8"))["records"][0]
+            self.assertEqual(catalog["next_decision"], record["next_decision"])
+            self.assertEqual(catalog["chronology"][0]["cycle_id"], "self-play-01")
+            self.assertEqual(catalog["chronology"][-1]["cycle_id"], "arena-arena-v7:fast:77")
+            view = (root / "views" / f"{record['experiment_id']}.md").read_text(encoding="utf-8")
+            self.assertIn("## Pipeline chronology", view)
+            self.assertIn("targeted-human-01", view)
+
     def test_compile_arena_separates_promotion_eligibility_from_its_raw_result(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "experiment-records"
