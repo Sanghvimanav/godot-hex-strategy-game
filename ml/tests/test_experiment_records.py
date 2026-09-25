@@ -590,6 +590,28 @@ class ExperimentRecordCliTests(unittest.TestCase):
             self.assertEqual(stored["measurements"][0]["raw_metrics"]["game_accounting"]["terminal_draws"], 1)
             self.assertEqual(stored["measurements"][0]["raw_metrics"]["game_accounting"]["unresolved_games"], 1)
 
+    def test_compile_arena_rejects_a_training_source_that_collides_with_its_evaluation_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "experiment-records"
+            record = arena_planned_record()
+            record["data_sources"] = [{"source_id": "arena-v7:fast:77", "role": "self_play_training"}]
+            record["pipeline"]["training_source_ids"] = ["arena-v7:fast:77"]
+            record_source = self.write_input(Path(tmp), "planned.json", record)
+            arena_source = self.write_input(Path(tmp), "merged-arena.json", merged_arena_artifact())
+            self.run_tool("start", "--root", str(root), "--plan", str(record_source))
+
+            result = self.run_tool(
+                "compile-arena", "--root", str(root), "--experiment-id", record["experiment_id"],
+                "--arena", str(arena_source), "--recorded-at", "2026-09-23T15:00:00Z",
+                "--arena-started-at", "2026-09-23T13:00:00Z", "--pipeline-ended-at", "2026-09-23T15:00:00Z",
+                "--candidate-pipeline-elapsed-seconds", "3600", "--final-evaluation-elapsed-seconds", "7200",
+                "--total-experiment-elapsed-seconds", "10800", "--raw-artifact-reference", "artifact:99/merged-arena.json",
+                check=False,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("cannot change role", result.stderr)
+
     def test_compile_arena_marks_absent_optional_metadata_without_copying_raw_games(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "experiment-records"

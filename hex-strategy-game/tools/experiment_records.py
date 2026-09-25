@@ -1007,8 +1007,8 @@ def compile_merged_arena(
     source_id = f"{arena['arena_suite_version']}:{arena['preset']}:{arena['seed_base']}"
     record["status"] = "completed"
     record["evidence_quality"] = "reproducible_raw_output"
-    record["data_sources"] = _append_unique_by_key(
-        record["data_sources"], {"source_id": source_id, "role": "familiar_evaluation"}, "source_id"
+    _append_data_sources(
+        record, [{"source_id": source_id, "role": "familiar_evaluation"}]
     )
     record["raw_evidence"] = _append_unique_by_key(
         record["raw_evidence"],
