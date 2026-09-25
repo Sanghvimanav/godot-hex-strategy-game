@@ -33,6 +33,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--final-evaluation-elapsed-seconds", type=float)
     parser.add_argument("--total-experiment-elapsed-seconds", type=float)
     parser.add_argument("--raw-artifact-reference", default="")
+    parser.add_argument(
+        "--complete-experiment",
+        action="store_true",
+        help="derive elapsed times from the Experiment record and close it after the Arena merge",
+    )
     parser.add_argument("--runner-type", default="")
     parser.add_argument("--hardware", default="")
     parser.add_argument("--worker-count", type=int)
@@ -43,20 +48,31 @@ def parse_args() -> argparse.Namespace:
 
 
 def _validate_experiment_record_args(args: argparse.Namespace) -> None:
-    values = (
+    context_values = (
         args.experiment_id,
         args.recorded_at,
         args.arena_started_at,
         args.pipeline_ended_at,
+        args.raw_artifact_reference,
+    )
+    elapsed_values = (
         args.candidate_pipeline_elapsed_seconds,
         args.final_evaluation_elapsed_seconds,
         args.total_experiment_elapsed_seconds,
-        args.raw_artifact_reference,
     )
-    if not args.experiment_record_root and any(value not in ("", None) for value in values):
+    if not args.experiment_record_root and (
+        args.complete_experiment or any(value not in ("", None) for value in (*context_values, *elapsed_values))
+    ):
         raise SystemExit("--experiment-record-root is required for Experiment record reporting")
-    if args.experiment_record_root and any(value in ("", None) for value in values):
-        raise SystemExit("all Experiment record reporting arguments are required together")
+    if not args.experiment_record_root:
+        return
+    if any(value in ("", None) for value in context_values):
+        raise SystemExit("all Experiment record context arguments are required together")
+    if args.complete_experiment:
+        if any(value is not None for value in elapsed_values):
+            raise SystemExit("--complete-experiment derives elapsed times; do not provide elapsed-time arguments")
+    elif any(value is None for value in elapsed_values):
+        raise SystemExit("all Experiment record elapsed-time arguments are required together")
 
 
 def _execution_provenance(args: argparse.Namespace) -> dict | None:
@@ -374,20 +390,31 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     (out / "manifest.json").write_text(json.dumps(merged, indent=2) + "\n")
     if args.experiment_record_root:
-        from experiment_records import compile_merged_arena
+        from experiment_records import complete_arena, compile_merged_arena
 
-        compile_merged_arena(
-            Path(args.experiment_record_root),
-            args.experiment_id,
-            merged,
-            args.recorded_at,
-            args.arena_started_at,
-            args.pipeline_ended_at,
-            args.candidate_pipeline_elapsed_seconds,
-            args.final_evaluation_elapsed_seconds,
-            args.total_experiment_elapsed_seconds,
-            args.raw_artifact_reference,
-        )
+        if args.complete_experiment:
+            complete_arena(
+                Path(args.experiment_record_root),
+                args.experiment_id,
+                merged,
+                args.recorded_at,
+                args.arena_started_at,
+                args.pipeline_ended_at,
+                args.raw_artifact_reference,
+            )
+        else:
+            compile_merged_arena(
+                Path(args.experiment_record_root),
+                args.experiment_id,
+                merged,
+                args.recorded_at,
+                args.arena_started_at,
+                args.pipeline_ended_at,
+                args.candidate_pipeline_elapsed_seconds,
+                args.final_evaluation_elapsed_seconds,
+                args.total_experiment_elapsed_seconds,
+                args.raw_artifact_reference,
+            )
 
     unresolved_games = [
         game["game_id"] for game in games if game["winner_agent"] == "unresolved"

@@ -692,6 +692,53 @@ class ExperimentRecordCliTests(unittest.TestCase):
             self.assertEqual(stored["promotion_gate"]["state"], "eligible_pass")
             self.assertEqual(stored["measurements"][0]["raw_metrics"]["game_accounting"]["resolved_games"], 2)
 
+    def test_merge_arena_derives_lifecycle_timings_when_closing_a_fresh_record(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "experiment-records"
+            record = arena_planned_record()
+            record["promotion_gate"]["snapshot"] = promotion_gate_snapshot()
+            plan_source = self.write_input(Path(tmp), "planned.json", record)
+            self.run_tool("start", "--root", str(root), "--plan", str(plan_source))
+            cycle_source = self.write_input(
+                Path(tmp),
+                "training-cycle.json",
+                {
+                    "cycle_id": "training-01", "started_at": "2026-09-23T12:10:00Z", "ended_at": "2026-09-23T13:10:00Z",
+                    "data_sources": [{"source_id": "self-play-01", "role": "self_play_training"}],
+                    "data_volume": {"examples": 200, "epochs": 3}, "elapsed_seconds": 3600,
+                    "diagnostics": {"validation_loss": 0.25}, "interim_result": "Trained candidate checkpoint.",
+                    "identity": {"code_revision": "git:abcdef012345", "model_or_checkpoint": "artifact:42/value.pt"},
+                    "raw_evidence": [{"reference": "artifact:3/training.json", "description": "Training metrics"}],
+                },
+            )
+            self.run_tool("capture-cycle", "--root", str(root), "--experiment-id", record["experiment_id"], "--cycle", str(cycle_source))
+            shards = Path(tmp) / "shards" / "shard-0"
+            shards.mkdir(parents=True)
+            (shards / "manifest.json").write_text(json.dumps(arena_shard_manifest()), encoding="utf-8")
+            (shards / "traces.jsonl").write_text(
+                "\n".join(json.dumps({"game_id": game_id, "history": []}) for game_id in ("game-1", "game-2")) + "\n",
+                encoding="utf-8",
+            )
+            completed = subprocess.run(
+                [
+                    sys.executable, str(MERGE_TOOL), "--input-root", str(shards.parent), "--out", str(Path(tmp) / "merged"),
+                    "--checkpoint-source", "artifact:42/value.pt", "--experiment-record-root", str(root),
+                    "--experiment-id", record["experiment_id"], "--recorded-at", "2026-09-23T13:40:00Z",
+                    "--arena-started-at", "2026-09-23T13:10:00Z", "--pipeline-ended-at", "2026-09-23T13:40:00Z",
+                    "--raw-artifact-reference", "artifact:4/merged-arena.json", "--complete-experiment",
+                    "--runner-type", "github_actions", "--hardware", "ubuntu-cpu", "--worker-count", "4",
+                    "--champion-decision-time-budget-ms", "30000", "--challenger-decision-time-budget-ms", "30000",
+                    "--unit-time-limit-ms", "30000",
+                ],
+                cwd=REPO_ROOT, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            stored = json.loads((root / "records/exp-neural-arena-2026-09.json").read_text())
+            self.assertEqual(stored["status"], "completed")
+            self.assertEqual(stored["pipeline"]["candidate_pipeline_elapsed_seconds"], 3600)
+            self.assertEqual(stored["pipeline"]["final_evaluation_elapsed_seconds"], 1800)
+            self.assertEqual(stored["pipeline"]["total_experiment_elapsed_seconds"], 6000)
+
     def test_validator_rejects_missing_required_lifecycle_context(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             invalid = planned_record()
