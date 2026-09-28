@@ -1034,6 +1034,222 @@ class ExperimentRecordCliTests(unittest.TestCase):
             catalog = json.loads((Path(tmp) / "records" / "catalog.json").read_text(encoding="utf-8"))
             self.assertEqual(catalog["records"][0]["status"], "invalidated")
 
+    def test_bind_arena_run_persists_one_matching_immutable_workflow_attempt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "experiment-records"
+            record = arena_planned_record()
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            record["frozen_conditions"]["code_revision"] = f"git:{commit_sha}"
+            source = self.write_input(Path(tmp), "planned.json", record)
+            self.run_tool("start", "--root", str(root), "--plan", str(source))
+
+            self.run_tool(
+                "bind-arena-run",
+                "--root",
+                str(root),
+                "--experiment-id",
+                record["experiment_id"],
+                "--source-run-id",
+                "123456789",
+                "--source-run-attempt",
+                "2",
+                "--commit-sha",
+                commit_sha,
+            )
+
+            stored = json.loads(
+                (root / "records" / f"{record['experiment_id']}.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(stored["status"], "in_progress")
+            self.assertEqual(
+                stored["run_binding"],
+                {
+                    "workflow_name": "AI Arena",
+                    "source_run_id": 123456789,
+                    "source_run_attempt": 2,
+                    "commit_sha": commit_sha,
+                },
+            )
+            self.assertIn("Run binding", (root / "views" / f"{record['experiment_id']}.md").read_text())
+
+    def test_bind_arena_run_rejects_a_malformed_or_wrong_revision_binding(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "experiment-records"
+            record = arena_planned_record()
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            record["frozen_conditions"]["code_revision"] = f"git:{commit_sha}"
+            source = self.write_input(Path(tmp), "planned.json", record)
+            self.run_tool("start", "--root", str(root), "--plan", str(source))
+
+            malformed = self.run_tool(
+                "bind-arena-run",
+                "--root",
+                str(root),
+                "--experiment-id",
+                record["experiment_id"],
+                "--source-run-id",
+                "0",
+                "--source-run-attempt",
+                "1",
+                "--commit-sha",
+                commit_sha,
+                check=False,
+            )
+            self.assertNotEqual(malformed.returncode, 0)
+            self.assertIn("source_run_id", malformed.stderr)
+
+            contradictory = self.run_tool(
+                "bind-arena-run",
+                "--root",
+                str(root),
+                "--experiment-id",
+                record["experiment_id"],
+                "--source-run-id",
+                "123456789",
+                "--source-run-attempt",
+                "1",
+                "--commit-sha",
+                "0123456789abcdef0123456789abcdef01234567",
+                check=False,
+            )
+            self.assertNotEqual(contradictory.returncode, 0)
+            self.assertIn("frozen_conditions.code_revision", contradictory.stderr)
+
+    def test_validate_arena_receipt_rejects_a_binding_that_does_not_match_its_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "experiment-records"
+            record = arena_planned_record()
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            record["frozen_conditions"]["code_revision"] = f"git:{commit_sha}"
+            source = self.write_input(Path(tmp), "planned.json", record)
+            self.run_tool("start", "--root", str(root), "--plan", str(source))
+            self.run_tool(
+                "bind-arena-run",
+                "--root",
+                str(root),
+                "--experiment-id",
+                record["experiment_id"],
+                "--source-run-id",
+                "123456789",
+                "--source-run-attempt",
+                "2",
+                "--commit-sha",
+                commit_sha,
+            )
+            receipt = {
+                "receipt_schema_version": 1,
+                "experiment": {
+                    "tracking_state": "planned",
+                    "experiment_id": record["experiment_id"],
+                },
+                "source_run_id": 123456789,
+                "source_run_attempt": 2,
+                "commit_sha": commit_sha,
+                "merged_artifact_name": "ai-arena-fast-4x4-17",
+            }
+            receipt_source = self.write_input(Path(tmp), "receipt.json", receipt)
+            self.run_tool(
+                "validate-arena-receipt",
+                "--receipt",
+                str(receipt_source),
+                "--root",
+                str(root),
+                "--experiment-id",
+                record["experiment_id"],
+            )
+
+            receipt["source_run_attempt"] = 3
+            receipt_source.write_text(json.dumps(receipt), encoding="utf-8")
+            mismatch = self.run_tool(
+                "validate-arena-receipt",
+                "--receipt",
+                str(receipt_source),
+                "--root",
+                str(root),
+                "--experiment-id",
+                record["experiment_id"],
+                check=False,
+            )
+            self.assertNotEqual(mismatch.returncode, 0)
+            self.assertIn("run_binding", mismatch.stderr)
+
+    def test_binding_must_start_from_planned_and_receipts_require_an_active_record(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "experiment-records"
+            record = arena_planned_record()
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            record["frozen_conditions"]["code_revision"] = f"git:{commit_sha}"
+            source = self.write_input(Path(tmp), "planned.json", record)
+            self.run_tool("start", "--root", str(root), "--plan", str(source))
+
+            record["status"] = "in_progress"
+            source.write_text(json.dumps(record), encoding="utf-8")
+            self.run_tool("write", "--root", str(root), "--record", str(source))
+            late_binding = self.run_tool(
+                "bind-arena-run",
+                "--root",
+                str(root),
+                "--experiment-id",
+                record["experiment_id"],
+                "--source-run-id",
+                "123456789",
+                "--source-run-attempt",
+                "2",
+                "--commit-sha",
+                commit_sha,
+                check=False,
+            )
+            self.assertNotEqual(late_binding.returncode, 0)
+            self.assertIn("planned records", late_binding.stderr)
+
+            active_root = Path(tmp) / "active-experiment-records"
+            record["status"] = "planned"
+            source.write_text(json.dumps(record), encoding="utf-8")
+            self.run_tool("start", "--root", str(active_root), "--plan", str(source))
+            self.run_tool(
+                "bind-arena-run",
+                "--root",
+                str(active_root),
+                "--experiment-id",
+                record["experiment_id"],
+                "--source-run-id",
+                "123456789",
+                "--source-run-attempt",
+                "2",
+                "--commit-sha",
+                commit_sha,
+            )
+            receipt = {
+                "receipt_schema_version": 1,
+                "experiment": {"tracking_state": "planned", "experiment_id": record["experiment_id"]},
+                "source_run_id": 123456789,
+                "source_run_attempt": 2,
+                "commit_sha": commit_sha,
+                "merged_artifact_name": "ai-arena-fast-4x4-17",
+            }
+            receipt_source = self.write_input(Path(tmp), "receipt.json", receipt)
+            self.run_tool(
+                "invalidate",
+                "--root",
+                str(active_root),
+                "--experiment-id",
+                record["experiment_id"],
+                "--reason",
+                "The manual Arena attempt failed before evidence was produced.",
+            )
+            inactive = self.run_tool(
+                "validate-arena-receipt",
+                "--receipt",
+                str(receipt_source),
+                "--root",
+                str(active_root),
+                "--experiment-id",
+                record["experiment_id"],
+                check=False,
+            )
+            self.assertNotEqual(inactive.returncode, 0)
+            self.assertIn("in-progress", inactive.stderr)
+
     def test_completed_record_requires_gate_verdict_and_finished_pipeline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             completed = planned_record()

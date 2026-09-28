@@ -36,6 +36,7 @@ SOURCE_ROLES = {
 AUTHOR_TYPES = {"human", "agent"}
 EXPERIMENT_ID_PATTERN = re.compile(r"^exp-[a-z0-9][a-z0-9-]*$")
 AMENDMENT_ID_PATTERN = re.compile(r"^amd-[a-z0-9][a-z0-9-]*$")
+COMMIT_SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 TERMINAL_STATUSES = {"completed", "invalidated"}
 ALLOWED_TRANSITIONS = {
     "planned": {"planned", "in_progress", "completed", "invalidated"},
@@ -104,6 +105,53 @@ def _validate_frozen_conditions(value: Any) -> None:
         raise ValidationError(
             "frozen_conditions.execution.decision_time_budget_ms must be a positive number"
         )
+
+
+def _validate_run_binding(value: Any, frozen_conditions: dict[str, Any]) -> dict[str, Any]:
+    """Validate the one immutable AI Arena Workflow attempt for a plan."""
+
+    binding = _require_mapping(value, "run_binding")
+    if binding.get("workflow_name") != "AI Arena":
+        raise ValidationError("run_binding.workflow_name must be 'AI Arena'")
+    for field in ("source_run_id", "source_run_attempt"):
+        number = binding.get(field)
+        if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+            raise ValidationError(f"run_binding.{field} must be a positive integer")
+    commit_sha = _require_string(binding.get("commit_sha"), "run_binding.commit_sha")
+    if not COMMIT_SHA_PATTERN.fullmatch(commit_sha):
+        raise ValidationError("run_binding.commit_sha must be a lowercase 40-character Git commit SHA")
+    if frozen_conditions["code_revision"] != f"git:{commit_sha}":
+        raise ValidationError("run_binding.commit_sha must match frozen_conditions.code_revision")
+    return binding
+
+
+def validate_arena_receipt(value: Any) -> dict[str, Any]:
+    """Validate the compact handoff artifact emitted by a manual AI Arena run."""
+
+    receipt = _require_mapping(value, "lifecycle receipt")
+    if receipt.get("receipt_schema_version") != 1:
+        raise ValidationError("lifecycle receipt.receipt_schema_version must be 1")
+    experiment = _require_mapping(receipt.get("experiment"), "lifecycle receipt.experiment")
+    tracking_state = experiment.get("tracking_state")
+    experiment_id = experiment.get("experiment_id")
+    if tracking_state == "planned":
+        experiment_id = _require_string(experiment_id, "lifecycle receipt.experiment.experiment_id")
+        if not EXPERIMENT_ID_PATTERN.fullmatch(experiment_id):
+            raise ValidationError("lifecycle receipt.experiment.experiment_id must be a valid Experiment ID")
+    elif tracking_state == "untracked":
+        if experiment_id is not None:
+            raise ValidationError("untracked lifecycle receipts must set experiment_id to null")
+    else:
+        raise ValidationError("lifecycle receipt.experiment.tracking_state must be 'planned' or 'untracked'")
+    for field in ("source_run_id", "source_run_attempt"):
+        number = receipt.get(field)
+        if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+            raise ValidationError(f"lifecycle receipt.{field} must be a positive integer")
+    commit_sha = _require_string(receipt.get("commit_sha"), "lifecycle receipt.commit_sha")
+    if not COMMIT_SHA_PATTERN.fullmatch(commit_sha):
+        raise ValidationError("lifecycle receipt.commit_sha must be a lowercase 40-character Git commit SHA")
+    _require_string(receipt.get("merged_artifact_name"), "lifecycle receipt.merged_artifact_name")
+    return receipt
 
 
 def _validate_pipeline(value: Any) -> dict[str, Any]:
@@ -284,6 +332,10 @@ def validate_record(record: Any) -> dict[str, Any]:
         _require_string(item.get(field), field)
 
     _validate_frozen_conditions(item.get("frozen_conditions"))
+    if "run_binding" in item:
+        _validate_run_binding(item["run_binding"], item["frozen_conditions"])
+        if status == "planned":
+            raise ValidationError("planned records cannot contain a run_binding")
     pipeline = _validate_pipeline(item.get("pipeline"))
     sources = _validate_sources(item.get("data_sources"))
     evidence = _validate_raw_evidence(item.get("raw_evidence"))
@@ -410,6 +462,7 @@ def catalog_entry(record: dict[str, Any]) -> dict[str, Any]:
         "controlled_change": record["controlled_change"],
         "gate_state": record["promotion_gate"]["state"],
         "evidence_quality": record["evidence_quality"],
+        "run_binding": record.get("run_binding"),
         "strongest_result": _effective_value(record, "strongest_result"),
         "next_decision": _effective_value(record, "next_decision"),
         "chronology": [
@@ -447,6 +500,12 @@ def render_view(record: dict[str, Any]) -> str:
         "",
         "```json",
         json.dumps(record["frozen_conditions"], indent=2, sort_keys=True),
+        "```",
+        "",
+        "## Run binding",
+        "",
+        "```json",
+        json.dumps(record.get("run_binding"), indent=2, sort_keys=True),
         "```",
         "",
         "## Promotion gate",
@@ -546,6 +605,10 @@ def _validate_update(previous: dict[str, Any], replacement: dict[str, Any]) -> N
         raise ValidationError("created_at cannot change for an existing record")
     if previous["frozen_conditions"] != replacement["frozen_conditions"]:
         raise ValidationError("frozen_conditions cannot change for an existing record")
+    previous_binding = previous.get("run_binding")
+    replacement_binding = replacement.get("run_binding")
+    if previous_binding is not None and replacement_binding != previous_binding:
+        raise ValidationError("run_binding cannot change for an existing record")
     if previous["promotion_gate"]["snapshot"] != replacement["promotion_gate"]["snapshot"]:
         raise ValidationError("promotion_gate.snapshot cannot change for an existing record")
     previous_measurements = previous["measurements"]
@@ -674,6 +737,61 @@ def start_experiment(root: Path, plan: dict[str, Any]) -> None:
     if _record_path(root, plan["experiment_id"]).exists():
         raise ValidationError(f"Experiment record already exists: {plan['experiment_id']}")
     write_record(root, plan)
+
+
+def bind_arena_run(
+    root: Path,
+    experiment_id: str,
+    source_run_id: int,
+    source_run_attempt: int,
+    commit_sha: str,
+) -> None:
+    """Bind a planned Experiment to the one manually dispatched AI Arena attempt."""
+
+    record = validate_record(_load_json(_record_path(root, experiment_id)))
+    binding = {
+        "workflow_name": "AI Arena",
+        "source_run_id": source_run_id,
+        "source_run_attempt": source_run_attempt,
+        "commit_sha": commit_sha,
+    }
+    _validate_run_binding(binding, record["frozen_conditions"])
+    existing_binding = record.get("run_binding")
+    if existing_binding is not None:
+        if existing_binding == binding:
+            return
+        raise ValidationError("Experiment is already bound to a different AI Arena Workflow attempt")
+    if record["status"] != "planned":
+        raise ValidationError("only planned records can bind an AI Arena Workflow attempt")
+    record["status"] = "in_progress"
+    record["run_binding"] = binding
+    write_record(root, record)
+
+
+def validate_bound_arena_receipt(
+    root: Path, experiment_id: str, receipt: dict[str, Any]
+) -> None:
+    """Ensure a planned receipt exactly matches its immutable persisted binding."""
+
+    receipt = validate_arena_receipt(receipt)
+    if receipt["experiment"]["tracking_state"] != "planned":
+        raise ValidationError("a planned Experiment cannot use an untracked lifecycle receipt")
+    if receipt["experiment"]["experiment_id"] != experiment_id:
+        raise ValidationError("lifecycle receipt experiment_id does not match the requested Experiment")
+    record = validate_record(_load_json(_record_path(root, experiment_id)))
+    if record["status"] != "in_progress":
+        raise ValidationError("only an in-progress Experiment can collect a planned lifecycle receipt")
+    binding = record.get("run_binding")
+    if binding is None:
+        raise ValidationError("planned Experiment must be bound before its lifecycle receipt can be collected")
+    observed_binding = {
+        "workflow_name": "AI Arena",
+        "source_run_id": receipt["source_run_id"],
+        "source_run_attempt": receipt["source_run_attempt"],
+        "commit_sha": receipt["commit_sha"],
+    }
+    if observed_binding != binding:
+        raise ValidationError("lifecycle receipt does not match the persisted run_binding")
 
 
 def capture_cycle(root: Path, experiment_id: str, value: dict[str, Any]) -> None:
@@ -1108,7 +1226,19 @@ def compile_merged_arena(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for name in ("write", "validate", "amend", "rebuild", "start", "capture-cycle", "compile-arena", "complete-arena", "invalidate"):
+    for name in (
+        "write",
+        "validate",
+        "amend",
+        "rebuild",
+        "start",
+        "bind-arena-run",
+        "validate-arena-receipt",
+        "capture-cycle",
+        "compile-arena",
+        "complete-arena",
+        "invalidate",
+    ):
         subparsers.add_parser(name)
 
     write = subparsers.choices["write"]
@@ -1129,6 +1259,18 @@ def parse_args() -> argparse.Namespace:
     start = subparsers.choices["start"]
     start.add_argument("--root", required=True, type=Path)
     start.add_argument("--plan", required=True, type=Path)
+
+    bind_arena = subparsers.choices["bind-arena-run"]
+    bind_arena.add_argument("--root", required=True, type=Path)
+    bind_arena.add_argument("--experiment-id", required=True)
+    bind_arena.add_argument("--source-run-id", required=True, type=int)
+    bind_arena.add_argument("--source-run-attempt", required=True, type=int)
+    bind_arena.add_argument("--commit-sha", required=True)
+
+    validate_receipt = subparsers.choices["validate-arena-receipt"]
+    validate_receipt.add_argument("--receipt", required=True, type=Path)
+    validate_receipt.add_argument("--root", type=Path)
+    validate_receipt.add_argument("--experiment-id")
 
     capture = subparsers.choices["capture-cycle"]
     capture.add_argument("--root", required=True, type=Path)
@@ -1174,6 +1316,22 @@ def main() -> int:
             append_amendment(args.root, args.experiment_id, _load_json(args.amendment))
         elif args.command == "start":
             start_experiment(args.root, _load_json(args.plan))
+        elif args.command == "bind-arena-run":
+            bind_arena_run(
+                args.root,
+                args.experiment_id,
+                args.source_run_id,
+                args.source_run_attempt,
+                args.commit_sha,
+            )
+        elif args.command == "validate-arena-receipt":
+            if (args.root is None) != (args.experiment_id is None):
+                raise ValidationError("--root and --experiment-id must be supplied together")
+            receipt = _load_json(args.receipt)
+            if args.root is None:
+                validate_arena_receipt(receipt)
+            else:
+                validate_bound_arena_receipt(args.root, args.experiment_id, receipt)
         elif args.command == "capture-cycle":
             capture_cycle(args.root, args.experiment_id, _load_json(args.cycle))
         elif args.command == "compile-arena":

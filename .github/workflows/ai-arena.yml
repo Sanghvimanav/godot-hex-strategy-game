@@ -48,6 +48,11 @@ on:
         required: true
         default: ranked_value_model.pt
         type: string
+      experiment_id:
+        description: Planned Experiment record ID (leave empty for an untracked run)
+        required: false
+        default: ""
+        type: string
   pull_request:
     paths:
       - "hex-strategy-game/src/battle/ai/**"
@@ -435,10 +440,41 @@ jobs:
             --out artifacts/arena_merged \
             --checkpoint-source="${{ needs.prepare-neural-checkpoint.outputs.checkpoint_source }}"
           cat artifacts/arena_merged/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Write lifecycle receipt
+        env:
+          EXPERIMENT_ID: ${{ inputs.experiment_id }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GITHUB_SHA: ${{ github.sha }}
+          MERGED_ARTIFACT_NAME: ai-arena-${{ inputs.preset }}-${{ inputs.challenger_search_budget }}-${{ github.run_number }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          experiment_id = os.environ["EXPERIMENT_ID"].strip()
+          receipt = {
+              "receipt_schema_version": 1,
+              "experiment": {
+                  "tracking_state": "planned" if experiment_id else "untracked",
+                  "experiment_id": experiment_id or None,
+              },
+              "source_run_id": int(os.environ["GITHUB_RUN_ID"]),
+              "source_run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+              "commit_sha": os.environ["GITHUB_SHA"],
+              "merged_artifact_name": os.environ["MERGED_ARTIFACT_NAME"],
+          }
+          receipt_path = Path("artifacts/lifecycle/receipt.json")
+          receipt_path.parent.mkdir(parents=True, exist_ok=True)
+          receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          PY
       - name: Upload merged Arena
         uses: actions/upload-artifact@v4
         with:
           name: ai-arena-${{ inputs.preset }}-${{ inputs.challenger_search_budget }}-${{ github.run_number }}
-          path: artifacts/arena_merged/
+          path: |
+            artifacts/arena_merged/
+            artifacts/lifecycle/receipt.json
           if-no-files-found: error
           retention-days: 14
