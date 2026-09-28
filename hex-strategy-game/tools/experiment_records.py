@@ -34,6 +34,8 @@ SOURCE_ROLES = {
     "unfamiliar_evaluation",
 }
 AUTHOR_TYPES = {"human", "agent"}
+BACKFILL_KINDS = {"untracked", "frozen_conditions_contradiction"}
+BACKFILL_QUESTION_PROVENANCE = {"inferred_from_receipt", "unknown"}
 EXPERIMENT_ID_PATTERN = re.compile(r"^exp-[a-z0-9][a-z0-9-]*$")
 AMENDMENT_ID_PATTERN = re.compile(r"^amd-[a-z0-9][a-z0-9-]*$")
 COMMIT_SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
@@ -46,6 +48,10 @@ ALLOWED_TRANSITIONS = {
 
 class ValidationError(ValueError):
     """Raised when a record cannot enter the durable Experiment history."""
+
+
+class FrozenConditionsMismatch(ValidationError):
+    """Raised when observed Arena evidence conflicts with a planned record."""
 
 
 def _require_string(value: Any, field: str) -> str:
@@ -82,7 +88,7 @@ def _parse_timestamp(value: Any, field: str) -> datetime:
     return parsed
 
 
-def _validate_frozen_conditions(value: Any) -> None:
+def _validate_frozen_conditions(value: Any, allow_unrecorded_execution: bool = False) -> None:
     conditions = _require_mapping(value, "frozen_conditions")
     for field in ("code_revision", "rules_version", "fixture_or_seed_source"):
         _require_string(conditions.get(field), f"frozen_conditions.{field}")
@@ -98,9 +104,13 @@ def _validate_frozen_conditions(value: Any) -> None:
     for field in ("runner_type", "hardware"):
         _require_string(execution.get(field), f"frozen_conditions.execution.{field}")
     worker_count = execution.get("worker_count")
-    if not isinstance(worker_count, int) or isinstance(worker_count, bool) or worker_count < 1:
+    if worker_count == "not_recorded" and allow_unrecorded_execution:
+        pass
+    elif not isinstance(worker_count, int) or isinstance(worker_count, bool) or worker_count < 1:
         raise ValidationError("frozen_conditions.execution.worker_count must be a positive integer")
     decision_budget = execution.get("decision_time_budget_ms")
+    if decision_budget == "not_recorded" and allow_unrecorded_execution:
+        return
     if not isinstance(decision_budget, (int, float)) or isinstance(decision_budget, bool) or decision_budget <= 0:
         raise ValidationError(
             "frozen_conditions.execution.decision_time_budget_ms must be a positive number"
@@ -313,6 +323,36 @@ def _validate_amendment(amendment: Any) -> None:
         _require_string(correction.get("reason"), "amendments[].measurement_correction.reason")
 
 
+def _validate_backfill(value: Any) -> dict[str, Any]:
+    """Validate the explicit retrospective provenance for an off-plan record."""
+
+    backfill = _require_mapping(value, "backfill")
+    if backfill.get("kind") not in BACKFILL_KINDS:
+        raise ValidationError(f"backfill.kind must be one of {sorted(BACKFILL_KINDS)}")
+    source_run = _require_mapping(backfill.get("source_run"), "backfill.source_run")
+    if source_run.get("workflow_name") != "AI Arena":
+        raise ValidationError("backfill.source_run.workflow_name must be 'AI Arena'")
+    for field in ("id", "attempt"):
+        number = source_run.get(field)
+        if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+            raise ValidationError(f"backfill.source_run.{field} must be a positive integer")
+    _require_string(backfill.get("source_artifact_reference"), "backfill.source_artifact_reference")
+    original_experiment_id = backfill.get("original_experiment_id")
+    if original_experiment_id is not None:
+        original_experiment_id = _require_string(original_experiment_id, "backfill.original_experiment_id")
+        if not EXPERIMENT_ID_PATTERN.fullmatch(original_experiment_id):
+            raise ValidationError("backfill.original_experiment_id must be a valid Experiment ID or null")
+    question = _require_mapping(backfill.get("question"), "backfill.question")
+    if question.get("provenance") not in BACKFILL_QUESTION_PROVENANCE:
+        raise ValidationError(
+            f"backfill.question.provenance must be one of {sorted(BACKFILL_QUESTION_PROVENANCE)}"
+        )
+    value = _require_string(question.get("value"), "backfill.question.value")
+    if question["provenance"] == "unknown" and value != "unknown":
+        raise ValidationError("unknown Backfill questions must use the literal value 'unknown'")
+    return backfill
+
+
 def validate_record(record: Any) -> dict[str, Any]:
     """Validate one JSON Experiment record and return it for convenient piping."""
 
@@ -331,7 +371,9 @@ def validate_record(record: Any) -> dict[str, Any]:
     for field in ("hypothesis", "controlled_change", "interpretation", "next_decision"):
         _require_string(item.get(field), field)
 
-    _validate_frozen_conditions(item.get("frozen_conditions"))
+    _validate_frozen_conditions(item.get("frozen_conditions"), allow_unrecorded_execution="backfill" in item)
+    if "backfill" in item:
+        _validate_backfill(item["backfill"])
     if "run_binding" in item:
         _validate_run_binding(item["run_binding"], item["frozen_conditions"])
         if status == "planned":
@@ -463,6 +505,7 @@ def catalog_entry(record: dict[str, Any]) -> dict[str, Any]:
         "gate_state": record["promotion_gate"]["state"],
         "evidence_quality": record["evidence_quality"],
         "run_binding": record.get("run_binding"),
+        "backfill": record.get("backfill"),
         "strongest_result": _effective_value(record, "strongest_result"),
         "next_decision": _effective_value(record, "next_decision"),
         "chronology": [
@@ -539,6 +582,17 @@ def render_view(record: dict[str, Any]) -> str:
         lines.extend(["", "## Strongest result", "", strongest_result])
     if record["status"] == "invalidated":
         lines.extend(["", "## Invalidation reason", "", record["invalidation_reason"]])
+    if "backfill" in record:
+        lines.extend(
+            [
+                "",
+                "## Retrospective Backfill",
+                "",
+                "```json",
+                json.dumps(record["backfill"], indent=2, sort_keys=True),
+                "```",
+            ]
+        )
     if record["amendments"]:
         lines.extend(["", "## Amendments", ""])
         for amendment in record["amendments"]:
@@ -805,7 +859,7 @@ def validate_arena_completion(root: Path, experiment_id: str, arena: dict[str, A
         check["check_id"] for check in _frozen_condition_checks(record, arena) if not check["passed"]
     ]
     if failed_checks:
-        raise ValidationError(
+        raise FrozenConditionsMismatch(
             "merged Arena evidence does not match frozen conditions: " + ", ".join(failed_checks)
         )
 
@@ -1094,6 +1148,15 @@ def _assess_promotion_eligibility(
         _assessment_check("required_raw_evidence", bool(record["raw_evidence"]), "Raw Arena evidence is linked from the Experiment record."))
 
     integrity_passed = all(check["passed"] for check in checks)
+    if "backfill" in record:
+        checks.append(
+            _assessment_check(
+                "retrospective_backfill",
+                False,
+                "Retrospective Backfill evidence is diagnostic and cannot satisfy the planned-measurement Promotion gate.",
+            )
+        )
+        integrity_passed = False
     blocking_reasons = [check["detail"] for check in checks if not check["passed"]]
     resolution_rate = resolved_games / games_played if games_played else 0.0
     challenger_resolved_win_rate = challenger_wins / resolved_games if resolved_games else 0.0
@@ -1394,6 +1457,9 @@ def main() -> int:
             invalidate_experiment(args.root, args.experiment_id, args.reason)
         else:
             rebuild(args.root)
+    except FrozenConditionsMismatch as error:
+        print(f"Experiment record validation failed: {error}", file=sys.stderr)
+        return 2
     except ValidationError as error:
         print(f"Experiment record validation failed: {error}", file=sys.stderr)
         return 1

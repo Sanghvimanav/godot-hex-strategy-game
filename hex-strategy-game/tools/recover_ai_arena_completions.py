@@ -141,6 +141,28 @@ def recover(root: Path, source_runs_path: Path, artifacts_root: Path, now: datet
         except CollectionError as error:
             raise RecoveryError(f"could not recover {record['experiment_id']}: {error}") from error
 
+    for key in sorted(source_runs):
+        run = source_runs[key]
+        if run.get("conclusion") not in {"success", "failure"}:
+            continue
+        run_artifacts = artifacts_root / str(run["source_run_id"])
+        receipt = run_artifacts / "receipt.json"
+        arena = run_artifacts / "manifest.json"
+        if not receipt.exists() or not arena.exists():
+            continue
+        receipt_value = load_json(receipt)
+        experiment = receipt_value.get("experiment")
+        if not isinstance(experiment, dict) or experiment.get("tracking_state") != "untracked":
+            continue
+        completion = run_artifacts / "completion.json"
+        completion.write_text(json.dumps(run), encoding="utf-8")
+        try:
+            collect(root, receipt, arena, completion)
+        except CollectionError as error:
+            raise RecoveryError(
+                f"could not recover untracked AI Arena run {run['source_run_id']}: {error}"
+            ) from error
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)

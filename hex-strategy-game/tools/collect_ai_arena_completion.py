@@ -12,6 +12,7 @@ import hashlib
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,14 @@ RECORD_TOOL = Path(__file__).with_name("experiment_records.py")
 
 class CollectionError(ValueError):
     """Raised when a completed workflow cannot be safely consolidated."""
+
+
+class RecordToolError(CollectionError):
+    """Expose a stable public record-tool failure status to the collector."""
+
+    def __init__(self, message: str, returncode: int):
+        super().__init__(message)
+        self.returncode = returncode
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -78,7 +87,16 @@ def run_record_tool(*arguments: str) -> None:
     )
     if result.returncode:
         message = result.stderr.strip() or result.stdout.strip() or "Experiment record command failed"
-        raise CollectionError(message)
+        raise RecordToolError(message, result.returncode)
+
+
+def run_record_tool_with_json(arguments: tuple[str, ...], value: dict[str, Any]) -> None:
+    """Pass a generated record-contract payload through its public file interface."""
+
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", encoding="utf-8") as source:
+        json.dump(value, source)
+        source.flush()
+        run_record_tool(*arguments, source.name)
 
 
 def read_record(root: Path, experiment_id: str) -> dict[str, Any]:
@@ -142,13 +160,206 @@ def write_immutable_manifest(path: Path, manifest: dict[str, Any]) -> None:
     path.write_text(serialized, encoding="utf-8")
 
 
+def backfill_id(receipt: dict[str, Any]) -> str:
+    return f"exp-backfill-ai-arena-run-{receipt['source_run_id']}-attempt-{receipt['source_run_attempt']}"
+
+
+def supported_backfill_pairing(arena: dict[str, Any]) -> bool:
+    return arena.get("challenger_evaluator") == "neural" and arena.get("champion_evaluator") == "handwritten"
+
+
+def observed_string(value: Any) -> str:
+    return value if isinstance(value, str) and value.strip() else "not_recorded"
+
+
+def observed_execution(arena: dict[str, Any]) -> dict[str, Any]:
+    execution = arena.get("execution_provenance")
+    if not isinstance(execution, dict):
+        execution = {}
+    worker_count = execution.get("worker_count")
+    if not isinstance(worker_count, int) or isinstance(worker_count, bool) or worker_count < 1:
+        worker_count = "not_recorded"
+    decision_budget = execution.get("challenger_decision_time_budget_ms")
+    if not isinstance(decision_budget, (int, float)) or isinstance(decision_budget, bool) or decision_budget <= 0:
+        decision_budget = "not_recorded"
+    return {
+        "runner_type": observed_string(execution.get("runner_type")),
+        "hardware": observed_string(execution.get("hardware")),
+        "worker_count": worker_count,
+        "decision_time_budget_ms": decision_budget,
+    }
+
+
+def default_promotion_gate() -> dict[str, Any]:
+    return {
+        "gate_version": "phase-1-v1",
+        "state": "not_assessed",
+        "snapshot": {
+            "fixture": "micro-arena-v1",
+            "minimum_challenger_resolved_win_rate": 0.75,
+            "minimum_resolution_rate": 0.5,
+            "required_challenger_groups": ["terran", "zerg"],
+            "require_equal_decision_time_budgets": True,
+            "require_observed_decision_time_within_budget": True,
+            "required_runner_type": "github_actions",
+            "required_hardware": "ubuntu-cpu",
+            "required_worker_count": 4,
+            "required_unit_time_limit_ms": 30000,
+            "maximum_pipeline_elapsed_seconds": 10800,
+        },
+    }
+
+
+def inferred_question(receipt: dict[str, Any], arena: dict[str, Any]) -> dict[str, str]:
+    inputs = receipt.get("arena_inputs")
+    if not isinstance(inputs, dict):
+        return {"provenance": "unknown", "value": "unknown"}
+    if (
+        inputs.get("champion_evaluator") != "handwritten"
+        or inputs.get("challenger_evaluator") != "neural"
+        or not isinstance(inputs.get("preset"), str)
+        or not inputs["preset"].strip()
+        or inputs["preset"] != arena.get("preset")
+        or inputs["champion_evaluator"] != arena.get("champion_evaluator")
+        or inputs["challenger_evaluator"] != arena.get("challenger_evaluator")
+    ):
+        return {"provenance": "unknown", "value": "unknown"}
+    return {
+        "provenance": "inferred_from_receipt",
+        "value": (
+            "Whether the neural Challenger AI can outperform the Handwritten evaluator "
+            f"in the {inputs['preset']} AI Arena."
+        ),
+    }
+
+
+def backfill_record(
+    receipt: dict[str, Any], arena: dict[str, Any], completion: dict[str, Any], kind: str,
+    original_experiment_id: str | None,
+) -> dict[str, Any]:
+    """Build a clearly labelled record from observed, not planned, Arena facts."""
+
+    source_id = f"{observed_string(arena.get('arena_suite_version'))}:{observed_string(arena.get('preset'))}:{arena.get('seed_base', 'not_recorded')}"
+    challenger_settings = arena.get("challenger_settings") if isinstance(arena.get("challenger_settings"), dict) else {}
+    champion_settings = arena.get("champion_settings") if isinstance(arena.get("champion_settings"), dict) else {}
+    question = inferred_question(receipt, arena)
+    return {
+        "record_schema_version": 1,
+        "experiment_id": backfill_id(receipt),
+        "created_at": completion["arena_started_at"],
+        "status": "planned",
+        "hypothesis": (
+            f"Backfill question ({question['provenance']}): {question['value']}"
+        ),
+        "controlled_change": "Retrospectively capture the actual observed AI Arena comparison without presenting it as planned evidence.",
+        "frozen_conditions": {
+            "code_revision": observed_string(arena.get("code_revision")),
+            "rules_version": observed_string(arena.get("rules_version")),
+            "fixture_or_seed_source": source_id,
+            "challenger": {
+                "kind": "neural",
+                "identifier": observed_string(arena.get("challenger_profile")),
+                "model_or_checkpoint": observed_string(arena.get("checkpoint_source")),
+                "configuration": json.dumps(challenger_settings, sort_keys=True, separators=(",", ":")),
+            },
+            "handwritten_evaluator": {
+                "identifier": observed_string(arena.get("champion_profile")),
+                "configuration": json.dumps(champion_settings, sort_keys=True, separators=(",", ":")),
+            },
+            "execution": observed_execution(arena),
+        },
+        "backfill": {
+            "kind": kind,
+            "source_run": {
+                "workflow_name": "AI Arena",
+                "id": receipt["source_run_id"],
+                "attempt": receipt["source_run_attempt"],
+            },
+            "source_artifact_reference": completion["merged_artifact"]["url"],
+            "original_experiment_id": original_experiment_id,
+            "question": question,
+        },
+        "data_sources": [],
+        "raw_evidence": [],
+        "pipeline": {
+            "started_at": completion["arena_started_at"],
+            "candidate_pipeline_elapsed_seconds": None,
+            "final_evaluation_elapsed_seconds": None,
+            "total_experiment_elapsed_seconds": None,
+            "cycles": [],
+        },
+        "authorship": {"hypothesis": "agent", "interpretation": "agent", "next_decision": "agent"},
+        "interpretation": "Retrospective evidence was captured without a valid pre-run plan.",
+        "next_decision": "Review this diagnostic Backfill before planning any follow-up Experiment.",
+        "evidence_quality": "not_yet_measured",
+        "promotion_gate": default_promotion_gate(),
+        "measurements": [],
+        "amendments": [],
+    }
+
+
+def write_outside_scope_flag(root: Path, receipt: dict[str, Any], arena: dict[str, Any]) -> None:
+    path = root / "flags" / f"untracked-ai-arena-run-{receipt['source_run_id']}-attempt-{receipt['source_run_attempt']}.json"
+    flag = {
+        "status": "flagged_outside_initial_backfill_scope",
+        "source_run": {"workflow_name": "AI Arena", "id": receipt["source_run_id"], "attempt": receipt["source_run_attempt"]},
+        "observed_pairing": {
+            "champion_evaluator": arena.get("champion_evaluator"),
+            "challenger_evaluator": arena.get("challenger_evaluator"),
+        },
+    }
+    serialized = json.dumps(flag, indent=2, sort_keys=True) + "\n"
+    if path.exists() and path.read_text(encoding="utf-8") != serialized:
+        raise CollectionError(f"outside-scope untracked flag already differs: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(serialized, encoding="utf-8")
+
+
+def collect_backfill(
+    root: Path, receipt: dict[str, Any], arena: dict[str, Any], completion: dict[str, Any],
+    receipt_path: Path, arena_path: Path, kind: str, original_experiment_id: str | None,
+) -> None:
+    if not supported_backfill_pairing(arena):
+        write_outside_scope_flag(root, receipt, arena)
+        return
+    experiment_id = backfill_id(receipt)
+    record_path = root / "records" / f"{experiment_id}.json"
+    if not record_path.exists():
+        run_record_tool_with_json(("write", "--root", str(root), "--record"), backfill_record(
+            receipt, arena, completion, kind, original_experiment_id,
+        ))
+        run_record_tool(
+            "complete-arena", "--root", str(root), "--experiment-id", experiment_id,
+            "--arena", str(arena_path), "--recorded-at", completion["recorded_at"],
+            "--arena-started-at", completion["arena_started_at"],
+            "--pipeline-ended-at", completion["pipeline_ended_at"],
+            "--raw-artifact-reference", completion["merged_artifact"]["url"],
+        )
+    record = read_record(root, experiment_id)
+    if record.get("backfill", {}).get("source_run") != {
+        "workflow_name": "AI Arena", "id": receipt["source_run_id"], "attempt": receipt["source_run_attempt"],
+    }:
+        raise CollectionError("existing Backfill does not match the lifecycle receipt source run")
+    write_immutable_manifest(
+        root / "evidence" / f"{experiment_id}.json",
+        evidence_manifest(record, receipt_path, arena_path, completion),
+    )
+
+
 def collect(root: Path, receipt_path: Path, arena_path: Path, completion_path: Path) -> None:
     receipt = load_json(receipt_path)
-    experiment = receipt.get("experiment")
-    if not isinstance(experiment, dict) or experiment.get("tracking_state") != "planned":
-        raise CollectionError("untracked AI Arena completions are handled by the Backfill lifecycle")
-    experiment_id = require_string(experiment.get("experiment_id"), "lifecycle receipt.experiment.experiment_id")
+    run_record_tool("validate-arena-receipt", "--receipt", str(receipt_path))
     completion = validate_completion_metadata(load_json(completion_path), receipt)
+    arena = load_json(arena_path)
+    experiment = receipt.get("experiment")
+    if not isinstance(experiment, dict):
+        raise CollectionError("lifecycle receipt.experiment must be an object")
+    if experiment.get("tracking_state") == "untracked":
+        collect_backfill(root, receipt, arena, completion, receipt_path, arena_path, "untracked", None)
+        return
+    if experiment.get("tracking_state") != "planned":
+        raise CollectionError("lifecycle receipt must be planned or untracked")
+    experiment_id = require_string(experiment.get("experiment_id"), "lifecycle receipt.experiment.experiment_id")
     record = read_record(root, experiment_id)
 
     if record.get("status") == "in_progress":
@@ -156,10 +367,46 @@ def collect(root: Path, receipt_path: Path, arena_path: Path, completion_path: P
             "validate-arena-receipt", "--root", str(root), "--experiment-id", experiment_id,
             "--receipt", str(receipt_path),
         )
-        run_record_tool(
-            "validate-arena-completion", "--root", str(root), "--experiment-id", experiment_id,
-            "--arena", str(arena_path),
-        )
+        try:
+            run_record_tool(
+                "validate-arena-completion", "--root", str(root), "--experiment-id", experiment_id,
+                "--arena", str(arena_path),
+            )
+        except RecordToolError as error:
+            if error.returncode != 2:
+                raise
+            invalidate_reason = (
+                "Observed AI Arena evidence contradicts frozen conditions "
+                f"({error}); source artifact: {completion['merged_artifact']['url']}."
+            )
+            run_record_tool(
+                "invalidate", "--root", str(root), "--experiment-id", experiment_id,
+                "--reason", invalidate_reason,
+            )
+            if supported_backfill_pairing(arena):
+                linkage_summary = (
+                    f"Contradictory source artifact {completion['merged_artifact']['url']} is retained "
+                    f"in retrospective Backfill {backfill_id(receipt)}."
+                )
+            else:
+                linkage_summary = (
+                    f"Contradictory source artifact {completion['merged_artifact']['url']} is flagged outside "
+                    "the initial Backfill pairing scope; no Backfill was created."
+                )
+            amendment = {
+                "amendment_id": f"amd-backfill-run-{receipt['source_run_id']}-attempt-{receipt['source_run_attempt']}",
+                "amended_at": completion["recorded_at"],
+                "kind": "evidence_linkage",
+                "summary": linkage_summary,
+            }
+            run_record_tool_with_json(
+                ("amend", "--root", str(root), "--experiment-id", experiment_id, "--amendment"), amendment
+            )
+            collect_backfill(
+                root, receipt, arena, completion, receipt_path, arena_path,
+                "frozen_conditions_contradiction", experiment_id,
+            )
+            return
         run_record_tool(
             "complete-arena", "--root", str(root), "--experiment-id", experiment_id,
             "--arena", str(arena_path), "--recorded-at", completion["recorded_at"],
@@ -168,6 +415,12 @@ def collect(root: Path, receipt_path: Path, arena_path: Path, completion_path: P
             "--raw-artifact-reference", completion["merged_artifact"]["url"],
         )
         record = read_record(root, experiment_id)
+    elif record.get("status") == "invalidated":
+        collect_backfill(
+            root, receipt, arena, completion, receipt_path, arena_path,
+            "frozen_conditions_contradiction", experiment_id,
+        )
+        return
     elif record.get("status") != "completed":
         raise CollectionError("only an in-progress planned Experiment can be collected")
 

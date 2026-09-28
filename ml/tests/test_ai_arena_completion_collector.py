@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Optional
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -160,6 +161,37 @@ class AiArenaCompletionCollectorTests(unittest.TestCase):
             sys.executable, str(RECOVERY), "--root", str(root), "--source-runs", str(source_runs),
             "--artifacts-root", str(artifacts), "--now", now,
         )
+
+    def completion(self, commit_sha: str) -> dict:
+        return {
+            "workflow_name": "AI Arena",
+            "event_name": "workflow_dispatch",
+            "conclusion": "success",
+            "source_run_id": 123456789,
+            "source_run_attempt": 1,
+            "commit_sha": commit_sha,
+            "merged_artifact": {
+                "id": 9988,
+                "name": "ai-arena-fast-4x4-17",
+                "url": "https://github.example/actions/artifacts/9988",
+            },
+            "recorded_at": "2026-09-23T13:30:00Z",
+            "arena_started_at": "2026-09-23T12:10:00Z",
+            "pipeline_ended_at": "2026-09-23T13:30:00Z",
+        }
+
+    def untracked_receipt(self, commit_sha: str, inputs: Optional[dict] = None) -> dict:
+        receipt = {
+            "receipt_schema_version": 1,
+            "experiment": {"tracking_state": "untracked", "experiment_id": None},
+            "source_run_id": 123456789,
+            "source_run_attempt": 1,
+            "commit_sha": commit_sha,
+            "merged_artifact_name": "ai-arena-fast-4x4-17",
+        }
+        if inputs is not None:
+            receipt["arena_inputs"] = inputs
+        return receipt
 
     def test_recovery_keeps_temporary_missing_evidence_in_progress_then_completes_once_available(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -349,7 +381,7 @@ class AiArenaCompletionCollectorTests(unittest.TestCase):
             self.assertNotIn("artifact:42/value.pt", json.dumps(manifest))
             self.assertNotIn("interpretation", manifest)
 
-    def test_mismatched_frozen_execution_evidence_is_not_completed(self) -> None:
+    def test_mismatched_frozen_execution_evidence_invalidates_the_planned_record(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             temporary = Path(temporary_directory)
             root = temporary / "experiment-records"
@@ -393,11 +425,198 @@ class AiArenaCompletionCollectorTests(unittest.TestCase):
                 "--arena", str(arena), "--completion", str(completion), check=False,
             )
 
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("matching_execution_worker_count", result.stderr)
+            self.assertEqual(result.returncode, 0, result.stderr)
             record = json.loads((root / "records" / "exp-neural-arena-2026-09.json").read_text(encoding="utf-8"))
-            self.assertEqual(record["status"], "in_progress")
-            self.assertFalse((root / "evidence" / "exp-neural-arena-2026-09.json").exists())
+            self.assertEqual(record["status"], "invalidated")
+            self.assertIn("matching_execution_worker_count", record["invalidation_reason"])
+            self.assertTrue(
+                (root / "records" / "exp-backfill-ai-arena-run-123456789-attempt-1.json").exists()
+            )
+
+    def test_supported_untracked_completion_creates_one_deterministic_inferred_backfill(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary = Path(temporary_directory)
+            root = temporary / "experiment-records"
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            receipt = self.write_json(
+                temporary,
+                "receipt.json",
+                self.untracked_receipt(
+                    commit_sha,
+                    {
+                        "preset": "fast",
+                        "champion_evaluator": "handwritten",
+                        "challenger_evaluator": "neural",
+                    },
+                ),
+            )
+            arena = self.write_json(temporary, "manifest.json", merged_arena(commit_sha))
+            completion = self.write_json(temporary, "completion.json", self.completion(commit_sha))
+            command = (
+                sys.executable, str(COLLECTOR), "--root", str(root), "--receipt", str(receipt),
+                "--arena", str(arena), "--completion", str(completion),
+            )
+
+            self.run_command(*command)
+            self.run_command(*command)
+
+            backfill_id = "exp-backfill-ai-arena-run-123456789-attempt-1"
+            record = json.loads((root / "records" / f"{backfill_id}.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["status"], "completed")
+            self.assertEqual(record["backfill"]["kind"], "untracked")
+            self.assertEqual(record["backfill"]["question"]["provenance"], "inferred_from_receipt")
+            self.assertIsNone(record["backfill"]["original_experiment_id"])
+            self.assertTrue((root / "evidence" / f"{backfill_id}.json").exists())
+
+    def test_supported_untracked_completion_marks_question_unknown_when_receipt_cannot_support_it(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary = Path(temporary_directory)
+            root = temporary / "experiment-records"
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            receipt = self.write_json(temporary, "receipt.json", self.untracked_receipt(commit_sha))
+            arena = self.write_json(temporary, "manifest.json", merged_arena(commit_sha))
+            completion = self.write_json(temporary, "completion.json", self.completion(commit_sha))
+
+            self.run_command(
+                sys.executable, str(COLLECTOR), "--root", str(root), "--receipt", str(receipt),
+                "--arena", str(arena), "--completion", str(completion),
+            )
+
+            record = json.loads(
+                (root / "records" / "exp-backfill-ai-arena-run-123456789-attempt-1.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(record["backfill"]["question"]["provenance"], "unknown")
+            self.assertEqual(record["backfill"]["question"]["value"], "unknown")
+
+    def test_supported_untracked_completion_marks_question_unknown_when_receipt_disagrees_with_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary = Path(temporary_directory)
+            root = temporary / "experiment-records"
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            receipt = self.write_json(
+                temporary,
+                "receipt.json",
+                self.untracked_receipt(
+                    commit_sha,
+                    {"preset": "full", "champion_evaluator": "handwritten", "challenger_evaluator": "neural"},
+                ),
+            )
+            arena = self.write_json(temporary, "manifest.json", merged_arena(commit_sha))
+            completion = self.write_json(temporary, "completion.json", self.completion(commit_sha))
+
+            self.run_command(
+                sys.executable, str(COLLECTOR), "--root", str(root), "--receipt", str(receipt),
+                "--arena", str(arena), "--completion", str(completion),
+            )
+
+            record = json.loads(
+                (root / "records" / "exp-backfill-ai-arena-run-123456789-attempt-1.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(record["backfill"]["question"], {"provenance": "unknown", "value": "unknown"})
+
+    def test_supported_untracked_completion_marks_missing_execution_facts_not_recorded(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary = Path(temporary_directory)
+            root = temporary / "experiment-records"
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            receipt = self.write_json(temporary, "receipt.json", self.untracked_receipt(commit_sha))
+            artifact = merged_arena(commit_sha)
+            artifact.pop("execution_provenance")
+            arena = self.write_json(temporary, "manifest.json", artifact)
+            completion = self.write_json(temporary, "completion.json", self.completion(commit_sha))
+
+            self.run_command(
+                sys.executable, str(COLLECTOR), "--root", str(root), "--receipt", str(receipt),
+                "--arena", str(arena), "--completion", str(completion),
+            )
+
+            record = json.loads(
+                (root / "records" / "exp-backfill-ai-arena-run-123456789-attempt-1.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(record["frozen_conditions"]["execution"]["worker_count"], "not_recorded")
+            self.assertEqual(record["frozen_conditions"]["execution"]["decision_time_budget_ms"], "not_recorded")
+
+    def test_contradictory_planned_completion_invalidates_the_plan_and_links_an_observed_backfill(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary = Path(temporary_directory)
+            root = temporary / "experiment-records"
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            plan = self.write_json(temporary, "plan.json", planned_record(commit_sha))
+            receipt = self.write_json(
+                temporary,
+                "receipt.json",
+                {
+                    "receipt_schema_version": 1,
+                    "experiment": {"tracking_state": "planned", "experiment_id": "exp-neural-arena-2026-09"},
+                    "source_run_id": 123456789,
+                    "source_run_attempt": 1,
+                    "commit_sha": commit_sha,
+                    "merged_artifact_name": "ai-arena-fast-4x4-17",
+                },
+            )
+            artifact = merged_arena(commit_sha)
+            artifact["execution_provenance"]["worker_count"] = 5
+            arena = self.write_json(temporary, "manifest.json", artifact)
+            completion = self.write_json(temporary, "completion.json", self.completion(commit_sha))
+            self.bind_plan(root, plan, commit_sha)
+
+            self.run_command(
+                sys.executable, str(COLLECTOR), "--root", str(root), "--receipt", str(receipt),
+                "--arena", str(arena), "--completion", str(completion),
+            )
+
+            original = json.loads((root / "records" / "exp-neural-arena-2026-09.json").read_text(encoding="utf-8"))
+            backfill = json.loads(
+                (root / "records" / "exp-backfill-ai-arena-run-123456789-attempt-1.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(original["status"], "invalidated")
+            self.assertIn("matching_execution_worker_count", original["invalidation_reason"])
+            self.assertIn("exp-backfill-ai-arena-run-123456789-attempt-1", original["amendments"][-1]["summary"])
+            self.assertEqual(backfill["backfill"]["kind"], "frozen_conditions_contradiction")
+            self.assertEqual(backfill["backfill"]["original_experiment_id"], original["experiment_id"])
+            self.assertEqual(backfill["frozen_conditions"]["execution"]["worker_count"], 5)
+
+    def test_untracked_pairing_outside_the_initial_boundary_is_flagged_without_a_backfill(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary = Path(temporary_directory)
+            root = temporary / "experiment-records"
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            receipt = self.write_json(temporary, "receipt.json", self.untracked_receipt(commit_sha))
+            artifact = merged_arena(commit_sha)
+            artifact["challenger_evaluator"] = "handwritten"
+            arena = self.write_json(temporary, "manifest.json", artifact)
+            completion = self.write_json(temporary, "completion.json", self.completion(commit_sha))
+
+            self.run_command(
+                sys.executable, str(COLLECTOR), "--root", str(root), "--receipt", str(receipt),
+                "--arena", str(arena), "--completion", str(completion),
+            )
+
+            self.assertFalse((root / "records").exists())
+            flag = json.loads(
+                (root / "flags" / "untracked-ai-arena-run-123456789-attempt-1.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(flag["status"], "flagged_outside_initial_backfill_scope")
+            self.assertNotIn("question", flag)
+
+    def test_recovery_replays_supported_untracked_evidence_idempotently(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary = Path(temporary_directory)
+            root = temporary / "experiment-records"
+            artifacts = temporary / "artifacts" / "123456789"
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            sources = self.write_json(
+                temporary, "source-runs.json", {"workflow_runs": [self.recovery_source_run(commit_sha)]}
+            )
+            self.write_json(artifacts, "receipt.json", self.untracked_receipt(commit_sha))
+            self.write_json(artifacts, "manifest.json", merged_arena(commit_sha))
+
+            self.run_recovery(root, sources, temporary / "artifacts", "2026-09-24T13:30:00Z")
+            self.run_recovery(root, sources, temporary / "artifacts", "2026-09-24T19:30:00Z")
+
+            self.assertTrue(
+                (root / "records" / "exp-backfill-ai-arena-run-123456789-attempt-1.json").exists()
+            )
 
 
 if __name__ == "__main__":

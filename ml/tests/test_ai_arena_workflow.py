@@ -27,6 +27,9 @@ class AiArenaWorkflowTests(unittest.TestCase):
         self.assertIn('"source_run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"])', workflow)
         self.assertIn('"commit_sha": os.environ["GITHUB_SHA"]', workflow)
         self.assertIn('"merged_artifact_name": os.environ["MERGED_ARTIFACT_NAME"]', workflow)
+        self.assertIn('"arena_inputs": {', workflow)
+        self.assertIn('"champion_evaluator": os.environ["CHAMPION_EVALUATOR"]', workflow)
+        self.assertIn('"challenger_evaluator": os.environ["CHALLENGER_EVALUATOR"]', workflow)
         self.assertIn("artifacts/lifecycle/receipt.json", workflow)
 
     def test_trusted_manual_arena_completions_use_a_serialized_direct_collector(self) -> None:
@@ -52,6 +55,9 @@ class AiArenaWorkflowTests(unittest.TestCase):
         self.assertRegex(workflow, r"cron: ['\"]\d+ \*/6 \* \* \*['\"]")
         self.assertIn("github.event_name == 'schedule'", workflow)
         self.assertIn("recover_ai_arena_completions.py", workflow)
+        self.assertIn("actions/workflows/ai-arena.yml/runs?event=workflow_dispatch", workflow)
+        self.assertIn('"--paginate", "--slurp"', workflow)
+        self.assertIn("timedelta(days=14)", workflow)
         self.assertNotIn("gh workflow run", workflow)
         self.assertNotIn("workflow_dispatch:", workflow)
 

@@ -447,6 +447,9 @@ jobs:
           GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
           GITHUB_SHA: ${{ github.sha }}
           MERGED_ARTIFACT_NAME: ai-arena-${{ inputs.preset }}-${{ inputs.challenger_search_budget }}-${{ github.run_number }}
+          PRESET: ${{ inputs.preset }}
+          CHAMPION_EVALUATOR: ${{ inputs.champion_evaluator }}
+          CHALLENGER_EVALUATOR: ${{ inputs.challenger_evaluator }}
         run: |
           python3 - <<'PY'
           import json
@@ -464,6 +467,11 @@ jobs:
               "source_run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
               "commit_sha": os.environ["GITHUB_SHA"],
               "merged_artifact_name": os.environ["MERGED_ARTIFACT_NAME"],
+              "arena_inputs": {
+                  "preset": os.environ["PRESET"],
+                  "champion_evaluator": os.environ["CHAMPION_EVALUATOR"],
+                  "challenger_evaluator": os.environ["CHALLENGER_EVALUATOR"],
+              },
           }
           receipt_path = Path("artifacts/lifecycle/receipt.json")
           receipt_path.parent.mkdir(parents=True, exist_ok=True)

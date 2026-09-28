@@ -171,12 +171,14 @@ jobs:
           import os
           import shutil
           import subprocess
+          from datetime import datetime, timedelta, timezone
           from pathlib import Path
 
           root = Path("docs/experiments/records")
           downloaded = Path("artifacts/recovery-downloads")
           recovered = Path("artifacts/recovery")
           runs = []
+          bound_run_ids = set()
           for record_path in sorted(root.glob("*.json")):
               record = json.loads(record_path.read_text(encoding="utf-8"))
               binding = record.get("run_binding")
@@ -184,7 +186,19 @@ jobs:
                   continue
               if binding.get("workflow_name") != "AI Arena":
                   continue
-              run_id = binding["source_run_id"]
+              bound_run_ids.add(binding["source_run_id"])
+          recent_runs = json.loads(subprocess.check_output([
+              "gh", "api", "--paginate", "--slurp",
+              f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/ai-arena.yml/runs?event=workflow_dispatch&per_page=100",
+          ], text=True))
+          cutoff = datetime.now(timezone.utc) - timedelta(days=14)
+          recent_run_ids = {
+              run["id"]
+              for page in recent_runs
+              for run in page["workflow_runs"]
+              if datetime.fromisoformat(run["updated_at"].replace("Z", "+00:00")) >= cutoff
+          }
+          for run_id in sorted(bound_run_ids | recent_run_ids):
               run = json.loads(subprocess.check_output([
                   "gh", "api", f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run_id}"
               ], text=True))
