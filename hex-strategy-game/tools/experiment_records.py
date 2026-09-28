@@ -794,6 +794,22 @@ def validate_bound_arena_receipt(
         raise ValidationError("lifecycle receipt does not match the persisted run_binding")
 
 
+def validate_arena_completion(root: Path, experiment_id: str, arena: dict[str, Any]) -> None:
+    """Verify that merged Arena evidence still matches an active planned Experiment."""
+
+    record = validate_record(_load_json(_record_path(root, experiment_id)))
+    if record["status"] != "in_progress":
+        raise ValidationError("only an in-progress Experiment can collect a merged Arena result")
+    _require_mapping(arena, "merged Arena artifact")
+    failed_checks = [
+        check["check_id"] for check in _frozen_condition_checks(record, arena) if not check["passed"]
+    ]
+    if failed_checks:
+        raise ValidationError(
+            "merged Arena evidence does not match frozen conditions: " + ", ".join(failed_checks)
+        )
+
+
 def capture_cycle(root: Path, experiment_id: str, value: dict[str, Any]) -> None:
     """Append one measured generation, training, or interim-evaluation cycle."""
 
@@ -907,6 +923,10 @@ def _frozen_condition_checks(record: dict[str, Any], arena: dict[str, Any]) -> l
     expected_fixture = f"{arena.get('arena_suite_version')}:{arena.get('preset')}:{arena.get('seed_base')}"
     challenger = conditions["challenger"]
     handwritten = conditions["handwritten_evaluator"]
+    expected_execution = conditions["execution"]
+    observed_execution = arena.get("execution_provenance")
+    if not isinstance(observed_execution, dict):
+        observed_execution = {}
     observed_code_revision = arena.get("code_revision")
     comparisons = (
         ("matching_code_revision", observed_code_revision not in {None, "", "unknown", "not_recorded"} and conditions["code_revision"] == observed_code_revision, "Arena code revision is recorded and matches frozen conditions."),
@@ -918,6 +938,11 @@ def _frozen_condition_checks(record: dict[str, Any], arena: dict[str, Any]) -> l
         ("matching_challenger_configuration", challenger["configuration"] == _canonical_json(arena.get("challenger_settings", {})), "Challenger configuration matches frozen conditions."),
         ("matching_handwritten_identifier", handwritten["identifier"] == str(arena.get("champion_profile", "not_recorded")), "Handwritten evaluator identifier matches frozen conditions."),
         ("matching_handwritten_configuration", handwritten["configuration"] == _canonical_json(arena.get("champion_settings", {})), "Handwritten evaluator configuration matches frozen conditions."),
+        ("matching_execution_runner_type", expected_execution["runner_type"] == observed_execution.get("runner_type"), "Arena runner type matches frozen conditions."),
+        ("matching_execution_hardware", expected_execution["hardware"] == observed_execution.get("hardware"), "Arena hardware matches frozen conditions."),
+        ("matching_execution_worker_count", expected_execution["worker_count"] == observed_execution.get("worker_count"), "Arena worker count matches frozen conditions."),
+        ("matching_champion_decision_time_budget", expected_execution["decision_time_budget_ms"] == observed_execution.get("champion_decision_time_budget_ms"), "Arena Handwritten evaluator decision-time budget matches frozen conditions."),
+        ("matching_challenger_decision_time_budget", expected_execution["decision_time_budget_ms"] == observed_execution.get("challenger_decision_time_budget_ms"), "Arena Challenger AI decision-time budget matches frozen conditions."),
     )
     return [
         {"check_id": check_id, "passed": passed, "detail": detail}
@@ -1234,6 +1259,7 @@ def parse_args() -> argparse.Namespace:
         "start",
         "bind-arena-run",
         "validate-arena-receipt",
+        "validate-arena-completion",
         "capture-cycle",
         "compile-arena",
         "complete-arena",
@@ -1271,6 +1297,11 @@ def parse_args() -> argparse.Namespace:
     validate_receipt.add_argument("--receipt", required=True, type=Path)
     validate_receipt.add_argument("--root", type=Path)
     validate_receipt.add_argument("--experiment-id")
+
+    validate_completion = subparsers.choices["validate-arena-completion"]
+    validate_completion.add_argument("--root", required=True, type=Path)
+    validate_completion.add_argument("--experiment-id", required=True)
+    validate_completion.add_argument("--arena", required=True, type=Path)
 
     capture = subparsers.choices["capture-cycle"]
     capture.add_argument("--root", required=True, type=Path)
@@ -1332,6 +1363,8 @@ def main() -> int:
                 validate_arena_receipt(receipt)
             else:
                 validate_bound_arena_receipt(args.root, args.experiment_id, receipt)
+        elif args.command == "validate-arena-completion":
+            validate_arena_completion(args.root, args.experiment_id, _load_json(args.arena))
         elif args.command == "capture-cycle":
             capture_cycle(args.root, args.experiment_id, _load_json(args.cycle))
         elif args.command == "compile-arena":

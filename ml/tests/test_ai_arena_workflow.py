@@ -5,6 +5,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ai-arena.yml"
+COLLECTOR_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "collect-ai-arena-completion.yml"
 
 
 class AiArenaWorkflowTests(unittest.TestCase):
@@ -27,6 +28,23 @@ class AiArenaWorkflowTests(unittest.TestCase):
         self.assertIn('"commit_sha": os.environ["GITHUB_SHA"]', workflow)
         self.assertIn('"merged_artifact_name": os.environ["MERGED_ARTIFACT_NAME"]', workflow)
         self.assertIn("artifacts/lifecycle/receipt.json", workflow)
+
+    def test_trusted_manual_arena_completions_use_a_serialized_direct_collector(self) -> None:
+        workflow = COLLECTOR_WORKFLOW.read_text(encoding="utf-8")
+
+        self.assertIn("workflow_run:", workflow)
+        self.assertIn('workflows: ["AI Arena"]', workflow)
+        self.assertIn("types: [completed]", workflow)
+        self.assertIn("github.event.workflow_run.event == 'workflow_dispatch'", workflow)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", workflow)
+        self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", workflow)
+        self.assertIn("contents: write", workflow)
+        self.assertIn("actions: read", workflow)
+        self.assertIn("group: experiment-lifecycle-writers", workflow)
+        self.assertIn("cancel-in-progress: false", workflow)
+        self.assertIn("collect_ai_arena_completion.py", workflow)
+        self.assertIn("git commit", workflow)
+        self.assertNotIn("schedule:", workflow)
 
 
 if __name__ == "__main__":
