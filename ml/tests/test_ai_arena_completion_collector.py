@@ -10,6 +10,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RECORD_TOOL = REPO_ROOT / "hex-strategy-game" / "tools" / "experiment_records.py"
 COLLECTOR = REPO_ROOT / "hex-strategy-game" / "tools" / "collect_ai_arena_completion.py"
+RECOVERY = REPO_ROOT / "hex-strategy-game" / "tools" / "recover_ai_arena_completions.py"
 
 
 def planned_record(commit_sha: str) -> dict:
@@ -123,9 +124,159 @@ class AiArenaCompletionCollectorTests(unittest.TestCase):
         return subprocess.run(command, cwd=REPO_ROOT, text=True, capture_output=True, check=check)
 
     def write_json(self, directory: Path, name: str, value: dict) -> Path:
+        directory.mkdir(parents=True, exist_ok=True)
         path = directory / name
         path.write_text(json.dumps(value), encoding="utf-8")
         return path
+
+    def bind_plan(self, root: Path, plan: Path, commit_sha: str) -> None:
+        self.run_command(sys.executable, str(RECORD_TOOL), "start", "--root", str(root), "--plan", str(plan))
+        self.run_command(
+            sys.executable, str(RECORD_TOOL), "bind-arena-run", "--root", str(root),
+            "--experiment-id", "exp-neural-arena-2026-09", "--source-run-id", "123456789",
+            "--source-run-attempt", "1", "--commit-sha", commit_sha,
+        )
+
+    def recovery_source_run(self, commit_sha: str, conclusion: str = "success") -> dict:
+        return {
+            "workflow_name": "AI Arena",
+            "event_name": "workflow_dispatch",
+            "conclusion": conclusion,
+            "source_run_id": 123456789,
+            "source_run_attempt": 1,
+            "commit_sha": commit_sha,
+            "merged_artifact": {
+                "id": 9988,
+                "name": "ai-arena-fast-4x4-17",
+                "url": "https://github.example/actions/artifacts/9988",
+            },
+            "recorded_at": "2026-09-23T13:30:00Z",
+            "arena_started_at": "2026-09-23T12:10:00Z",
+            "pipeline_ended_at": "2026-09-23T13:30:00Z",
+        }
+
+    def run_recovery(self, root: Path, source_runs: Path, artifacts: Path, now: str) -> None:
+        self.run_command(
+            sys.executable, str(RECOVERY), "--root", str(root), "--source-runs", str(source_runs),
+            "--artifacts-root", str(artifacts), "--now", now,
+        )
+
+    def test_recovery_keeps_temporary_missing_evidence_in_progress_then_completes_once_available(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary = Path(temporary_directory)
+            root = temporary / "experiment-records"
+            artifacts = temporary / "artifacts"
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            plan = self.write_json(temporary, "plan.json", planned_record(commit_sha))
+            sources = self.write_json(
+                temporary, "source-runs.json", {"workflow_runs": [self.recovery_source_run(commit_sha)]}
+            )
+            self.bind_plan(root, plan, commit_sha)
+
+            self.run_recovery(root, sources, artifacts, "2026-09-24T13:30:00Z")
+            record_path = root / "records" / "exp-neural-arena-2026-09.json"
+            self.assertEqual(json.loads(record_path.read_text(encoding="utf-8"))["status"], "in_progress")
+
+            recovered = artifacts / "123456789"
+            self.write_json(
+                recovered, "receipt.json",
+                {
+                    "receipt_schema_version": 1,
+                    "experiment": {"tracking_state": "planned", "experiment_id": "exp-neural-arena-2026-09"},
+                    "source_run_id": 123456789,
+                    "source_run_attempt": 1,
+                    "commit_sha": commit_sha,
+                    "merged_artifact_name": "ai-arena-fast-4x4-17",
+                },
+            )
+            self.write_json(recovered, "manifest.json", merged_arena(commit_sha))
+
+            self.run_recovery(root, sources, artifacts, "2026-09-24T19:30:00Z")
+            self.run_recovery(root, sources, artifacts, "2026-09-25T01:30:00Z")
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            self.assertEqual(record["status"], "completed")
+            self.assertEqual(len(record["measurements"]), 1)
+            self.assertTrue((root / "evidence" / "exp-neural-arena-2026-09.json").exists())
+
+    def test_recovery_invalidates_successful_run_after_evidence_retention_expires(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary = Path(temporary_directory)
+            root = temporary / "experiment-records"
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            plan = self.write_json(temporary, "plan.json", planned_record(commit_sha))
+            sources = self.write_json(
+                temporary, "source-runs.json", {"workflow_runs": [self.recovery_source_run(commit_sha)]}
+            )
+            self.bind_plan(root, plan, commit_sha)
+
+            self.run_recovery(root, sources, temporary / "artifacts", "2026-10-08T13:30:01Z")
+            record = json.loads((root / "records" / "exp-neural-arena-2026-09.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["status"], "invalidated")
+            self.assertIn("evidence unavailable", record["invalidation_reason"])
+
+    def test_recovery_invalidates_failed_run_without_measured_arena_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary = Path(temporary_directory)
+            root = temporary / "experiment-records"
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            plan = self.write_json(temporary, "plan.json", planned_record(commit_sha))
+            sources = self.write_json(
+                temporary,
+                "source-runs.json",
+                {"workflow_runs": [self.recovery_source_run(commit_sha, conclusion="failure")]},
+            )
+            self.bind_plan(root, plan, commit_sha)
+
+            self.run_recovery(root, sources, temporary / "artifacts", "2026-09-24T13:30:00Z")
+            record = json.loads((root / "records" / "exp-neural-arena-2026-09.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["status"], "invalidated")
+            self.assertIn("no measured Arena evidence", record["invalidation_reason"])
+
+    def test_recovery_collects_measured_evidence_from_a_failed_attempt(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary = Path(temporary_directory)
+            root = temporary / "experiment-records"
+            artifacts = temporary / "artifacts" / "123456789"
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            plan = self.write_json(temporary, "plan.json", planned_record(commit_sha))
+            sources = self.write_json(
+                temporary,
+                "source-runs.json",
+                {"workflow_runs": [self.recovery_source_run(commit_sha, conclusion="failure")]},
+            )
+            self.bind_plan(root, plan, commit_sha)
+            self.write_json(
+                artifacts,
+                "receipt.json",
+                {
+                    "receipt_schema_version": 1,
+                    "experiment": {"tracking_state": "planned", "experiment_id": "exp-neural-arena-2026-09"},
+                    "source_run_id": 123456789,
+                    "source_run_attempt": 1,
+                    "commit_sha": commit_sha,
+                    "merged_artifact_name": "ai-arena-fast-4x4-17",
+                },
+            )
+            self.write_json(artifacts, "manifest.json", merged_arena(commit_sha))
+
+            self.run_recovery(root, sources, temporary / "artifacts", "2026-09-24T13:30:00Z")
+            record = json.loads((root / "records" / "exp-neural-arena-2026-09.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["status"], "completed")
+
+    def test_recovery_leaves_a_still_running_attempt_in_progress(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary = Path(temporary_directory)
+            root = temporary / "experiment-records"
+            commit_sha = "abcdef0123456789abcdef0123456789abcdef01"
+            plan = self.write_json(temporary, "plan.json", planned_record(commit_sha))
+            source = self.recovery_source_run(commit_sha)
+            source["conclusion"] = None
+            sources = self.write_json(temporary, "source-runs.json", {"workflow_runs": [source]})
+            self.bind_plan(root, plan, commit_sha)
+
+            self.run_recovery(root, sources, temporary / "artifacts", "2026-09-24T13:30:00Z")
+            record = json.loads((root / "records" / "exp-neural-arena-2026-09.json").read_text(encoding="utf-8"))
+            self.assertEqual(record["status"], "in_progress")
 
     def test_trusted_planned_completion_updates_canonical_history_and_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:

@@ -44,7 +44,16 @@ class AiArenaWorkflowTests(unittest.TestCase):
         self.assertIn("cancel-in-progress: false", workflow)
         self.assertIn("collect_ai_arena_completion.py", workflow)
         self.assertIn("git commit", workflow)
-        self.assertNotIn("schedule:", workflow)
+
+    def test_recovery_scan_runs_every_six_hours_without_dispatching_arena_work(self) -> None:
+        workflow = COLLECTOR_WORKFLOW.read_text(encoding="utf-8")
+
+        self.assertIn("schedule:", workflow)
+        self.assertRegex(workflow, r"cron: ['\"]\d+ \*/6 \* \* \*['\"]")
+        self.assertIn("github.event_name == 'schedule'", workflow)
+        self.assertIn("recover_ai_arena_completions.py", workflow)
+        self.assertNotIn("gh workflow run", workflow)
+        self.assertNotIn("workflow_dispatch:", workflow)
 
 
 if __name__ == "__main__":

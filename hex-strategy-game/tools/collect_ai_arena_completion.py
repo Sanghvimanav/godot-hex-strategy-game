@@ -52,8 +52,8 @@ def validate_completion_metadata(value: dict[str, Any], receipt: dict[str, Any])
         raise CollectionError("only the AI Arena workflow can be collected")
     if value.get("event_name") != "workflow_dispatch":
         raise CollectionError("only manually dispatched AI Arena runs are trusted")
-    if value.get("conclusion") != "success":
-        raise CollectionError("only successful AI Arena runs can be collected")
+    if value.get("conclusion") not in {"success", "failure"}:
+        raise CollectionError("only successful or evidence-producing failed AI Arena runs can be collected")
     for field in ("source_run_id", "source_run_attempt"):
         observed = require_positive_integer(value.get(field), f"completion.{field}")
         if observed != receipt[field]:
