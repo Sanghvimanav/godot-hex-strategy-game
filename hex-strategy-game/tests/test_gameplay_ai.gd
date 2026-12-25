@@ -242,6 +242,7 @@ static func _test_fog(tests: Node) -> bool:
 				options.fixed_other_group_actions = candidate.player_actions
 			"hints":
 				candidate.enemy_count = 42
+				candidate.scenario_id = "arena_duel_s999"
 				candidate.groups[0].units[0].legal_options = [{"action_key": "rest"}]
 		var paired := GameplayAI.new().plan_turn(candidate, "first", 1, "zerg", "terran", options)
 		if not paired.valid or paired.observation != view or paired.actions != result.actions \
@@ -249,10 +250,13 @@ static func _test_fog(tests: Node) -> bool:
 				or paired.diagnostics.ranked_results != result.diagnostics.ranked_results:
 			tests._fail("Private %s must not enter seeded planning" % change)
 			return false
-	world.groups[1].units[0].cell = [1, 0]
+	world.groups[1].units[0].cell = [0, 1]
 	var changed := GameplayAI.new().plan_turn(world, "first", 1, "zerg", "terran", settings)
 	if not changed.valid or changed.observation == view or changed.diagnostics.ranked_results == result.diagnostics.ranked_results:
 		tests._fail("Removing the visible opponent must change the search results")
+		return false
+	if changed.diagnostics.best_worst_evaluation_breakdown.terminal != 0.0:
+		tests._fail("An empty field of view cannot prove elimination on a command map")
 		return false
 	tests._pass("Only observable changes affect seeded gameplay planning")
 	return true
@@ -268,6 +272,16 @@ static func _test_sighting_memory(tests: Node) -> bool:
 	if not second.valid or not second.observation.groups[1].units.is_empty() \
 			or second.observation.get("last_seen", {}).get(2) != {"turn": 1, "unit": first.observation.groups[1].units[0]}:
 		tests._fail("Losing sight must preserve only the old sighting outside the live board")
+		return false
+	if second.diagnostics.best_worst_evaluation_breakdown.terminal != 0.0:
+		tests._fail("An empty field of view cannot prove elimination on an ordinary map")
+		return false
+	var other := GameplayAI.new()
+	other.plan_turn(_one_hp_zergling_vs_marine_state(), "paired", 1, "zerg", "terran", settings)
+	world.groups[1].units.clear()
+	var paired := other.plan_turn(world, "paired", 2, "zerg", "terran", settings)
+	if paired.observation != second.observation or paired.diagnostics.ranked_results != second.diagnostics.ranked_results:
+		tests._fail("A disappearance outside sight must not change memory or search")
 		return false
 	var fresh := ai.plan_turn(world, "second", 2, "zerg", "terran", settings)
 	if not fresh.observation.last_seen.is_empty():

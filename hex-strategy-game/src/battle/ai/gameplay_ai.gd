@@ -2,9 +2,9 @@ extends RefCounted
 class_name GameplayAI
 ## Canonical pure-state action-selection entry point.
 ##
-## Gameplay, self-play, and arenas should call choose_actions instead of depending
-## directly on a concrete search or evaluator. The handwritten evaluator remains
-## the default; neural leaf evaluation is an explicit, fail-closed experiment.
+## Live seats use plan_turn to project observations before search. Offline replay
+## and self-play can supply a frozen input to choose_actions. The handwritten
+## evaluator remains the default.
 
 const PureStateOpponentResponseSearch = preload("res://src/simulation/pure_state_opponent_response_search.gd")
 const PureStatePolicyExploration = preload("res://src/simulation/pure_state_policy_exploration.gd")
@@ -76,8 +76,10 @@ static func _player_view(world: Dictionary, observer: String) -> Dictionary:
 			for cell in HexGrid.get_hexes_in_range(unit.cell[0], unit.cell[1], definition.sight_range):
 				visible[HexGrid.get_cell_key(cell.x, cell.y)] = true
 
-	var view := {"groups": [], "tile_resources": {}}
-	for key in ["scenario_id", "hex_radius", "command_hexes"]:
+	var view := {"observer_group": observer, "groups": [], "tile_resources": {}}
+	# Generated scenario IDs encode deployment seeds, which can also affect
+	# exploration hashes even when two visible boards are identical.
+	for key in ["hex_radius", "command_hexes"]:
 		if world.has(key):
 			view[key] = world[key]
 	for key in world.get("tile_resources", {}):
