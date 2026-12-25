@@ -56,3 +56,19 @@ class HandwrittenArenaTest(unittest.TestCase):
     def test_demo_seed_is_reserved_against_reuse(self):
         with self.assertRaises(ValueError):
             arena.freeze({**self.plan, "seeds": [619997, 620100], "game_cap": 4}, self.revision)
+
+    def test_run_rejects_untracked_unit_definition_before_starting(self):
+        import subprocess
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                            "commit", "--allow-empty", "-qm", "fixture"], cwd=root, check=True)
+            units = root / "src/unit/definitions"
+            units.mkdir(parents=True)
+            (units / "extra.tres").touch()
+            with patch.object(arena, "PROJECT", root), self.assertRaisesRegex(ValueError, "untracked"):
+                arena.run(self.plan, root / "results", "unused")
+            self.assertFalse((root / "results").exists())

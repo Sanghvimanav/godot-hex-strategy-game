@@ -159,6 +159,9 @@ def run(plan, root, godot):
 
     if git("status", "--porcelain", "--untracked-files=no"):
         raise ValueError("commit tracked changes before measurement")
+    # Include ignored runtime inputs too. Godot cache and generated sidecars are local.
+    if git("ls-files", "--others", "--", ".", ":!*.uid", ":!.godot", ":!*.pyc"):
+        raise ValueError("remove or commit untracked project inputs before measurement")
     revision = git("rev-parse", "HEAD")
     record = freeze(plan, revision)
     experiment = record["experiment_id"]
