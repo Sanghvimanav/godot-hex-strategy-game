@@ -1,0 +1,147 @@
+{
+  "arena_suite_version": 4,
+  "challenger_decisive_win_rate": 1.0,
+  "challenger_evaluator": "handwritten",
+  "challenger_profile": "fast",
+  "challenger_search_simulations": 29,
+  "challenger_settings": {
+    "evaluator": "handwritten",
+    "evaluator_settings": {},
+    "exploration_profile": "greedy",
+    "exploration_seed": 0,
+    "fixed_other_group_actions": {},
+    "opponent_max_actions_per_unit": 8,
+    "opponent_max_plans": 2,
+    "own_max_actions_per_unit": 8,
+    "own_max_plans": 2,
+    "policy": "opponent_response"
+  },
+  "champion_evaluator": "handwritten",
+  "champion_profile": "balanced",
+  "champion_search_simulations": 83,
+  "champion_settings": {
+    "evaluator": "handwritten",
+    "evaluator_settings": {},
+    "exploration_profile": "greedy",
+    "exploration_seed": 0,
+    "fixed_other_group_actions": {},
+    "opponent_max_actions_per_unit": 8,
+    "opponent_max_plans": 4,
+    "own_max_actions_per_unit": 8,
+    "own_max_plans": 4,
+    "policy": "opponent_response"
+  },
+  "code_revision": "4550cd3e1121f97703af5c39ebc172fd3b029780",
+  "counts": {
+    "challenger": 2,
+    "champion": 0,
+    "draw": 0,
+    "failed": 0,
+    "unresolved": 0
+  },
+  "decisive_games": 2,
+  "games": [
+    {
+      "base_scenario_id": "scout_kite",
+      "challenger_group": "terran",
+      "challenger_search": {
+        "decisions": 3,
+        "simulations": 10
+      },
+      "champion_group": "zerg",
+      "champion_search": {
+        "decisions": 3,
+        "simulations": 30
+      },
+      "command_hexes": {
+        "terran": [
+          3,
+          -3
+        ],
+        "zerg": [
+          -3,
+          3
+        ]
+      },
+      "final_alive_counts": {
+        "terran": 2,
+        "zerg": 0
+      },
+      "game_id": "scout_kite-s17539-challenger-terran",
+      "hex_radius": 3,
+      "map_profile": "compact_v1",
+      "max_non_progress_streak": 0,
+      "max_turns": 12,
+      "pair_id": "scout_kite-s17539",
+      "rotation_steps": 5,
+      "scenario_seed": 17539,
+      "status": "terminal",
+      "termination_reason": "elimination",
+      "turns_played": 3,
+      "valid": true,
+      "variation_passes": 1,
+      "variation_seed": 2452369794,
+      "winner_agent": "challenger",
+      "winner_group": "terran"
+    },
+    {
+      "base_scenario_id": "scout_kite",
+      "challenger_group": "zerg",
+      "challenger_search": {
+        "decisions": 5,
+        "simulations": 19
+      },
+      "champion_group": "terran",
+      "champion_search": {
+        "decisions": 5,
+        "simulations": 53
+      },
+      "command_hexes": {
+        "terran": [
+          3,
+          -3
+        ],
+        "zerg": [
+          -3,
+          3
+        ]
+      },
+      "final_alive_counts": {
+        "terran": 0,
+        "zerg": 3
+      },
+      "game_id": "scout_kite-s17539-challenger-zerg",
+      "hex_radius": 3,
+      "map_profile": "compact_v1",
+      "max_non_progress_streak": 0,
+      "max_turns": 12,
+      "pair_id": "scout_kite-s17539",
+      "rotation_steps": 5,
+      "scenario_seed": 17539,
+      "status": "terminal",
+      "termination_reason": "elimination",
+      "turns_played": 5,
+      "valid": true,
+      "variation_passes": 1,
+      "variation_seed": 2452369794,
+      "winner_agent": "challenger",
+      "winner_group": "zerg"
+    }
+  ],
+  "games_requested": 2,
+  "manifest_schema_version": 1,
+  "map_profile": "compact_v1",
+  "mean_turns": 4.0,
+  "pairs_requested": 1,
+  "preset": "fast",
+  "preset_games": 16,
+  "preset_pairs": 8,
+  "rules_version": "4550cd3e1121f97703af5c39ebc172fd3b029780",
+  "seed_base": 1701,
+  "shard_count": 8,
+  "shard_index": 2,
+  "shard_key": "pair_id_round_robin",
+  "termination_counts": {
+    "elimination": 2
+  }
+}
