@@ -1,0 +1,10 @@
+{
+  "experiment_id": "exp-t06-handwritten",
+  "hypothesis": "Fast uses fewer search simulations than Balanced over the same two games.",
+  "seeds": [619997],
+  "game_cap": 2,
+  "seconds_cap": 120,
+  "incremental_usd": 0,
+  "champion": {"name": "balanced", "own": 4, "replies": 4},
+  "challenger": {"name": "fast", "own": 2, "replies": 2}
+}

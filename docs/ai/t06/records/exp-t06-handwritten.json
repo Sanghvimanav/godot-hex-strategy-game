@@ -1,0 +1,184 @@
+{
+  "amendments": [],
+  "authorship": {
+    "hypothesis": "agent",
+    "interpretation": "agent",
+    "next_decision": "agent"
+  },
+  "controlled_change": "Swap named handwritten search settings across both factions.",
+  "created_at": "2026-12-25T20:07:12.348157+00:00",
+  "data_sources": [
+    {
+      "role": "familiar_evaluation",
+      "source_id": "compact-v4-619997"
+    }
+  ],
+  "evidence_quality": "reproducible_raw_output",
+  "experiment_id": "exp-t06-handwritten",
+  "frozen_conditions": {
+    "challenger": {
+      "configuration": "{\"name\": \"fast\", \"own\": 2, \"replies\": 2}",
+      "identifier": "fast",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "code_revision": "git:c7d8bbf9ea1180182df18516ed7d6adaf4d3a084",
+    "execution": {
+      "decision_time_budget_ms": 5000,
+      "hardware": "macOS-26.7.3-arm64-arm-64bit",
+      "runner_type": "local CPU",
+      "timing": "observed target only, fixed work",
+      "worker_count": 1
+    },
+    "fixture_or_seed_source": "compact-v4-619997",
+    "handwritten_evaluator": {
+      "configuration": "{\"name\": \"balanced\", \"own\": 4, \"replies\": 4}",
+      "identifier": "balanced",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "plan": {
+      "challenger": {
+        "name": "fast",
+        "own": 2,
+        "replies": 2
+      },
+      "champion": {
+        "name": "balanced",
+        "own": 4,
+        "replies": 4
+      },
+      "experiment_id": "exp-t06-handwritten",
+      "game_cap": 2,
+      "hypothesis": "Fast uses fewer search simulations than Balanced over the same two games.",
+      "incremental_usd": 0,
+      "seconds_cap": 120,
+      "seeds": [
+        619997
+      ]
+    },
+    "rules_version": "c7d8bbf9ea1180182df18516ed7d6adaf4d3a084"
+  },
+  "hypothesis": "Fast uses fewer search simulations than Balanced over the same two games.",
+  "interpretation": "Challenger used -94 simulations relative to champion. Match strength remains inconclusive.",
+  "measurements": [
+    {
+      "measurement_id": "validation",
+      "raw_metrics": {
+        "challenger": {
+          "decisions": 12,
+          "identifier": "fast",
+          "p50_ms": 13.644,
+          "p95_ms": 23.05,
+          "simulations": 40,
+          "target_misses": 0
+        },
+        "champion": {
+          "decisions": 12,
+          "identifier": "balanced",
+          "p50_ms": 26.353,
+          "p95_ms": 45.004,
+          "simulations": 134,
+          "target_misses": 0
+        },
+        "counts": {
+          "challenger": 0,
+          "champion": 1,
+          "draw": 1,
+          "failed": 0,
+          "unresolved": 0
+        },
+        "incremental_usd": 0,
+        "usd_per_game": 0
+      },
+      "recorded_at": "2026-12-25T20:07:13.877206+00:00"
+    }
+  ],
+  "next_decision": "Review paired outcomes and timing before selecting another comparison. Keep defaults.",
+  "pipeline": {
+    "candidate_pipeline_elapsed_seconds": 0,
+    "cycles": [
+      {
+        "cycle_id": "local",
+        "data_volume": {
+          "games": 2
+        },
+        "diagnostics": {
+          "challenger": {
+            "decisions": 12,
+            "identifier": "fast",
+            "p50_ms": 13.644,
+            "p95_ms": 23.05,
+            "simulations": 40,
+            "target_misses": 0
+          },
+          "champion": {
+            "decisions": 12,
+            "identifier": "balanced",
+            "p50_ms": 26.353,
+            "p95_ms": 45.004,
+            "simulations": 134,
+            "target_misses": 0
+          },
+          "counts": {
+            "challenger": 0,
+            "champion": 1,
+            "draw": 1,
+            "failed": 0,
+            "unresolved": 0
+          },
+          "incremental_usd": 0,
+          "usd_per_game": 0
+        },
+        "elapsed_seconds": 1.529049,
+        "ended_at": "2026-12-25T20:07:13.877206+00:00",
+        "interim_result": "Validation only",
+        "started_at": "2026-12-25T20:07:12.348157+00:00"
+      }
+    ],
+    "ended_at": "2026-12-25T20:07:13.877206+00:00",
+    "final_evaluation_elapsed_seconds": 1.529049,
+    "started_at": "2026-12-25T20:07:12.348157+00:00",
+    "total_experiment_elapsed_seconds": 1.529049,
+    "training_source_ids": []
+  },
+  "promotion_gate": {
+    "eligibility_assessment": {
+      "blocking_reasons": [
+        "Validation openings cannot confirm promotion."
+      ],
+      "checks": [
+        {
+          "check_id": "purpose",
+          "detail": "Validation openings cannot confirm promotion.",
+          "passed": false
+        }
+      ],
+      "eligible": false,
+      "outcome_checks": [
+        {
+          "check_id": "matched",
+          "detail": "Both seats completed.",
+          "passed": true
+        }
+      ]
+    },
+    "gate_version": "validation-only-v1",
+    "snapshot": {
+      "purpose": "selection"
+    },
+    "state": "diagnostic_only"
+  },
+  "raw_evidence": [
+    {
+      "description": "Per-game outcomes and settings",
+      "reference": "exp-t06-handwritten/manifest.json"
+    },
+    {
+      "description": "Joint orders and per-turn search metrics",
+      "reference": "exp-t06-handwritten/traces.jsonl"
+    }
+  ],
+  "record_schema_version": 1,
+  "status": "completed"
+}
