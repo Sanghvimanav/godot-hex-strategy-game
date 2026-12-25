@@ -13,9 +13,11 @@ var _planned_turn := 0
 var _committed_turn := 0
 var _ai: String
 var _human: String
+var _arena_state: Callable
 
 
-func setup(units: UnitsContainer, settings := GameplayAI.handwritten_settings(8, 4, 8, 4), budget_ms := 500) -> void:
+func setup(units: UnitsContainer, settings := GameplayAI.handwritten_settings(8, 4, 8, 4), budget_ms := 500, arena_state := Callable()) -> void:
+	_arena_state = arena_state
 	_settings = settings
 	_budget_ms = budget_ms
 	_units = units
@@ -28,8 +30,12 @@ func _on_planning_started() -> void:
 	if not outcome.is_empty() or _units.turn_number <= _planned_turn:
 		return
 	_planned_turn = _units.turn_number
-	var world := _units._build_game_state_from_scene()
-	world["hex_radius"] = get_parent().hex_map.hex_radius
+	var world: Dictionary
+	if _arena_state.is_valid():
+		world = _arena_state.call()
+	else:
+		world = _units._build_game_state_from_scene()
+		world["hex_radius"] = get_parent().hex_map.hex_radius
 	_planner.start(world, str(get_instance_id()), _planned_turn, _ai, _human, _settings, _budget_ms)
 
 
@@ -98,6 +104,10 @@ func _apply_orders(actions: Array) -> bool:
 
 
 func resolve(state: Dictionary, actions: Dictionary) -> void:
+	# Arena owns command-hex adjudication, turn limits and its result overlay.
+	if _arena_state.is_valid():
+		turn_resolved.emit(_committed_turn, state.duplicate(true), actions, _decision, outcome)
+		return
 	outcome = PureStateCommandHexRules.elimination_outcome(state, _human, _ai)
 	turn_resolved.emit(_committed_turn, state.duplicate(true), actions, _decision, outcome)
 	if not outcome.is_empty():

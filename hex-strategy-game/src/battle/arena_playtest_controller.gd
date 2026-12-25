@@ -78,7 +78,9 @@ func setup(scenario: Dictionary, units: UnitsContainer, hex_map: Node) -> bool:
 	_ai_variant = str(_arena_config.get("ai_variant", _arena_config.get("evaluator", ArenaPlaytestScenario.DEFAULT_AI_VARIANT)))
 	if _ai_variant not in ArenaPlaytestScenario.available_ai_variants():
 		return false
-	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_LLM:
+	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+		_ai_settings = preload("res://src/battle/ai/local_opponent.gd").settings(true)
+	elif _ai_variant == ArenaPlaytestScenario.AI_VARIANT_LLM:
 		var llm_settings := LlmAiSettings.new()
 		llm_settings.load_from_disk()
 		if not llm_settings.has_configured_key() or llm_settings.model.strip_edges().is_empty():
@@ -115,7 +117,16 @@ func setup(scenario: Dictionary, units: UnitsContainer, hex_map: Node) -> bool:
 	]
 
 	EventBus.planning_started.connect(_on_planning_started)
-	EventBus.planning_complete.connect(_on_planning_complete)
+	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+		# Subscribe after this controller so the immutable Arena state is ready first.
+		var offline := preload("res://src/battle/offline_match.gd").new()
+		get_parent().add_child(offline)
+		_units.offline_match = offline
+		_units.multiplayer_my_group = _human_group
+		offline.setup(_units, _ai_settings, _arena_config.budget_ms, func(): return _pending_state_before)
+		offline.turn_resolved.connect(_resolve_preview)
+	else:
+		EventBus.planning_complete.connect(_on_planning_complete)
 	EventBus.turn_changed.connect(_on_turn_changed)
 	_build_hud()
 	_draw_command_hex_markers()
@@ -141,6 +152,8 @@ func _on_planning_started() -> void:
 	# hidden choice. The LLM batch path may be restarted by UnitsContainer, but its
 	# snapshot is still the same untouched start-of-turn scene.
 	if live_turn == _planned_turn_number:
+		if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+			return
 		if _ai_variant != ArenaPlaytestScenario.AI_VARIANT_LLM and not _pending_ai_decision.is_empty():
 			_apply_ai_actions_to_scene(_pending_ai_decision.get("actions", []) as Array)
 		return
@@ -152,6 +165,10 @@ func _on_planning_started() -> void:
 	_pending_state_before = _current_state.duplicate(true)
 	_pending_state_before["command_hexes"] = _command_hexes.duplicate(true)
 	_pending_ai_decision.clear()
+
+	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+		_update_hud(live_turn)
+		return
 
 	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_LLM:
 		# ArenaUnitsContainer enables the existing deferred single-player LLM batch
@@ -198,6 +215,19 @@ func _on_planning_complete() -> void:
 				"validated_llm_plan_seen_in_match": bool(_units.match_had_llm_validated_plan),
 			},
 		}
+	_simulate_submission()
+
+
+func _resolve_preview(turn: int, _state: Dictionary, actions: Dictionary, decision: Dictionary, _outcome: Dictionary) -> void:
+	if _finished or turn != _planned_turn_number:
+		return
+	_pending_ai_decision = decision.duplicate(true)
+	_pending_player_actions = actions.duplicate(true)
+	_simulate_submission()
+	_commit_pending_turn()
+
+
+func _simulate_submission() -> void:
 	_pending_simulation = PureStateSimulator.simulate_turn(_pending_state_before, _pending_player_actions)
 	var next_state_variant = _pending_simulation.get("next_state", {})
 	if not (next_state_variant is Dictionary) or (next_state_variant as Dictionary).is_empty():
@@ -243,6 +273,9 @@ func _commit_pending_turn() -> void:
 		"ai_settings": (_pending_ai_decision.get("settings", {}) as Dictionary).duplicate(true),
 		"ai_diagnostics": (_pending_ai_decision.get("diagnostics", {}) as Dictionary).duplicate(true),
 	}
+	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+		for field in ["budget_ms", "early_submit", "completed_stage", "completed_usec", "fallback"]:
+			turn_record[field] = _pending_ai_decision[field]
 	_history.append(turn_record)
 	_current_state = state_after
 
@@ -305,6 +338,8 @@ func _finish_session(status: String, winner: String, termination_reason: String,
 	if _finished:
 		return
 	_finished = true
+	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+		_units.offline_match.outcome = {"winner": winner, "termination_reason": termination_reason}
 	var artifacts := ArenaPlaytestData.build_artifacts(
 		_game_id,
 		_human_group,
@@ -350,6 +385,8 @@ func _llm_settings_metadata(settings: RefCounted) -> Dictionary:
 
 
 func _opponent_label() -> String:
+	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+		return "Selective preview · %d ms" % _arena_config.budget_ms
 	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_LLM:
 		return "LLM/%s" % str(_ai_settings.get("model", "configured model"))
 	return "%s/%s" % [_ai_variant, str(_arena_config.get("agent_profile", "fast"))]

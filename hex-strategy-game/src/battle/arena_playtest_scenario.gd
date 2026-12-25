@@ -12,6 +12,8 @@ const DEFAULT_PRESET := "fast"
 const DEFAULT_AGENT_PROFILE := "fast"
 const AI_VARIANT_HANDWRITTEN := "handwritten"
 const AI_VARIANT_NEURAL := "neural"
+const LocalOpponent = preload("res://src/battle/ai/local_opponent.gd")
+const AI_VARIANT_PREVIEW := "selective_preview"
 const AI_VARIANT_LLM := "llm"
 const DEFAULT_AI_VARIANT := AI_VARIANT_HANDWRITTEN
 const DEFAULT_EVALUATOR := AI_VARIANT_HANDWRITTEN
@@ -29,7 +31,7 @@ static func available_agent_profiles() -> Array[String]:
 
 
 static func available_ai_variants() -> Array[String]:
-	return [AI_VARIANT_HANDWRITTEN, AI_VARIANT_NEURAL, AI_VARIANT_LLM]
+	return [AI_VARIANT_HANDWRITTEN, AI_VARIANT_NEURAL, AI_VARIANT_LLM, AI_VARIANT_PREVIEW]
 
 
 static func build(
@@ -39,7 +41,8 @@ static func build(
 	map_profile: String = PureStateArenaSuite.DEFAULT_MAP_PROFILE,
 	preset: String = DEFAULT_PRESET,
 	ai_variant: String = DEFAULT_AI_VARIANT,
-	neural_checkpoint_path: String = PureStateNeuralEvaluator.DEFAULT_CHECKPOINT_PATH
+	neural_checkpoint_path: String = PureStateNeuralEvaluator.DEFAULT_CHECKPOINT_PATH,
+	budget_ms: int = 500
 ) -> Dictionary:
 	if human_group not in ["terran", "zerg"]:
 		return {}
@@ -90,10 +93,17 @@ static func build(
 		str(command_hexes.get("zerg", [])),
 	]
 
-	var evaluator := ai_variant if ai_variant != AI_VARIANT_LLM else AI_VARIANT_LLM
+	var evaluator := ai_variant
+	if ai_variant == AI_VARIANT_PREVIEW:
+		if budget_ms not in LocalOpponent.BUDGETS:
+			return {}
+		evaluator = AI_VARIANT_HANDWRITTEN
+		agent_profile = "balanced"
 	var scenario_id := "arena_playtest_s%d_%s_%s" % [scenario_seed, ai_variant, agent_profile]
 	var variant_description := "canonical GameplayAI with the handwritten evaluator (%s profile)" % agent_profile
-	if ai_variant == AI_VARIANT_NEURAL:
+	if ai_variant == AI_VARIANT_PREVIEW:
+		variant_description = "%s · %d ms" % [LocalOpponent.PREVIEW_LABEL, budget_ms]
+	elif ai_variant == AI_VARIANT_NEURAL:
 		variant_description = "canonical GameplayAI with the neural evaluator (%s profile)" % agent_profile
 	elif ai_variant == AI_VARIANT_LLM:
 		variant_description = "the existing single-player LLM planner"
@@ -119,6 +129,7 @@ static func build(
 			"map_profile": map_profile,
 			"ai_variant": ai_variant,
 			"agent_profile": agent_profile,
+			"budget_ms": budget_ms if ai_variant == AI_VARIANT_PREVIEW else 0,
 			"search_profile_applies": ai_variant != AI_VARIANT_LLM,
 			"evaluator": evaluator,
 			"neural_checkpoint_path": neural_checkpoint_path if ai_variant == AI_VARIANT_NEURAL else "",
