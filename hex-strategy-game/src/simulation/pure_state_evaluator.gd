@@ -74,7 +74,7 @@ static func evaluate_breakdown(game_state: Dictionary, group_name: String) -> Di
 		if outcome.winner != "":
 			terminal_component = TERMINAL_WEIGHT if outcome.winner == group_name else -TERMINAL_WEIGHT
 	elif enemy_group_count > 0:
-		if int(own["units"]) > 0 and int(enemies["units"]) == 0:
+		if int(own["units"]) > 0 and int(enemies["units"]) == 0 and game_state.get("observer_group") != group_name:
 			terminal_component = TERMINAL_WEIGHT
 		elif int(own["units"]) == 0 and int(enemies["units"]) > 0:
 			terminal_component = -TERMINAL_WEIGHT

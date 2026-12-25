@@ -111,6 +111,10 @@ static func adjudicate_turn(before: Dictionary, after: Dictionary) -> Dictionary
 	var held_a: bool = capture.completed[a]
 	var held_b: bool = capture.completed[b]
 	var eliminated := elimination_outcome(after, a, b)
+	# The planner can confirm its own losses, but the opponent may have
+	# survivors outside its field of view. Authoritative states have no observer.
+	if before.has("observer_group") and eliminated.get("winner") == before.observer_group:
+		eliminated = {}
 	if held_a and held_b:
 		capture.outcome = {"winner": "", "termination_reason": "simultaneous_command_hex_capture"}
 	elif not eliminated.is_empty():
