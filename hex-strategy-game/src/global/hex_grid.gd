@@ -170,3 +170,14 @@ static func get_aoe_tiles(from_cell: Vector2, target_cell: Vector2, area_of_effe
 			cr += d.y
 		result.append(Vector2i(cq, cr))
 	return result
+
+
+static func add_sight(visible: Dictionary, q: int, r: int, sight_range: int) -> void:
+	if sight_range > 0:
+		for cell in get_hexes_in_range(q, r, sight_range):
+			visible[get_cell_key(cell.x, cell.y)] = true
+
+
+## No active observer with positive sight means fog is disabled.
+static func is_visible_cell(visible: Dictionary, key: String) -> bool:
+	return visible.is_empty() or visible.has(key)
