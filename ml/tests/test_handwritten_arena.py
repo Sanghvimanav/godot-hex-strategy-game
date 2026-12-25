@@ -69,3 +69,13 @@ class HandwrittenArenaTest(unittest.TestCase):
             with patch.object(arena, "PROJECT", root), self.assertRaisesRegex(ValueError, "untracked"):
                 arena.run(self.plan, root / "results", "unused")
             self.assertFalse((root / "results").exists())
+
+    def test_screening_policy_and_seed_reservations(self):
+        script = {"name": "pred", "specialist": "predictive"}
+        plan = {**self.plan, "champion": script, "game_cap": 16, "seeds": list(range(630000, 630008))}
+        record = arena.freeze(plan, self.revision)
+        records.validate_record(record)
+        self.assertIn("predictive", record["frozen_conditions"]["handwritten_evaluator"]["configuration"])
+        for change in ({"seeds": [630001]}, {"champion": dict(script, specialist="typo")}):
+            with self.assertRaises(ValueError):
+                arena.freeze({**plan, **change}, self.revision)

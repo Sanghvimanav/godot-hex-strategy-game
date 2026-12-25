@@ -37,6 +37,10 @@ def freeze(plan, revision):
             raise ValueError(f"insufficient {key}")
     for role in ROLES:
         profile = plan[role]
+        if role == "champion" and set(profile) == {"name", "specialist"}:
+            if profile["specialist"] not in ("predictive", "rush", "retreat"):
+                raise ValueError("unknown screening opponent")
+            continue
         if set(profile) - {"name", "own", "replies", "flags"}:
             raise ValueError("unknown profile option")
         for key in ("own", "replies"):
@@ -103,13 +107,18 @@ def verified_metrics(record, manifest, traces):
     for role in ROLES:
         profile = plan[role]
         settings = manifest[role + "_settings"]
-        required = dict(evaluator="handwritten", policy="opponent_response",
+        if "specialist" in profile:
+            if settings != {"specialist": profile["specialist"]} or manifest[role + "_profile"] != profile["name"]:
+                raise ValueError("screening opponent mismatch")
+            required = settings
+        else:
+            required = dict(evaluator="handwritten", policy="opponent_response",
                         own_max_actions_per_unit=8, opponent_max_actions_per_unit=8,
                         exploration_profile="greedy", exploration_seed=0,
                         fixed_other_group_actions={}, own_max_plans=profile["own"],
                         opponent_max_plans=profile["replies"], **profile.get("flags", {}))
         # Earlier runs predate the flags. Missing flags were disabled.
-        for flag in ("distinct_threats", "joint_edits", "selective_depth"):
+        for flag in ("distinct_threats", "joint_edits", "selective_depth", "paired_forecast"):
             if settings.get(flag, False) != profile.get("flags", {}).get(flag, False):
                 raise ValueError("policy flag mismatch")
         if manifest[role + "_profile"] != profile["name"] or any(settings.get(k) != v for k, v in required.items()):

@@ -7,6 +7,7 @@ const PureStateSelfPlaySuite = preload("res://src/simulation/pure_state_self_pla
 
 static func run_all(tests: Node) -> bool:
 	var ok := true
+	ok = _test_screen_specialists(tests) and ok
 	ok = _test_generated_states_are_seeded_and_reproducible(tests) and ok
 	ok = _test_fast_preset_covers_each_family_once(tests) and ok
 	ok = _test_official_seed_sets_are_frozen_and_nested(tests) and ok
@@ -151,4 +152,27 @@ static func _test_asymmetric_rollout_records_per_side_search_cost(tests: Node) -
 		tests._fail("arena metrics should expose simulated plan pairs for both agents: %s" % metrics)
 		return false
 	tests._pass("arena rollout compares independent configs and measures their search cost")
+	return true
+
+
+static func _test_screen_specialists(tests: Node) -> bool:
+	var marine := {"unit_id": 1, "cell": [0, 0], "health": 4, "energy": 4,
+		"def_path": "res://src/unit/definitions/marine.tres"}
+	var enemy := {"unit_id": 2, "cell": [2, 0], "health": 3, "energy": 4,
+		"def_path": "res://src/unit/definitions/zergling.tres"}
+	var state := {"hex_radius": 3, "command_hexes": {"terran": [-3, 0], "zerg": [3, 0]},
+		"groups": [{"name": "terran", "units": [marine]}, {"name": "zerg", "units": [enemy]}]}
+	var script = load("res://tools/screen_specialist.gd")
+	if script == null:
+		tests._fail("Missing screening opponent")
+		return false
+	for policy in ["predictive", "rush", "retreat"]:
+		if policy == "retreat":
+			enemy.cell = [0, 0]
+		var choice: Dictionary = script.new().plan_turn(state, "test", 1, "terran", "zerg", {"specialist": policy})
+		var key := "move_short" if policy == "rush" else "attack_short"
+		if choice.actions.size() != 1 or choice.actions[0].action_key != key or choice.actions[0].end_point != [1, 0]:
+			tests._fail("%s should %s on the open approach, got %s" % [policy, key, choice.actions])
+			return false
+	tests._pass("Local specialists cover an advance, a rush and a retreat")
 	return true
