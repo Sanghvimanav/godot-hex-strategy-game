@@ -34,6 +34,13 @@ def matched_games(control, trial):
     return zip(control["games"], trial["games"])
 
 
+def common_turns(control, trial):
+    for index, (a, b) in enumerate(zip(control, trial)):
+        if any(a[k] != b[k] for k in ("terran_actions", "zerg_actions")):
+            return index + 1
+    return min(len(control), len(trial))
+
+
 def compare(folders, godot=None):
     manifests = [json.loads((folder / "manifest.json").read_text()) for folder in folders]
     control = manifests[0]
@@ -54,40 +61,54 @@ def compare(folders, godot=None):
             }
         report["arms"][folder.name] = arm
     if godot:
-        openings = []
+        baseline = None
         for folder, manifest in zip(folders, manifests):
-            rows = read_openings(folder, manifest, godot)
-            openings.append(rows)
-            report["arms"][folder.name]["opening_changes"] = {
-                key: delta for key, row in rows.items()
-                if (delta := changes(openings[0][key], row))
-            }
-            report["arms"][folder.name]["opening_simulations"] = sum(row["work"] for row in rows.values())
+            rows, histories = read_decisions(folder, manifest, godot)
+            if baseline is None:
+                baseline, reference = rows, histories
+            arm = report["arms"][folder.name]
+            arm["offline_simulations"] = sum(row["work"] for row in rows.values())
+            arm["common_turns"] = 0
+            arm["changes"] = {}
+            for game, history in histories.items():
+                count = common_turns(reference[game], history)
+                arm["common_turns"] += count
+                for turn in range(1, count + 1):
+                    key = (game, turn)
+                    delta = changes(baseline[key], rows[key])
+                    if delta:
+                        arm["changes"][f"{game}/{turn}"] = delta
     return report
 
 
-def read_openings(folder, manifest, godot):
+def read_decisions(folder, manifest, godot):
     import subprocess
     result = subprocess.run([
-        godot, "--headless", "--log-file", str(folder / "openings.log"),
-        "--path", str(Path(__file__).resolve().parents[1]), "res://tools/arena_openings.tscn",
-        "--", str(folder / "manifest.json")
+        godot, "--headless", "--log-file", str(folder / "proposals.log"),
+        "--path", str(Path(__file__).resolve().parents[1]), "res://tools/arena_proposals.tscn",
+        "--", str(folder)
     ], capture_output=True, text=True, check=True, timeout=30)
-    rows = [json.loads(line[8:]) for line in result.stdout.splitlines() if line.startswith("OPENING ")]
-    traces = [json.loads(line) for line in (folder / "traces.jsonl").read_text().splitlines()]
-    if len(rows) != len(manifest["games"]) or len(traces) != len(rows):
-        raise ValueError("incomplete opening diagnostics")
-    for game, row, trace in zip(manifest["games"], rows, traces):
-        orders = trace["history"][0][game["challenger_group"] + "_actions"]
-        if row["id"] != game["game_id"] or signature(row["choice"]) != signature(orders):
-            raise ValueError("opening does not reproduce live decision")
-    return {row["id"]: row for row in rows}
+    rows = [json.loads(line[9:]) for line in result.stdout.splitlines() if line.startswith("PROPOSAL ")]
+    decisions = {(row["id"], row["turn"]): row for row in rows}
+    histories = {}
+    for line in (folder / "traces.jsonl").read_text().splitlines():
+        trace = json.loads(line)
+        histories[trace["game_id"]] = trace["history"]
+    if len(rows) != sum(game["turns_played"] for game in manifest["games"]):
+        raise ValueError("incomplete decision diagnostics")
+    for game in manifest["games"]:
+        for turn, record in enumerate(histories[game["game_id"]], 1):
+            orders = record[game["challenger_group"] + "_actions"]
+            row = decisions[game["game_id"], turn]
+            if signature(row["choice"]) != signature(orders):
+                raise ValueError("replay does not reproduce live decision")
+    return decisions, histories
 
 
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runs", type=Path, nargs="+", help="completed run directories, control first")
-    parser.add_argument("--godot", help="also compare common opening decisions outside timed runs")
+    parser.add_argument("--godot", help="also compare common decisions outside timed runs")
     args = parser.parse_args()
     print(json.dumps(compare([run.resolve() for run in args.runs], args.godot), indent=2))

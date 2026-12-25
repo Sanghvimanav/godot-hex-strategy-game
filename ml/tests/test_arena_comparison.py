@@ -23,3 +23,8 @@ class ArenaComparisonTest(unittest.TestCase):
         trial["games"][1]["variation_seed"] += 1
         with self.assertRaises(ValueError):
             comparison.matched_games(manifest, trial)
+
+    def test_first_different_order_ends_the_common_history(self):
+        hold = {"terran_actions": [], "zerg_actions": []}
+        moved = dict(hold, zerg_actions=[{"unit_id": 2}])
+        self.assertEqual(comparison.common_turns([hold] * 3, [hold, moved, hold]), 2)

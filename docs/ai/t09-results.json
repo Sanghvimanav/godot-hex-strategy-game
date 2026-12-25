@@ -1,0 +1,819 @@
+{
+  "revision": "ff7cc3d940dcc59c28c4c3699602c1bc00631124",
+  "arms": {
+    "exp-t09-control": {
+      "challenger": {
+        "decisions": 96,
+        "identifier": "control",
+        "p50_ms": 31.752,
+        "p95_ms": 62.069,
+        "simulations": 974,
+        "target_misses": 0
+      },
+      "champion": {
+        "decisions": 96,
+        "identifier": "balanced",
+        "p50_ms": 31.735,
+        "p95_ms": 63.226,
+        "simulations": 974,
+        "target_misses": 0
+      },
+      "counts": {
+        "challenger": 6,
+        "champion": 6,
+        "draw": 4,
+        "failed": 0,
+        "unresolved": 0
+      },
+      "incremental_usd": 0,
+      "usd_per_game": 0,
+      "elapsed_seconds": 7.321133,
+      "terminations": {
+        "command_hex_capture": 6,
+        "elimination": 6,
+        "simultaneous_command_hex_capture": 4
+      },
+      "games": {
+        "mixed_force-s620000-challenger-terran": {
+          "outcome": "champion",
+          "reason": "elimination",
+          "turns": 6,
+          "changed": false
+        },
+        "mixed_force-s620000-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "elimination",
+          "turns": 6,
+          "changed": false
+        },
+        "hydra_crossfire-s620001-challenger-terran": {
+          "outcome": "champion",
+          "reason": "elimination",
+          "turns": 5,
+          "changed": false
+        },
+        "hydra_crossfire-s620001-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "elimination",
+          "turns": 5,
+          "changed": false
+        },
+        "medic_hold-s620002-challenger-terran": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "medic_hold-s620002-challenger-zerg": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "scout_kite-s620003-challenger-terran": {
+          "outcome": "champion",
+          "reason": "command_hex_capture",
+          "turns": 6,
+          "changed": false
+        },
+        "scout_kite-s620003-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "command_hex_capture",
+          "turns": 6,
+          "changed": false
+        },
+        "worker_screen-s620004-challenger-terran": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 5,
+          "changed": false
+        },
+        "worker_screen-s620004-challenger-zerg": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 5,
+          "changed": false
+        },
+        "baneling_flank-s620005-challenger-terran": {
+          "outcome": "champion",
+          "reason": "elimination",
+          "turns": 6,
+          "changed": false
+        },
+        "baneling_flank-s620005-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "elimination",
+          "turns": 6,
+          "changed": false
+        },
+        "attrition-s620006-challenger-terran": {
+          "outcome": "champion",
+          "reason": "command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "attrition-s620006-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "fester_siege-s620007-challenger-terran": {
+          "outcome": "champion",
+          "reason": "command_hex_capture",
+          "turns": 6,
+          "changed": false
+        },
+        "fester_siege-s620007-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "command_hex_capture",
+          "turns": 6,
+          "changed": false
+        }
+      },
+      "offline_simulations": 974,
+      "common_turns": 96,
+      "changes": {}
+    },
+    "exp-t09-distinct": {
+      "challenger": {
+        "decisions": 96,
+        "identifier": "distinct",
+        "p50_ms": 31.644,
+        "p95_ms": 61.331,
+        "simulations": 974,
+        "target_misses": 0
+      },
+      "champion": {
+        "decisions": 96,
+        "identifier": "balanced",
+        "p50_ms": 31.278,
+        "p95_ms": 61.12,
+        "simulations": 974,
+        "target_misses": 0
+      },
+      "counts": {
+        "challenger": 6,
+        "champion": 6,
+        "draw": 4,
+        "failed": 0,
+        "unresolved": 0
+      },
+      "incremental_usd": 0,
+      "usd_per_game": 0,
+      "elapsed_seconds": 7.250074,
+      "terminations": {
+        "command_hex_capture": 6,
+        "elimination": 6,
+        "simultaneous_command_hex_capture": 4
+      },
+      "games": {
+        "mixed_force-s620000-challenger-terran": {
+          "outcome": "champion",
+          "reason": "elimination",
+          "turns": 6,
+          "changed": false
+        },
+        "mixed_force-s620000-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "elimination",
+          "turns": 6,
+          "changed": false
+        },
+        "hydra_crossfire-s620001-challenger-terran": {
+          "outcome": "champion",
+          "reason": "elimination",
+          "turns": 5,
+          "changed": false
+        },
+        "hydra_crossfire-s620001-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "elimination",
+          "turns": 5,
+          "changed": false
+        },
+        "medic_hold-s620002-challenger-terran": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "medic_hold-s620002-challenger-zerg": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "scout_kite-s620003-challenger-terran": {
+          "outcome": "champion",
+          "reason": "command_hex_capture",
+          "turns": 6,
+          "changed": false
+        },
+        "scout_kite-s620003-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "command_hex_capture",
+          "turns": 6,
+          "changed": false
+        },
+        "worker_screen-s620004-challenger-terran": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 5,
+          "changed": false
+        },
+        "worker_screen-s620004-challenger-zerg": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 5,
+          "changed": false
+        },
+        "baneling_flank-s620005-challenger-terran": {
+          "outcome": "champion",
+          "reason": "elimination",
+          "turns": 6,
+          "changed": false
+        },
+        "baneling_flank-s620005-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "elimination",
+          "turns": 6,
+          "changed": false
+        },
+        "attrition-s620006-challenger-terran": {
+          "outcome": "champion",
+          "reason": "command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "attrition-s620006-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "fester_siege-s620007-challenger-terran": {
+          "outcome": "champion",
+          "reason": "command_hex_capture",
+          "turns": 6,
+          "changed": false
+        },
+        "fester_siege-s620007-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "command_hex_capture",
+          "turns": 6,
+          "changed": false
+        }
+      },
+      "offline_simulations": 974,
+      "common_turns": 96,
+      "changes": {}
+    },
+    "exp-t09-five": {
+      "challenger": {
+        "decisions": 97,
+        "identifier": "five",
+        "p50_ms": 37.981,
+        "p95_ms": 72.643,
+        "simulations": 1227,
+        "target_misses": 0
+      },
+      "champion": {
+        "decisions": 97,
+        "identifier": "balanced",
+        "p50_ms": 32.801,
+        "p95_ms": 62.825,
+        "simulations": 976,
+        "target_misses": 0
+      },
+      "counts": {
+        "challenger": 5,
+        "champion": 6,
+        "draw": 5,
+        "failed": 0,
+        "unresolved": 0
+      },
+      "incremental_usd": 0,
+      "usd_per_game": 0,
+      "elapsed_seconds": 7.929364,
+      "terminations": {
+        "command_hex_capture": 6,
+        "elimination": 5,
+        "simultaneous_command_hex_capture": 5
+      },
+      "games": {
+        "mixed_force-s620000-challenger-terran": {
+          "outcome": "champion",
+          "reason": "elimination",
+          "turns": 6,
+          "changed": false
+        },
+        "mixed_force-s620000-challenger-zerg": {
+          "outcome": "champion",
+          "reason": "command_hex_capture",
+          "turns": 7,
+          "changed": true
+        },
+        "hydra_crossfire-s620001-challenger-terran": {
+          "outcome": "champion",
+          "reason": "elimination",
+          "turns": 5,
+          "changed": false
+        },
+        "hydra_crossfire-s620001-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "elimination",
+          "turns": 5,
+          "changed": false
+        },
+        "medic_hold-s620002-challenger-terran": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "medic_hold-s620002-challenger-zerg": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "scout_kite-s620003-challenger-terran": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 6,
+          "changed": true
+        },
+        "scout_kite-s620003-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "command_hex_capture",
+          "turns": 6,
+          "changed": false
+        },
+        "worker_screen-s620004-challenger-terran": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 5,
+          "changed": false
+        },
+        "worker_screen-s620004-challenger-zerg": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 5,
+          "changed": false
+        },
+        "baneling_flank-s620005-challenger-terran": {
+          "outcome": "champion",
+          "reason": "elimination",
+          "turns": 6,
+          "changed": false
+        },
+        "baneling_flank-s620005-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "elimination",
+          "turns": 6,
+          "changed": false
+        },
+        "attrition-s620006-challenger-terran": {
+          "outcome": "champion",
+          "reason": "command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "attrition-s620006-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "fester_siege-s620007-challenger-terran": {
+          "outcome": "champion",
+          "reason": "command_hex_capture",
+          "turns": 6,
+          "changed": false
+        },
+        "fester_siege-s620007-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "command_hex_capture",
+          "turns": 6,
+          "changed": false
+        }
+      },
+      "offline_simulations": 1227,
+      "common_turns": 83,
+      "changes": {
+        "mixed_force-s620000-challenger-terran/4": [
+          "cells"
+        ],
+        "mixed_force-s620000-challenger-terran/6": [
+          "cells",
+          "choice"
+        ],
+        "mixed_force-s620000-challenger-zerg/4": [
+          "choice"
+        ],
+        "hydra_crossfire-s620001-challenger-terran/1": [
+          "cells"
+        ],
+        "hydra_crossfire-s620001-challenger-zerg/1": [
+          "cells"
+        ],
+        "medic_hold-s620002-challenger-terran/1": [
+          "cells"
+        ],
+        "medic_hold-s620002-challenger-terran/3": [
+          "cells"
+        ],
+        "medic_hold-s620002-challenger-terran/5": [
+          "cells"
+        ],
+        "medic_hold-s620002-challenger-terran/6": [
+          "cells",
+          "plans"
+        ],
+        "medic_hold-s620002-challenger-zerg/2": [
+          "cells"
+        ],
+        "medic_hold-s620002-challenger-zerg/6": [
+          "cells"
+        ],
+        "scout_kite-s620003-challenger-terran/2": [
+          "cells"
+        ],
+        "scout_kite-s620003-challenger-terran/3": [
+          "choice"
+        ],
+        "worker_screen-s620004-challenger-terran/1": [
+          "cells"
+        ],
+        "worker_screen-s620004-challenger-terran/2": [
+          "cells",
+          "plans"
+        ],
+        "worker_screen-s620004-challenger-terran/4": [
+          "cells"
+        ],
+        "worker_screen-s620004-challenger-zerg/1": [
+          "cells"
+        ],
+        "worker_screen-s620004-challenger-zerg/2": [
+          "choice"
+        ],
+        "baneling_flank-s620005-challenger-terran/2": [
+          "cells",
+          "plans"
+        ],
+        "baneling_flank-s620005-challenger-terran/3": [
+          "cells",
+          "plans"
+        ],
+        "baneling_flank-s620005-challenger-zerg/3": [
+          "cells"
+        ],
+        "attrition-s620006-challenger-terran/1": [
+          "cells"
+        ],
+        "attrition-s620006-challenger-terran/6": [
+          "cells"
+        ],
+        "attrition-s620006-challenger-terran/7": [
+          "cells"
+        ],
+        "attrition-s620006-challenger-zerg/2": [
+          "cells"
+        ],
+        "attrition-s620006-challenger-zerg/7": [
+          "cells"
+        ],
+        "fester_siege-s620007-challenger-terran/4": [
+          "choice"
+        ],
+        "fester_siege-s620007-challenger-zerg/2": [
+          "cells"
+        ],
+        "fester_siege-s620007-challenger-zerg/3": [
+          "cells",
+          "choice"
+        ]
+      }
+    },
+    "exp-t09-eight": {
+      "challenger": {
+        "decisions": 97,
+        "identifier": "eight",
+        "p50_ms": 42.814,
+        "p95_ms": 104.428,
+        "simulations": 1758,
+        "target_misses": 0
+      },
+      "champion": {
+        "decisions": 97,
+        "identifier": "balanced",
+        "p50_ms": 31.557,
+        "p95_ms": 61.063,
+        "simulations": 968,
+        "target_misses": 0
+      },
+      "counts": {
+        "challenger": 6,
+        "champion": 5,
+        "draw": 5,
+        "failed": 0,
+        "unresolved": 0
+      },
+      "incremental_usd": 0,
+      "usd_per_game": 0,
+      "elapsed_seconds": 8.672558,
+      "terminations": {
+        "command_hex_capture": 5,
+        "elimination": 6,
+        "simultaneous_command_hex_capture": 5
+      },
+      "games": {
+        "mixed_force-s620000-challenger-terran": {
+          "outcome": "champion",
+          "reason": "elimination",
+          "turns": 6,
+          "changed": false
+        },
+        "mixed_force-s620000-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "elimination",
+          "turns": 7,
+          "changed": false
+        },
+        "hydra_crossfire-s620001-challenger-terran": {
+          "outcome": "champion",
+          "reason": "elimination",
+          "turns": 5,
+          "changed": false
+        },
+        "hydra_crossfire-s620001-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "elimination",
+          "turns": 5,
+          "changed": false
+        },
+        "medic_hold-s620002-challenger-terran": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "medic_hold-s620002-challenger-zerg": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "scout_kite-s620003-challenger-terran": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 6,
+          "changed": true
+        },
+        "scout_kite-s620003-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "command_hex_capture",
+          "turns": 6,
+          "changed": false
+        },
+        "worker_screen-s620004-challenger-terran": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 5,
+          "changed": false
+        },
+        "worker_screen-s620004-challenger-zerg": {
+          "outcome": "draw",
+          "reason": "simultaneous_command_hex_capture",
+          "turns": 5,
+          "changed": false
+        },
+        "baneling_flank-s620005-challenger-terran": {
+          "outcome": "champion",
+          "reason": "elimination",
+          "turns": 6,
+          "changed": false
+        },
+        "baneling_flank-s620005-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "elimination",
+          "turns": 6,
+          "changed": false
+        },
+        "attrition-s620006-challenger-terran": {
+          "outcome": "champion",
+          "reason": "command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "attrition-s620006-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "command_hex_capture",
+          "turns": 7,
+          "changed": false
+        },
+        "fester_siege-s620007-challenger-terran": {
+          "outcome": "champion",
+          "reason": "command_hex_capture",
+          "turns": 6,
+          "changed": false
+        },
+        "fester_siege-s620007-challenger-zerg": {
+          "outcome": "challenger",
+          "reason": "command_hex_capture",
+          "turns": 6,
+          "changed": false
+        }
+      },
+      "offline_simulations": 1758,
+      "common_turns": 82,
+      "changes": {
+        "mixed_force-s620000-challenger-terran/2": [
+          "cells"
+        ],
+        "mixed_force-s620000-challenger-terran/3": [
+          "cells"
+        ],
+        "mixed_force-s620000-challenger-terran/4": [
+          "cells"
+        ],
+        "mixed_force-s620000-challenger-terran/5": [
+          "cells",
+          "plans"
+        ],
+        "mixed_force-s620000-challenger-terran/6": [
+          "cells",
+          "choice"
+        ],
+        "mixed_force-s620000-challenger-zerg/2": [
+          "cells"
+        ],
+        "mixed_force-s620000-challenger-zerg/4": [
+          "cells",
+          "choice"
+        ],
+        "hydra_crossfire-s620001-challenger-terran/1": [
+          "cells"
+        ],
+        "hydra_crossfire-s620001-challenger-terran/2": [
+          "cells"
+        ],
+        "hydra_crossfire-s620001-challenger-terran/4": [
+          "cells"
+        ],
+        "hydra_crossfire-s620001-challenger-terran/5": [
+          "cells"
+        ],
+        "hydra_crossfire-s620001-challenger-zerg/1": [
+          "cells"
+        ],
+        "medic_hold-s620002-challenger-terran/1": [
+          "cells"
+        ],
+        "medic_hold-s620002-challenger-terran/2": [
+          "cells"
+        ],
+        "medic_hold-s620002-challenger-terran/3": [
+          "cells"
+        ],
+        "medic_hold-s620002-challenger-terran/4": [
+          "cells"
+        ],
+        "medic_hold-s620002-challenger-terran/5": [
+          "cells"
+        ],
+        "medic_hold-s620002-challenger-terran/6": [
+          "cells",
+          "plans"
+        ],
+        "medic_hold-s620002-challenger-zerg/2": [
+          "cells"
+        ],
+        "medic_hold-s620002-challenger-zerg/3": [
+          "cells"
+        ],
+        "medic_hold-s620002-challenger-zerg/4": [
+          "cells"
+        ],
+        "medic_hold-s620002-challenger-zerg/6": [
+          "cells"
+        ],
+        "scout_kite-s620003-challenger-terran/2": [
+          "cells"
+        ],
+        "scout_kite-s620003-challenger-terran/3": [
+          "cells",
+          "choice"
+        ],
+        "scout_kite-s620003-challenger-zerg/4": [
+          "cells",
+          "plans",
+          "choice"
+        ],
+        "worker_screen-s620004-challenger-terran/1": [
+          "cells"
+        ],
+        "worker_screen-s620004-challenger-terran/2": [
+          "cells",
+          "plans"
+        ],
+        "worker_screen-s620004-challenger-terran/3": [
+          "cells",
+          "plans"
+        ],
+        "worker_screen-s620004-challenger-terran/4": [
+          "cells"
+        ],
+        "worker_screen-s620004-challenger-terran/5": [
+          "cells"
+        ],
+        "worker_screen-s620004-challenger-zerg/1": [
+          "cells"
+        ],
+        "worker_screen-s620004-challenger-zerg/2": [
+          "choice"
+        ],
+        "baneling_flank-s620005-challenger-terran/1": [
+          "cells"
+        ],
+        "baneling_flank-s620005-challenger-terran/2": [
+          "cells",
+          "plans"
+        ],
+        "baneling_flank-s620005-challenger-terran/3": [
+          "cells",
+          "plans"
+        ],
+        "baneling_flank-s620005-challenger-terran/4": [
+          "cells",
+          "plans"
+        ],
+        "baneling_flank-s620005-challenger-terran/6": [
+          "cells"
+        ],
+        "baneling_flank-s620005-challenger-zerg/1": [
+          "cells"
+        ],
+        "baneling_flank-s620005-challenger-zerg/3": [
+          "cells"
+        ],
+        "baneling_flank-s620005-challenger-zerg/4": [
+          "cells"
+        ],
+        "baneling_flank-s620005-challenger-zerg/6": [
+          "cells"
+        ],
+        "attrition-s620006-challenger-terran/1": [
+          "cells"
+        ],
+        "attrition-s620006-challenger-terran/3": [
+          "cells"
+        ],
+        "attrition-s620006-challenger-terran/5": [
+          "cells"
+        ],
+        "attrition-s620006-challenger-terran/6": [
+          "cells"
+        ],
+        "attrition-s620006-challenger-terran/7": [
+          "cells",
+          "choice"
+        ],
+        "attrition-s620006-challenger-zerg/2": [
+          "cells"
+        ],
+        "attrition-s620006-challenger-zerg/4": [
+          "cells",
+          "plans"
+        ],
+        "attrition-s620006-challenger-zerg/5": [
+          "cells"
+        ],
+        "attrition-s620006-challenger-zerg/7": [
+          "cells"
+        ],
+        "fester_siege-s620007-challenger-terran/1": [
+          "cells"
+        ],
+        "fester_siege-s620007-challenger-terran/2": [
+          "cells"
+        ],
+        "fester_siege-s620007-challenger-terran/3": [
+          "cells"
+        ],
+        "fester_siege-s620007-challenger-terran/5": [
+          "choice"
+        ],
+        "fester_siege-s620007-challenger-zerg/2": [
+          "cells"
+        ],
+        "fester_siege-s620007-challenger-zerg/3": [
+          "cells",
+          "choice"
+        ]
+      }
+    }
+  }
+}
