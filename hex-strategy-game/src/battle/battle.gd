@@ -55,6 +55,9 @@ func _ready() -> void:
 			add_child(offline)
 			units.offline_match = offline
 			offline.setup(units)
+			var review := preload("res://src/battle/mistake_review.gd").new()
+			$turn_ui/turn_panel/vbox.add_child(review)
+			review.setup(offline, units)
 			$turn_ui.llm_thinking_button.hide()
 			$turn_ui.end_game_button.hide()
 		units.start_battle()
