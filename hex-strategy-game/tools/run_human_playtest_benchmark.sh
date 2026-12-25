@@ -13,6 +13,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 git -C "$tools/../.." archive "$revision" hex-strategy-game | tar -x -C "$tmp"
 project="$tmp/hex-strategy-game"
+cp "$tools/../src/simulation/distinct_threats.gd" "$project/src/simulation/"
 cp "$tools"/{human_playtest_benchmark.gd,human_playtest_benchmark.tscn,known_datasets.json} "$project/tools/"
 "$godot" --headless --path "$project" --log-file "$tmp/import.log" --import > "$tmp/import.stdout"
 "$godot" --headless --path "$project" --log-file "$tmp/run.log" res://tools/human_playtest_benchmark.tscn -- "$input" "$out" "$revision"

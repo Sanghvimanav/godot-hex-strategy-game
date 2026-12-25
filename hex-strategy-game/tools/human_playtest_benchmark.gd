@@ -84,6 +84,7 @@ func _evaluate_turn(game: Dictionary, turn: Dictionary) -> Dictionary:
 		4 * PureStateOpponentResponseSearch.SOURCE_POOL_MULTIPLIER, true
 	)
 	var retained := _reply_indices(state, game.human_group, source, 4)
+	var retained5 := _reply_indices(state, game.human_group, source, 5)
 	var retained8 := _reply_indices(state, game.human_group, source, 8)
 	if retained.size() != 4 or retained8.size() != 8 or -1 in retained or -1 in retained8:
 		return {}
@@ -104,6 +105,14 @@ func _evaluate_turn(game: Dictionary, turn: Dictionary) -> Dictionary:
 		})
 	if _pick(own, plans, retained) != 0 or own[0].actions != choice.actions:
 		return {}
+	var original := PureStatePlanIntents.select_opponent_candidates(state, game.human_group, source, 4)
+	var revised := DistinctThreats.select(state, original, source, own)
+	var orders := source.map(func(reply): return reply.actions)
+	var indices := revised.map(func(reply): return orders.find(reply.actions))
+	if -1 in indices or -1 in retained5 or retained5.size() != 5:
+		return {}
+	var fixed4 := _pick(own, plans, indices)
+	var fixed5 := _pick(own, plans, retained5)
 	var fixed8 := _pick(own, plans, retained8)
 	var all_replies := _pick(own, plans, range(source.size()))
 
@@ -121,6 +130,9 @@ func _evaluate_turn(game: Dictionary, turn: Dictionary) -> Dictionary:
 	var live_score := _score(game, state, live8.actions, turn.human_actions)
 	return {
 		"source_safe_options": source_safe,
+		"distinct": _comparison(plans, indices, fixed4),
+		"width5": _comparison(plans, retained5, fixed5),
+		"width8": _comparison(plans, retained8, fixed8),
 		"surviving_options": survivors, "regret": regret,
 		"attribution": _attribution(plans[0], survivors, regret),
 		"live8": {
@@ -141,6 +153,17 @@ func _evaluate_turn(game: Dictionary, turn: Dictionary) -> Dictionary:
 		"replayed_worst": choice.diagnostics.best_worst_case_score,
 		"simulations": choice.diagnostics.simulations_run,
 		"elapsed_ms": choice.diagnostics.elapsed_ms,
+	}
+
+
+# Use the original action to measure threat recognition independently of reranking.
+func _comparison(plans: Array, indices: Array, pick: int) -> Dictionary:
+	var worst: float = _subset(plans[0].source_scores, indices).min()
+	return {
+		"indices": indices, "pick": pick, "original_worst": worst,
+		"covered": _covers(worst, plans[0].actual),
+		"eliminated": _eliminated(plans[pick].actual),
+		"complete_cells": plans.size() * indices.size(),
 	}
 
 

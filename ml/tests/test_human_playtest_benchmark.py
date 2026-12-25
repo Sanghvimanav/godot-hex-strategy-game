@@ -28,6 +28,9 @@ class HumanPlaytestBenchmarkTests(unittest.TestCase):
                 [(r["seed"], r["ai_group"], r["turn"]) for r in rows],
             )
             for row in rows:
+                self.assertEqual(4, len(set(row["distinct"]["indices"])))
+                self.assertLessEqual(len(set(row["distinct"]["indices"]) - set(row["retained4"])), 1)
+                self.assertIn(row["distinct"]["pick"], range(len(row["plans"])))
                 self.assertTrue(row["actions_match"], row)
                 self.assertAlmostEqual(row["recorded_worst"], row["replayed_worst"], delta=1e-8)
 
