@@ -561,6 +561,8 @@ def catalog_entry(record: dict[str, Any]) -> dict[str, Any]:
         "status": record["status"],
         "hypothesis": record["hypothesis"],
         "controlled_change": record["controlled_change"],
+        "gate_version": record["promotion_gate"]["gate_version"],
+        "full_game_review": "separate_review_required",
         "gate_state": record["promotion_gate"]["state"],
         "evidence_quality": record["evidence_quality"],
         "run_binding": record.get("run_binding"),
@@ -589,6 +591,7 @@ def render_view(record: dict[str, Any]) -> str:
         f"- Created: {record['created_at']}",
         f"- Evidence quality: {record['evidence_quality']}",
         f"- Promotion gate: {record['promotion_gate']['gate_version']} ({record['promotion_gate']['state']})",
+        "- Stored gate outcomes are diagnostic only for new promotion decisions. Require separate full-game review.",
         "",
         "## Hypothesis",
         "",
@@ -722,6 +725,8 @@ def _validate_update(previous: dict[str, Any], replacement: dict[str, Any]) -> N
     replacement_binding = replacement.get("run_binding")
     if previous_binding is not None and replacement_binding != previous_binding:
         raise ValidationError("run_binding cannot change for an existing record")
+    if previous["promotion_gate"]["gate_version"] != replacement["promotion_gate"]["gate_version"]:
+        raise ValidationError("promotion_gate.gate_version cannot change for an existing record")
     if previous["promotion_gate"]["snapshot"] != replacement["promotion_gate"]["snapshot"]:
         raise ValidationError("promotion_gate.snapshot cannot change for an existing record")
     previous_measurements = previous["measurements"]
@@ -913,6 +918,8 @@ def validate_arena_completion(root: Path, experiment_id: str, arena: dict[str, A
     record = validate_record(_load_json(_record_path(root, experiment_id)))
     if record["status"] != "in_progress":
         raise ValidationError("only an in-progress Experiment can collect a merged Arena result")
+    if record["promotion_gate"]["gate_version"] != "phase-1-v1":
+        raise ValidationError("Micro Arena compiler supports only the historical phase-1-v1 gate")
     _require_mapping(arena, "merged Arena artifact")
     failed_checks = [
         check["check_id"] for check in _frozen_condition_checks(record, arena) if not check["passed"]
@@ -1258,6 +1265,8 @@ def compile_merged_arena(
     record = validate_record(_load_json(_record_path(root, experiment_id)))
     if record["status"] not in {"planned", "in_progress"}:
         raise ValidationError("only planned or in-progress records can compile a merged Arena result")
+    if record["promotion_gate"]["gate_version"] != "phase-1-v1":
+        raise ValidationError("Micro Arena compiler supports only the historical phase-1-v1 gate")
     _require_mapping(arena, "merged Arena artifact")
     for field in ("arena_suite_version", "preset", "seed_base", "rules_version"):
         if field not in arena:
