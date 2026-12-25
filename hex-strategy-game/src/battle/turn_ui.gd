@@ -125,6 +125,8 @@ func _on_planning_started() -> void:
 	_update_resource_inventory()
 
 func _on_planning_complete() -> void:
+	if _units_node and _units_node.offline_match and not _units_node.offline_match.outcome.is_empty():
+		return
 	execute_button.disabled = false
 
 func _on_execute_pressed() -> void:
@@ -212,7 +214,8 @@ func _on_scenarios_pressed() -> void:
 func _on_end_game_pressed() -> void:
 	if MultiplayerState.is_multiplayer:
 		return
-	LlmPostGame.capture_from_battle(_units_node)
+	if _units_node.offline_match == null:
+		LlmPostGame.capture_from_battle(_units_node)
 	get_tree().change_scene_to_file("res://src/battle/scenario_picker.tscn")
 
 func _process(_delta: float) -> void:
@@ -336,3 +339,9 @@ func _fit_resources_panel_to_content() -> void:
 		return
 	# Keep bottom edge fixed and grow upward when content needs more height.
 	resources_panel.offset_top = resources_panel.offset_bottom - desired_height
+
+func show_offline_result(outcome: Dictionary) -> void:
+	execute_button.disabled = true
+	turn_label.text = "Draw" if outcome.winner == "" else "%s wins" % str(outcome.winner).capitalize()
+	if outcome.termination_reason == "invalid_plan":
+		turn_label.text = "Planning failed"

@@ -268,6 +268,11 @@ tooltip_text = "Browse eval leaderboard rows and open run summaries."
 layout_mode = 2
 size_flags_horizontal = 3
 
+[node name="offline_opponent" type="CheckButton" parent="center/panel/margin/vbox/actions_row"]
+layout_mode = 2
+text = "Offline AI"
+tooltip_text = "Local handwritten opponent. Play Default as either side without an API key."
+
 [node name="start_btn" type="Button" parent="center/panel/margin/vbox/actions_row"]
 custom_minimum_size = Vector2(168, 44)
 layout_mode = 2

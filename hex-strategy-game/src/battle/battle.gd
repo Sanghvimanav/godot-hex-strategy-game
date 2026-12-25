@@ -49,6 +49,14 @@ func _ready() -> void:
 				if not _arena_playtest_controller.setup(scenario, units, hex_map):
 					push_error("Failed to initialize Arena playtest controller")
 		units.multiplayer_my_group = Scenarios.get_human_group_name_for_local_battle()
+		if scenario.get("offline_opponent", false):
+			var offline := preload("res://src/battle/offline_match.gd").new()
+			offline.name = "OfflineMatch"
+			add_child(offline)
+			units.offline_match = offline
+			offline.setup(units)
+			$turn_ui.llm_thinking_button.hide()
+			$turn_ui.end_game_button.hide()
 		units.start_battle()
 
 func _on_game_server_message(obj: Dictionary) -> void:

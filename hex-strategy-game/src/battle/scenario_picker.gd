@@ -14,6 +14,7 @@ extends CanvasLayer
 @onready var llm_settings_btn: Button = $center/panel/margin/vbox/actions_row/llm_settings_btn
 @onready var ai_learnings_btn: Button = $center/panel/margin/vbox/actions_row/ai_learnings_btn
 @onready var eval_leaderboard_btn: Button = $center/panel/margin/vbox/actions_row/eval_leaderboard_btn
+@onready var offline_opponent: CheckButton = $center/panel/margin/vbox/actions_row/offline_opponent
 @onready var start_btn: Button = $center/panel/margin/vbox/actions_row/start_btn
 @onready var post_game_status: Label = $center/panel/margin/vbox/post_game_status
 @onready var llm_http: HTTPRequest = $LlmHttpRequest
@@ -34,6 +35,7 @@ func _ready() -> void:
 	if team_selection_option:
 		team_selection_option.custom_minimum_size.y = 36
 	_rebuild_buttons()
+	offline_opponent.toggled.connect(func(enabled: bool): Scenarios.offline_opponent = enabled)
 	if start_btn:
 		start_btn.pressed.connect(_on_start_pressed)
 	if llm_settings_btn:
@@ -191,6 +193,9 @@ func _on_campaign_difficulty_selected(idx: int) -> void:
 
 
 func _refresh_team_selection_row() -> void:
+	offline_opponent.disabled = Scenarios.selected_scenario_id != "default"
+	offline_opponent.text = "Offline AI (Default only)" if offline_opponent.disabled else "Offline AI"
+	offline_opponent.set_pressed_no_signal(Scenarios.offline_opponent)
 	var group_names := Scenarios.get_group_names_for_scenario(Scenarios.selected_scenario_id)
 	var show_row := group_names.size() >= 2
 	if team_selection_row:
