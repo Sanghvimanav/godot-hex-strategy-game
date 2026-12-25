@@ -5,7 +5,9 @@ signal turn_resolved(turn: int, state: Dictionary, actions: Dictionary, decision
 
 var outcome := {}
 var _units: UnitsContainer
-var _planner := GameplayAI.new()
+var _planner := preload("res://src/battle/ai/interruptible_planner.gd").new()
+var _settings: Dictionary
+var _budget_ms: int
 var _decision := {}
 var _planned_turn := 0
 var _committed_turn := 0
@@ -13,7 +15,9 @@ var _ai: String
 var _human: String
 
 
-func setup(units: UnitsContainer) -> void:
+func setup(units: UnitsContainer, settings := GameplayAI.handwritten_settings(8, 4, 8, 4), budget_ms := 500) -> void:
+	_settings = settings
+	_budget_ms = budget_ms
 	_units = units
 	_ai = units.ai_group_names[0]
 	_human = units.multiplayer_my_group
@@ -26,11 +30,18 @@ func _on_planning_started() -> void:
 	_planned_turn = _units.turn_number
 	var world := _units._build_game_state_from_scene()
 	world["hex_radius"] = get_parent().hex_map.hex_radius
-	_decision = _planner.plan_turn(world, str(get_instance_id()), _planned_turn, _ai, _human, GameplayAI.handwritten_settings(8, 4, 8, 4))
+	_planner.start(world, str(get_instance_id()), _planned_turn, _ai, _human, _settings, _budget_ms)
+
+
+func _exit_tree() -> void:
+	_planner.cancel()
 
 
 func commit() -> bool:
 	if not outcome.is_empty() or _committed_turn == _planned_turn or _planned_turn != _units.turn_number:
+		return false
+	_decision = _planner.commit(str(get_instance_id()), _planned_turn)
+	if _decision.is_empty():
 		return false
 	if not _decision.get("valid", false) or not _apply_orders(_decision.get("actions", [])):
 		if _commit_rest():
@@ -47,21 +58,13 @@ func commit() -> bool:
 # A splash footprint can extend beyond the live board even when its pure
 # target is in range. Replace the entire set and discard the rejected scores.
 func _commit_rest() -> bool:
-	var actions := []
-	var view: Dictionary = _decision.observation
-	for unit in _units.get_active_units():
-		if unit.get_parent().name != _ai:
-			continue
-		for option in PureStateLegalActions.get_legal_actions(view, unit.get_meta("unit_id")):
-			if option.action_key in UnitDefinition.REST_ACTION_KEYS:
-				actions.append(option)
-				break
+	var actions := _planner.rest_orders(_decision.observation, _ai)
 	if not _apply_orders(actions):
 		return false
-	_decision = {
+	_decision.merge({
 		"valid": true, "actions": actions, "fallback": "live_options",
-		"observation": view, "settings": _decision.get("settings", {}),
-	}
+		"diagnostics": {}, "completed_stage": 0,
+	}, true)
 	return true
 
 
