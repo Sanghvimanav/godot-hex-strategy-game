@@ -47,6 +47,10 @@ func _run() -> void:
 			_network_requested = true
 	)
 	Engine.time_scale = 12
+	if not await _interrupt():
+		return _fail("Worker interruption or stale result")
+	if not await _play("zerg", false, true):
+		return _fail("Immediate submission must commit a fallback once")
 	for seat in ["terran", "zerg"]:
 		if not await _play(seat):
 			return _fail("Offline match failed for " + seat)
@@ -61,7 +65,7 @@ func _fail(reason: String) -> void:
 	get_tree().quit(1)
 
 
-func _play(seat: String, block_splash := false) -> bool:
+func _play(seat: String, block_splash := false, instant := false) -> bool:
 	Scenarios.select_scenario("default")
 	Scenarios.set_player_group(seat)
 	Scenarios.offline_opponent = true
@@ -107,6 +111,15 @@ func _play(seat: String, block_splash := false) -> bool:
 		# Emulate a board edge clipping the Mage's splash after pure planning.
 		if block_splash:
 			Navigation.grid[HexGrid.get_cell_key(-1, 0)].is_solid = true
+		if not instant:
+			# Wait through the Normal deadline with UI frames still running.
+			var deadline := Time.get_ticks_usec() + 500000
+			var frames := 0
+			while Time.get_ticks_usec() < deadline:
+				await get_tree().process_frame
+				frames += 1
+			if frames < 2:
+				return false
 		ui.execute_button.pressed.emit()
 		EventBus.execute_turn_requested.emit()
 		for frame in range(400):
@@ -131,12 +144,20 @@ func _play(seat: String, block_splash := false) -> bool:
 				expected.erase(order.unit_id)
 		if not expected.is_empty():
 			return false
+		if instant:
+			battle.free()
+			return row.decision.get("fallback") == "rest" and row.decision.completed_stage == 0
 		if block_splash:
 			for order in row.decision.actions:
 				if order.action_key not in UnitDefinition.REST_ACTION_KEYS:
 					return false
 			battle.free()
 			return row.decision.get("fallback", "") == "live_options"
+		if row.decision.completed_stage != 2 or row.decision.completed_usec > 500000:
+			return false
+		var replay := GameplayAI.choose_actions(row.decision.observation, row.decision.observation.observer_group, seat, row.decision.settings)
+		if replay.actions != row.decision.actions:
+			return false
 		print("Offline ", seat, " turn ", turn, " verified ", row.outcome)
 		if not row.outcome.is_empty():
 			EventBus.planning_started.emit()
@@ -152,3 +173,53 @@ func _play(seat: String, block_splash := false) -> bool:
 			battle.free()
 			return passed
 	return false
+
+
+func _interrupt() -> bool:
+	Scenarios.select_scenario("default")
+	Scenarios.set_player_group("zerg")
+	Scenarios.offline_opponent = true
+	var battle = preload("res://src/battle/battle.tscn").instantiate()
+	add_child(battle)
+	var world: Dictionary = battle.units._build_game_state_from_scene()
+	world.hex_radius = battle.hex_map.hex_radius
+	var definitions := []
+	for side in world.groups:
+		for unit in side.units:
+			definitions.append(load(unit.def_path))
+	# Exit with an outstanding request, then immediately plan another match.
+	battle.free()
+	var planner = preload("res://src/battle/ai/interruptible_planner.gd").new()
+	var wide := GameplayAI.handwritten_settings(8, 32, 8, 32)
+	wide.fixed_other_group_actions = {"zerg": [{"secret": true}]}
+	world["submitted_actions"] = wide.fixed_other_group_actions
+	var launch_time := Time.get_ticks_usec()
+	planner.start(world, "local", 1, "terran", "zerg", wide, 5000)
+	var setup_usec := Time.get_ticks_usec() - launch_time
+	print("Planning start us ", setup_usec)
+	if setup_usec >= 100000:
+		return false
+	var deadline := Time.get_ticks_usec() + 5000000
+	while planner.completed_stage() == 0 and Time.get_ticks_usec() < deadline:
+		await get_tree().process_frame
+	var before := Time.get_ticks_usec()
+	var result: Dictionary = planner.commit("local", 1)
+	var latency := Time.get_ticks_usec() - before
+	if not result.early_submit or result.completed_stage != 1 or latency > 50000:
+		return false
+	if not result.settings.fixed_other_group_actions.is_empty() or result.observation.has("submitted_actions"):
+		return false
+	if not planner.commit("local", 1).is_empty():
+		return false
+	planner.start(world, "local", 2, "zerg", "terran", wide, 0)
+	# Let the interrupted job unwind before consuming the next mailbox.
+	for frame in range(10):
+		await get_tree().process_frame
+	if not planner.commit("local", 1).is_empty() or not planner.commit("old", 2).is_empty():
+		return false
+	var next: Dictionary = planner.commit("local", 2)
+	if next.completed_stage != 0 or next.early_submit or next.observation.observer_group != "zerg":
+		return false
+	var replay := GameplayAI.choose_actions(result.observation, "terran", "zerg", result.settings)
+	print("Interrupt stage ", result.completed_stage, " commit us ", latency)
+	return replay.actions == result.actions

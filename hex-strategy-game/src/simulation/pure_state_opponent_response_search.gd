@@ -42,7 +42,8 @@ static func search(
 	fixed_other_group_actions: Dictionary = {},
 	evaluator_mode: String = EVALUATOR_HANDWRITTEN,
 	evaluator_settings: Dictionary = {},
-	tactical_settings: Dictionary = {}
+	tactical_settings: Dictionary = {},
+	should_stop := Callable()
 ) -> Dictionary:
 	var started_usec := Time.get_ticks_usec()
 	var invalid := _empty_result(group_name, opponent_group_name, evaluator_mode)
@@ -66,6 +67,8 @@ static func search(
 		opponent_pool_limit,
 		true
 	)
+	if should_stop.is_valid() and should_stop.call():
+		return invalid
 	var opponent_candidates := PureStatePlanIntents.select_opponent_candidates(
 		game_state,
 		opponent_group_name,
@@ -87,6 +90,8 @@ static func search(
 		true,
 		choices if joint_enabled else null
 	)
+	if should_stop.is_valid() and should_stop.call():
+		return invalid
 	var own_pool := PureStateCounterConditioning.inject_counter_plans(
 		game_state,
 		group_name,
@@ -233,6 +238,8 @@ static func search(
 						break
 		else:
 			for opponent_variant in opponent_candidates:
+				if should_stop.is_valid() and should_stop.call():
+					return invalid
 				if not (opponent_variant is Dictionary):
 					continue
 				var opponent: Dictionary = opponent_variant

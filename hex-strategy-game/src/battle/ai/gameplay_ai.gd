@@ -43,6 +43,16 @@ func plan_turn(
 	world: Dictionary, match_id: String, turn_number: int,
 	group_name: String, opponent_group_name: String, settings: Dictionary = {}
 ) -> Dictionary:
+	var observation := observe(world, match_id, turn_number, group_name)
+	# Only offline analysis can pin another side's submitted actions.
+	var live_settings := settings.duplicate()
+	live_settings.erase("fixed_other_group_actions")
+	var result := choose_actions(observation, group_name, opponent_group_name, live_settings)
+	result["observation"] = observation
+	return result
+
+
+func observe(world: Dictionary, match_id: String, turn_number: int, group_name: String) -> Dictionary:
 	var observation := _player_view(world, group_name)
 	if match_id != _match_id or group_name != _observer or turn_number < _last_turn:
 		_last_seen.clear()
@@ -57,12 +67,7 @@ func plan_turn(
 		for unit in side.units:
 			_last_seen[unit.unit_id] = {"turn": turn_number, "unit": unit.duplicate(true)}
 	observation["last_seen"] = _last_seen.duplicate(true)
-	# Only offline analysis can pin another side's submitted actions.
-	var live_settings := settings.duplicate()
-	live_settings.erase("fixed_other_group_actions")
-	var result := choose_actions(observation, group_name, opponent_group_name, live_settings)
-	result["observation"] = observation
-	return result
+	return observation
 
 
 static func _player_view(world: Dictionary, observer: String) -> Dictionary:
@@ -107,7 +112,8 @@ static func choose_actions(
 	game_state: Dictionary,
 	group_name: String,
 	opponent_group_name: String,
-	settings: Dictionary = {}
+	settings: Dictionary = {},
+	should_stop := Callable()
 ) -> Dictionary:
 	var resolved := resolve_settings(settings)
 	var policy := str(resolved.get("policy", ""))
@@ -145,7 +151,8 @@ static func choose_actions(
 		fixed_actions,
 		evaluator,
 		evaluator_settings,
-		resolved
+		resolved,
+		should_stop
 	)
 	if not bool(search.get("valid", false)):
 		var search_error := str(search.get("error", ""))
