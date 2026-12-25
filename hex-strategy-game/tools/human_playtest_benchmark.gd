@@ -4,6 +4,7 @@ extends Node
 
 const TUTORIAL := "arena-playtest-s1701-terran-handwritten-1788887040"
 const SCORE_TOLERANCE := 1e-8
+const DOWNSIDE_TOLERANCE := 0.10 # Historical #77, raw evaluator points.
 
 
 func _ready() -> void:
@@ -72,7 +73,68 @@ func _evaluate_turn(game: Dictionary, turn: Dictionary) -> Dictionary:
 	var choice := GameplayAI.choose_actions(turn.state_before, game.ai_group, game.human_group, turn.ai_settings)
 	if not choice.valid:
 		return {}
+	var state: Dictionary = turn.state_before
+	var wider: Dictionary = turn.ai_settings.duplicate(true)
+	wider.opponent_max_plans = 8
+	var live8 := GameplayAI.choose_actions(state, game.ai_group, game.human_group, wider)
+	if not live8.valid:
+		return {}
+	var source := PureStatePlans.get_candidate_plans(
+		state, game.human_group, turn.ai_settings.opponent_max_actions_per_unit,
+		4 * PureStateOpponentResponseSearch.SOURCE_POOL_MULTIPLIER, true
+	)
+	var retained := _reply_indices(state, game.human_group, source, 4)
+	var retained8 := _reply_indices(state, game.human_group, source, 8)
+	if retained.size() != 4 or retained8.size() != 8 or -1 in retained or -1 in retained8:
+		return {}
+	var plans := []
+	var source_safe := 0
+	var own: Array = choice.diagnostics.ranked_results
+	for candidate in own:
+		var scores := []
+		for reply in source:
+			scores.append(_score(game, state, candidate.actions, reply.actions))
+		if not _eliminated(scores.min()):
+			source_safe += 1
+		plans.append({
+			"source_scores": scores, "source_worst": scores.min(),
+			"worst8": _subset(scores, retained8).min(),
+			"worst4": _subset(scores, retained).min(),
+			"live_responses": candidate.responses_considered,
+		})
+	if _pick(own, plans, retained) != 0 or own[0].actions != choice.actions:
+		return {}
+	var fixed8 := _pick(own, plans, retained8)
+	var all_replies := _pick(own, plans, range(source.size()))
+
+	# Only now reveal orders. They cannot affect either search or matrix ranking.
+	var best_actual := -INF
+	var survivors := 0
+	for i in own.size():
+		var plan: Dictionary = plans[i]
+		plan.actual = _score(game, state, own[i].actions, turn.human_actions)
+		plan.coverage = _coverage(plan)
+		best_actual = maxf(best_actual, plan.actual)
+		if not _eliminated(plan.actual):
+			survivors += 1
+	var regret: float = best_actual - plans[0].actual
+	var live_score := _score(game, state, live8.actions, turn.human_actions)
 	return {
+		"source_safe_options": source_safe,
+		"surviving_options": survivors, "regret": regret,
+		"attribution": _attribution(plans[0], survivors, regret),
+		"live8": {
+			"worst": live8.diagnostics.best_worst_case_score,
+			"changed": live8.actions != choice.actions,
+			"actual": live_score, "eliminated": _eliminated(live_score),
+			"simulations": live8.diagnostics.simulations_run,
+			"elapsed_ms": live8.diagnostics.elapsed_ms,
+			"source_count": live8.diagnostics.opponent_source_candidates,
+			"plan_index": own.map(func(c): return c.actions).find(live8.actions),
+		},
+		"fixed8": fixed8, "all_replies": all_replies, "retained8": retained8,
+		"eliminated": _eliminated(plans[0].actual),
+		"plans": plans, "retained4": retained,
 		"seed": game.source.scenario_seed, "ai_group": game.ai_group, "turn": turn.turn,
 		"actions_match": JSON.stringify(choice.actions) == JSON.stringify(turn.ai_actions),
 		"recorded_worst": turn.ai_diagnostics.best_worst_case_score,
@@ -108,3 +170,63 @@ func _restore_integers(value: Variant) -> Variant:
 	elif value is float and value == floor(value):
 		return int(value)
 	return value
+
+
+func _reply_indices(state: Dictionary, group: String, source: Array, width: int) -> Array:
+	var actions := source.map(func(plan): return plan.actions)
+	var indices := []
+	for reply in PureStatePlanIntents.select_opponent_candidates(state, group, source, width):
+		indices.append(actions.find(reply.actions))
+	return indices
+
+
+func _subset(scores: Array, indices: Array) -> Array:
+	return indices.map(func(i): return scores[i])
+
+
+func _score(game: Dictionary, state: Dictionary, own: Array, enemy: Array) -> float:
+	var result := PureStateSimulator.simulate_turn(state, {game.ai_group: own, game.human_group: enemy})
+	return PureStateEvaluator.evaluate(result.next_state, game.ai_group)
+
+
+# Frozen 4550cd3 reserves the terminal component for elimination alone.
+func _eliminated(score: float) -> bool:
+	return score < -PureStateEvaluator.TERMINAL_WEIGHT / 2
+
+
+func _pick(own: Array, plans: Array, indices: Array) -> int:
+	var best := {}
+	for i in own.size():
+		var scores := _subset(plans[i].source_scores, indices)
+		var result := {
+			"index": i, "actions": own[i].actions, "proposal_score": own[i].proposal_score,
+			"worst_case_score": scores.min(),
+			"average_score": scores.reduce(func(a, b): return a + b) / scores.size(),
+		}
+		if best.is_empty() or PureStateOpponentResponseSearch._own_result_before(result, best):
+			best = result
+	return best.index
+
+
+func _covers(worst: float, actual: float) -> bool:
+	if _eliminated(actual):
+		return _eliminated(worst)
+	return worst <= actual + DOWNSIDE_TOLERANCE
+
+
+func _coverage(plan: Dictionary) -> String:
+	if _covers(plan.worst4, plan.actual):
+		return "covered"
+	if _covers(plan.source_worst, plan.actual):
+		return "discarded_reply"
+	return "missing_reply"
+
+
+func _attribution(selected: Dictionary, survivors: int, regret: float) -> String:
+	if survivors == 0:
+		return "missing_own_option"
+	if regret <= DOWNSIDE_TOLERANCE:
+		return "no_regret"
+	if selected.coverage == "covered":
+		return "unresolved_ranking_regret"
+	return selected.coverage
