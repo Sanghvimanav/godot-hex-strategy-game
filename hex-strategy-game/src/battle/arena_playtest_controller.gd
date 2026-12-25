@@ -5,6 +5,8 @@ class_name ArenaPlaytestController
 ## pre-turn state. The LLM variant reuses the existing batch planner, whose snapshot
 ## is likewise created before the human can commit the simultaneous turn.
 
+signal turn_committed(decision: Dictionary, state_after: Dictionary)
+
 const GameplayAI = preload("res://src/battle/ai/gameplay_ai.gd")
 const PureStateArenaSuite = preload("res://src/simulation/pure_state_arena_suite.gd")
 const PureStateCommandHexRules = preload("res://src/simulation/pure_state_command_hex_rules.gd")
@@ -245,6 +247,7 @@ func _commit_pending_turn() -> void:
 	_current_state = state_after
 
 	var decision := match_decision(state_after, _history.size(), int(_arena_config.get("max_turns", 12)))
+	turn_committed.emit(decision.duplicate(), state_after.duplicate(true))
 	if decision.status != "playing":
 		_finish_session(decision.status, decision.winner, decision.termination_reason, state_after)
 		return
@@ -313,8 +316,13 @@ func _finish_session(status: String, winner: String, termination_reason: String,
 		winner,
 		termination_reason
 	)
+	_publish_session(artifacts)
+
+
+func _publish_session(artifacts: Dictionary) -> void:
+	var manifest: Dictionary = artifacts.manifest
 	var write_result := ArenaPlaytestData.write_session(_game_id, artifacts)
-	_show_finish_overlay(status, winner, termination_reason, write_result)
+	_show_finish_overlay(manifest.status, manifest.winner, manifest.termination_reason, write_result)
 
 
 func _find_group_name(scenario: Dictionary, ai: bool) -> String:

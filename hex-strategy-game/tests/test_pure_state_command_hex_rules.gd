@@ -338,17 +338,57 @@ static func _test_paired_outcomes(tests: Node) -> bool:
 	return true
 
 
+# Supply the scene's committed input and keep session artifacts in memory.
+class SubmittedUnits extends UnitsContainer:
+	var actions: Array
+
+	func _build_player_actions_from_units(_state: Dictionary) -> Dictionary:
+		return {"terran": actions, "zerg": []}
+
+
+class LocalSession extends ArenaPlaytestController:
+	var artifacts := {}
+
+	func _publish_session(result: Dictionary) -> void:
+		artifacts = result
+
+
 static func _compare_paths(
 	tests: Node, label: String, state: Dictionary, actions: Array,
 	winner: String, reason: String, draw: bool
 ) -> Dictionary:
 	# Freeze Terran's orders and stun the sole defender so search sees the same joint turn.
 	var search := PureStateOneTurnSearch.search(state, "zerg", {"terran": actions}, 1, 1)
-	var rollout := PureStateGameRollout.resolve_joint_turn(state, "terran", actions, "zerg", [])
-	var live := PureStateSimulator.simulate_turn(state, {"terran": actions, "zerg": []})
-	var decision := ArenaPlaytestController.match_decision(live.next_state, 1, 12)
+	var rollout: Dictionary = PureStateGameRollout.replay_turns(state, "terran", "zerg", [{"terran": actions, "zerg": []}])
+	var units := SubmittedUnits.new()
+	units.actions = actions
+	var session := LocalSession.new()
+	var scenario := {
+		"arena_playtest": {"enabled": true, "initial_state": state},
+		"groups": [{"name": "terran"}, {"name": "zerg", "ai": true}],
+	}
+	var commits := []
+	if session.setup(scenario, units, null):
+		session.turn_committed.connect(func(result, after): commits.append([result, after]))
+		EventBus.planning_started.emit()
+		EventBus.planning_complete.emit()
+		EventBus.turn_changed.emit(2)
+		EventBus.turn_changed.emit(2)
+	var artifacts := session.artifacts
+	session.free()
+	units.free()
+	if commits.size() != 1 or artifacts.is_empty() != reason.is_empty():
+		tests._fail("%s must commit once and publish only a finished session" % label)
+		return {}
+	var decision: Dictionary = commits[0][0]
+	var after: Dictionary = commits[0][1]
 	var scores: Dictionary = search.best_evaluation_breakdown
-	var outcomes := [scores, rollout.outcome, decision]
+	if rollout.get("turns_played") != 1 or rollout.get("final_state") != after:
+		tests._fail("%s rollout did not publish the resolved turn" % label)
+		return {}
+	var outcomes := [scores, rollout, decision]
+	if not artifacts.is_empty():
+		outcomes.append_array([artifacts.manifest, artifacts.trace])
 	for i in range(outcomes.size()):
 		var outcome: Dictionary = outcomes[i]
 		if outcome.get("winner") != winner or outcome.get("termination_reason") != reason or outcome.get("draw") != draw:
@@ -357,7 +397,7 @@ static func _compare_paths(
 	if draw and scores.total != 0.0:
 		tests._fail("a simultaneous hold must score zero despite material imbalance")
 		return {}
-	return live.next_state
+	return after
 
 
 static func _test_partial_elimination(tests: Node) -> bool:

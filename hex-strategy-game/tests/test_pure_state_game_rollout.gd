@@ -28,8 +28,8 @@ static func _test_rollout_reaches_terminal_collapse_without_mutation(tests: Node
 	if str(result.get("status", "")) != "terminal":
 		tests._fail("collapse rollout should terminate, got %s" % result.get("status", ""))
 		return false
-	if str(result.get("winner", "")) != "zerg":
-		tests._fail("collapse rollout should produce Zerg winner, got %s" % result.get("winner", ""))
+	if result.get("draw") != false or str(result.get("winner", "")) != "zerg":
+		tests._fail("collapse rollout should produce Zerg winner and draw=false")
 		return false
 	if int(result.get("turns_played", 0)) != 1:
 		tests._fail("collapse should finish in one simulated game turn")
