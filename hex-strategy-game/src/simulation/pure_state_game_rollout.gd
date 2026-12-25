@@ -61,9 +61,10 @@ static func play_game_with_settings(
 	settings_b: Dictionary,
 	max_turns: int = DEFAULT_MAX_TURNS,
 	record_states: bool = false,
-	turn_limit_winner: String = ""
+	turn_limit_winner: String = "",
+	decision_times_ms: Variant = null
 ) -> Dictionary:
-	return _run(game_state, group_a, group_b, settings_a, settings_b, max_turns, record_states, turn_limit_winner, [])
+	return _run(game_state, group_a, group_b, settings_a, settings_b, max_turns, record_states, turn_limit_winner, [], decision_times_ms)
 
 
 ## Replay committed joint orders through the same rollout loop without running
@@ -75,7 +76,7 @@ static func replay_turns(state: Dictionary, group_a: String, group_b: String, tu
 static func _run(
 	game_state: Dictionary, group_a: String, group_b: String,
 	settings_a: Dictionary, settings_b: Dictionary, max_turns: int,
-	record_states: bool, turn_limit_winner: String, turns: Array
+	record_states: bool, turn_limit_winner: String, turns: Array, decision_times_ms: Variant = null
 ) -> Dictionary:
 	var invalid := _empty_result(game_state, group_a, group_b)
 	if group_a.is_empty() or group_b.is_empty() or group_a == group_b:
@@ -103,8 +104,15 @@ static func _run(
 		var decision_a: Dictionary
 		var decision_b: Dictionary
 		if turns.is_empty():
+			var start := Time.get_ticks_usec()
 			decision_a = seat_a.plan_turn(state, "rollout", turn_index + 1, group_a, group_b, settings_a)
+			var middle := Time.get_ticks_usec()
 			decision_b = seat_b.plan_turn(state, "rollout", turn_index + 1, group_b, group_a, settings_b)
+			if decision_times_ms is Array:
+				decision_times_ms.append({
+					group_a: (middle - start) / 1000.0,
+					group_b: (Time.get_ticks_usec() - middle) / 1000.0,
+				})
 		else:
 			var orders = turns[turn_index]
 			if not orders is Dictionary or not orders.get(group_a) is Array or not orders.get(group_b) is Array:
