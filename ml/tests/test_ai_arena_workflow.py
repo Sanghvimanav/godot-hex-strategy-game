@@ -15,6 +15,34 @@ COLLECTOR_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "collect-ai-arena-com
 
 
 class AiArenaWorkflowTests(unittest.TestCase):
+    def test_pr_regenerates_training_data_before_current_encoder_and_fast_arena(self) -> None:
+        workflow = WORKFLOW.read_text()
+        self.assertNotIn("9979426623", workflow)
+        self.assertIn("fetch-depth: 0", workflow.split("Set up Python")[0])
+        self.assertIn("python -m ml.value_model.regenerate_arena_training", workflow)
+        self.assertIn("--data artifacts/source/self_play/examples.jsonl", workflow)
+        self.assertIn("--split-key source.base_scenario_id", workflow)
+        self.assertIn("CHAMPION_EVALUATOR: handwritten", workflow)
+        self.assertIn("CHALLENGER_EVALUATOR: neural", workflow)
+        self.assertIn("CHALLENGER_PROFILE: fast", workflow)
+        self.assertIn("CHAMPION_PROFILE: fast", workflow)
+
+    def test_regeneration_rejects_incomplete_or_unpinned_training_inputs(self) -> None:
+        from ml.value_model.regenerate_arena_training import validate
+
+        manifest = {
+            "rules_version": "0e6e0242079d8210d73a9cd85c4611f51be2c914",
+            "preset": "diverse", "generation_shards": 4,
+            "games_requested": 58, "games_failed": 0, "games_labeled": 55,
+            "example_count": 652, "trace_count": 58,
+            "games": [{"scenario_id": str(i % 8), "labeled": i < 55} for i in range(58)],
+        }
+        validate(manifest)
+        for change in (dict(rules_version="HEAD"), dict(games_requested=57), dict(games_failed=1),
+                       dict(trace_count=57), dict(generation_shards=3), dict(example_count=0)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate(manifest | change)
+
     def test_manual_arena_accepts_an_optional_experiment_id_and_publishes_a_receipt(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
 

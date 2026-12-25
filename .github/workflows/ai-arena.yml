@@ -82,10 +82,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     outputs:
-      checkpoint_source: ${{ steps.source.outputs.checkpoint_source }}
+      checkpoint_source: ${{ steps.source.outputs.checkpoint_source || steps.retrain.outputs.checkpoint_source }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
         if: github.event_name == 'pull_request' || inputs.champion_evaluator == 'neural' || inputs.challenger_evaluator == 'neural'
@@ -166,19 +169,20 @@ jobs:
           echo "checkpoint_source=$CHECKPOINT_SOURCE" >> "$GITHUB_OUTPUT"
           echo "Using $CHECKPOINT_SOURCE"
 
-      - name: Download frozen PR training artifact
+      - name: Set up Godot for historical self-play
         if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_ARTIFACT_ID: "9979426623"
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/source
-          gh api "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${SOURCE_ARTIFACT_ID}/zip" > /tmp/value-model-source.zip
-          unzip -q /tmp/value-model-source.zip -d artifacts/source
-          test -s artifacts/source/self_play/examples.jsonl
+        uses: chickensoft-games/setup-godot@v2.4.1
+        with:
+          version: 4.6.0
+          use-dotnet: false
+          include-templates: false
+
+      - name: Regenerate Experiment 73 PR training examples
+        if: github.event_name == 'pull_request'
+        run: python -m ml.value_model.regenerate_arena_training artifacts/source/self_play
 
       - name: Retrain frozen PR checkpoint
+        id: retrain
         if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
@@ -194,8 +198,8 @@ jobs:
             --split-key source.base_scenario_id \
             --seed 0 \
             --device cpu | tee artifacts/neural_checkpoint/training_metrics.json
-          echo 'legacy-pr-training:artifact:9979426623' > artifacts/neural_checkpoint/checkpoint_source.txt
-          echo 'checkpoint_source=legacy-pr-training:artifact:9979426623' >> "$GITHUB_OUTPUT"
+          cp artifacts/source/self_play/checkpoint_source.txt artifacts/neural_checkpoint/
+          echo "checkpoint_source=$(cat artifacts/neural_checkpoint/checkpoint_source.txt)" >> "$GITHUB_OUTPUT"
 
       - name: Verify checkpoint matches current encoder
         if: github.event_name == 'pull_request' || inputs.champion_evaluator == 'neural' || inputs.challenger_evaluator == 'neural'
