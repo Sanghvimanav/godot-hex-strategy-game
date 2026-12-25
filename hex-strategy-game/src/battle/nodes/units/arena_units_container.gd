@@ -15,6 +15,8 @@ func apply_scenario(scenario: Dictionary) -> void:
 
 
 func _should_run_llm_batch_for_sp() -> bool:
+	if offline_match != null:
+		return false
 	if _arena_enabled():
 		# Reuse the existing single-player batch LLM planner only for the explicit
 		# LLM Arena variant. Handwritten and neural variants are planned by the
@@ -25,17 +27,18 @@ func _should_run_llm_batch_for_sp() -> bool:
 
 func _get_planning_units_ordered() -> Array:
 	var ordered: Array = super()
-	if not _arena_enabled():
+	if offline_match == null and not _arena_enabled():
 		return ordered
 	var filtered: Array = []
 	for unit_variant in ordered:
 		if unit_variant is Unit and not _is_forced_no_action(unit_variant as Unit):
-			filtered.append(unit_variant)
+			if offline_match == null or unit_variant.get_parent().name == multiplayer_my_group:
+				filtered.append(unit_variant)
 	return filtered
 
 
 func _all_units_have_planned_action() -> bool:
-	if not _arena_enabled():
+	if offline_match == null and not _arena_enabled():
 		return super()
 	var active := _get_planning_units_ordered()
 	# The pure-state planner treats an all-stunned living side as one forced empty
@@ -49,7 +52,7 @@ func _all_units_have_planned_action() -> bool:
 
 
 func _select_planning_unit() -> void:
-	if _arena_enabled() and _get_planning_units_ordered().is_empty() and not get_active_units().is_empty():
+	if (offline_match != null or _arena_enabled()) and _get_planning_units_ordered().is_empty() and not get_active_units().is_empty():
 		current_unit = null
 		current_acs = []
 		selected_action_key = ""
