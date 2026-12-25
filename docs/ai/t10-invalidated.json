@@ -1,13 +1,13 @@
 {
   "experiment_id": "t10-selective",
-  "status": "completed",
+  "status": "invalidated",
   "plan": "t10-plan.json",
   "code_and_rules": "338963a2c68ff7b6af1370a1dead0f5b4df6bb4f",
   "engine": "4.6.stable.official.89cea1439",
   "host": "local macOS 26.7.3 arm64, one process",
   "elapsed_seconds": 1.1515,
   "incremental_usd": 0,
-  "verdict": "Diagnostic only. Earlier recognition, identical orders, slower. Keep disabled. Test whether an avoidable threat changes the decision.",
+  "verdict": "Excluded. Eight replay turns exceeded the four-turn limit. See t10-repeat-plan.json.",
   "replays": [
     {
       "decisions": {

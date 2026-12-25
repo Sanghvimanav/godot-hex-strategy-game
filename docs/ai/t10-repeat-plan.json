@@ -1,0 +1,21 @@
+{
+  "experiment_id": "t10-selective-repeat",
+  "status": "planned",
+  "hypothesis": "At 32 simulations per seat, selective continuation can identify a second-turn defeat or capture before breadth alone.",
+  "fixtures": [
+    "two immobile spires, one at 2 HP",
+    "two marines racing for opposite commands"
+  ],
+  "source": "authored development fixtures, deterministic greedy handwritten, seed 0",
+  "arms": [
+    "4x8 breadth",
+    "4x4 plus at most 16 simultaneous continuations"
+  ],
+  "decision_cap": 8,
+  "simulation_cap": 256,
+  "replay_turn_cap": 8,
+  "deadline_ms": 5000,
+  "seconds_cap": 60,
+  "incremental_usd": 0,
+  "supersedes": "t10-selective"
+}
