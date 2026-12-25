@@ -81,21 +81,13 @@ static func play_game_with_settings(
 	if not initial_outcome.is_empty():
 		return _build_result(true, "terminal", str(initial_outcome.get("winner", "")), 0, state, history, group_a, group_b, "elimination")
 
+	# Each seat owns its sightings for this game only. Resolve the two
+	# independently chosen plans together on the authoritative state.
+	var seat_a := GameplayAI.new()
+	var seat_b := GameplayAI.new()
 	for turn_index in range(max_turns):
-		# Both searches intentionally read the same pre-turn state. Neither side gets
-		# privileged knowledge of the other side's selected simultaneous action.
-		var decision_a := GameplayAI.choose_actions(
-			state,
-			group_a,
-			group_b,
-			settings_a
-		)
-		var decision_b := GameplayAI.choose_actions(
-			state,
-			group_b,
-			group_a,
-			settings_b
-		)
+		var decision_a := seat_a.plan_turn(state, "rollout", turn_index + 1, group_a, group_b, settings_a)
+		var decision_b := seat_b.plan_turn(state, "rollout", turn_index + 1, group_b, group_a, settings_b)
 
 		if not bool(decision_a.get("valid", false)) or not bool(decision_b.get("valid", false)):
 			var failed_history := history.duplicate(true)
