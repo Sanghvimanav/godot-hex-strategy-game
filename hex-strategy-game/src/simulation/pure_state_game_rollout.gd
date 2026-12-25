@@ -75,11 +75,10 @@ static func play_game_with_settings(
 
 	var state := game_state.duplicate(true)
 	var command_hexes := PureStateCommandHexRules.ensure_command_hexes(state, group_a, group_b)
-	var command_occupants := PureStateCommandHexRules.initial_occupants(state, group_a, group_b, command_hexes)
 	var history: Array = []
 	var non_progress_streak := 0
-	var initial_outcome := _outcome(state, group_a, group_b)
-	if bool(initial_outcome.get("terminal", false)):
+	var initial_outcome := PureStateCommandHexRules.elimination_outcome(state, group_a, group_b)
+	if not initial_outcome.is_empty():
 		return _build_result(true, "terminal", str(initial_outcome.get("winner", "")), 0, state, history, group_a, group_b, "elimination")
 
 	for turn_index in range(max_turns):
@@ -118,23 +117,11 @@ static func play_game_with_settings(
 		var actions_b: Array = (decision_b.get("actions", []) as Array).duplicate(true)
 		var diagnostics_a: Dictionary = decision_a.get("diagnostics", {})
 		var diagnostics_b: Dictionary = decision_b.get("diagnostics", {})
-		var submitted := _submitted_actions(state, group_a, actions_a, group_b, actions_b)
-		var simulation := PureStateSimulator.simulate_turn(state, submitted)
+		var simulation := resolve_joint_turn(state, group_a, actions_a, group_b, actions_b)
 		var next_state: Dictionary = simulation.get("next_state", {})
 		if next_state.is_empty():
 			return _build_result(false, "simulation_failed", "", turn_index, state, history, group_a, group_b)
-		next_state["command_hexes"] = command_hexes.duplicate(true)
-
-		# Objective capture is evaluated only after the full simultaneous turn has
-		# resolved. Requiring the same unit id at consecutive boundaries enforces a
-		# complete-turn hold instead of awarding capture on entry.
-		var capture := PureStateCommandHexRules.capture_after_complete_turn(
-			next_state,
-			group_a,
-			group_b,
-			command_hexes,
-			command_occupants
-		)
+		var capture: Dictionary = simulation.capture
 		var capture_completed: Dictionary = capture.get("completed", {})
 		var next_command_occupants: Dictionary = capture.get("occupants", {})
 		var captured_by_a := bool(capture_completed.get(group_a, false))
@@ -150,7 +137,7 @@ static func play_game_with_settings(
 		else:
 			non_progress_streak += 1
 
-		var counts := _alive_counts(next_state, group_a, group_b)
+		var counts := PureStateCommandHexRules.alive_counts(next_state, group_a, group_b)
 		var turn_record := {
 			"turn": turn_index + 1,
 			"alive_after": counts,
@@ -172,60 +159,11 @@ static func play_game_with_settings(
 			turn_record["state_after"] = next_state.duplicate(true)
 		history.append(turn_record)
 		state = next_state
-		command_occupants = next_command_occupants
-
-		# The simultaneous-capture draw is checked before the existing elimination
-		# rule because it is an explicit same-turn objective outcome.
-		if captured_by_a and captured_by_b:
+		var outcome: Dictionary = simulation.outcome
+		if not outcome.termination_reason.is_empty():
 			return _build_result(
-				true,
-				"terminal",
-				"",
-				turn_index + 1,
-				state,
-				history,
-				group_a,
-				group_b,
-				"simultaneous_command_hex_capture"
-			)
-
-		var outcome := _outcome(state, group_a, group_b)
-		if bool(outcome.get("terminal", false)):
-			return _build_result(
-				true,
-				"terminal",
-				str(outcome.get("winner", "")),
-				turn_index + 1,
-				state,
-				history,
-				group_a,
-				group_b,
-				"elimination"
-			)
-
-		if captured_by_a:
-			return _build_result(
-				true,
-				"terminal",
-				group_a,
-				turn_index + 1,
-				state,
-				history,
-				group_a,
-				group_b,
-				"command_hex_capture"
-			)
-		if captured_by_b:
-			return _build_result(
-				true,
-				"terminal",
-				group_b,
-				turn_index + 1,
-				state,
-				history,
-				group_a,
-				group_b,
-				"command_hex_capture"
+				true, "terminal", outcome.winner, turn_index + 1, state, history,
+				group_a, group_b, outcome.termination_reason
 			)
 
 	if not turn_limit_winner.is_empty():
@@ -246,41 +184,6 @@ static func play_game_with_settings(
 static func _add_search_metrics(record: Dictionary, group_name: String, diagnostics: Dictionary) -> void:
 	record[group_name + "_search_elapsed_ms"] = float(diagnostics.get("elapsed_ms", 0.0))
 	record[group_name + "_search_simulations"] = int(diagnostics.get("simulations_run", 0))
-
-
-static func _outcome(state: Dictionary, group_a: String, group_b: String) -> Dictionary:
-	var counts := _alive_counts(state, group_a, group_b)
-	var alive_a := int(counts.get(group_a, 0))
-	var alive_b := int(counts.get(group_b, 0))
-	if alive_a <= 0 and alive_b <= 0:
-		return {"terminal": true, "winner": ""}
-	if alive_a <= 0:
-		return {"terminal": true, "winner": group_b}
-	if alive_b <= 0:
-		return {"terminal": true, "winner": group_a}
-	return {"terminal": false, "winner": ""}
-
-
-static func _alive_counts(state: Dictionary, group_a: String, group_b: String) -> Dictionary:
-	var counts: Dictionary = {}
-	counts[group_a] = _alive_count_for_group(state, group_a)
-	counts[group_b] = _alive_count_for_group(state, group_b)
-	return counts
-
-
-static func _alive_count_for_group(state: Dictionary, group_name: String) -> int:
-	for group_variant in state.get("groups", []):
-		if not (group_variant is Dictionary):
-			continue
-		var group: Dictionary = group_variant
-		if str(group.get("name", "")) != group_name:
-			continue
-		var count := 0
-		for unit_variant in group.get("units", []):
-			if unit_variant is Dictionary and int((unit_variant as Dictionary).get("health", 0)) > 0:
-				count += 1
-		return count
-	return 0
 
 
 static func _strategic_state_changed(before: Dictionary, after: Dictionary) -> bool:
@@ -385,7 +288,7 @@ static func _cell_from_variant(value: Variant) -> Vector2i:
 	return Vector2i.ZERO
 
 
-static func _submitted_actions(
+static func resolve_joint_turn(
 	state: Dictionary,
 	group_a: String,
 	actions_a: Array,
@@ -400,7 +303,7 @@ static func _submitted_actions(
 				submitted[name] = []
 	submitted[group_a] = actions_a.duplicate(true)
 	submitted[group_b] = actions_b.duplicate(true)
-	return submitted
+	return PureStateSimulator.simulate_turn(state, submitted)
 
 
 static func _has_group(state: Dictionary, group_name: String) -> bool:
@@ -433,7 +336,7 @@ static func _build_result(
 		"turns_played": turns_played,
 		"final_state": state.duplicate(true),
 		"history": _deterministic_history(history),
-		"final_alive_counts": _alive_counts(state, group_a, group_b),
+		"final_alive_counts": PureStateCommandHexRules.alive_counts(state, group_a, group_b),
 		"command_hexes": command_hexes.duplicate(true),
 		"max_non_progress_streak": _max_non_progress_streak(history),
 		"search_metrics": _search_metrics(history, group_a, group_b),

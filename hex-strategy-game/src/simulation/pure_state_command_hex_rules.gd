@@ -99,6 +99,64 @@ static func capture_after_complete_turn(
 	}
 
 
+## Both boundaries are full snapshots, so a new occupant starts a fresh hold
+## even on a branch replayed without a controller or earlier turn records.
+static func adjudicate_turn(before: Dictionary, after: Dictionary) -> Dictionary:
+	var hexes: Dictionary = before.command_hexes
+	var owners := hexes.keys()
+	var a := str(owners[0])
+	var b := str(owners[1])
+	var previous := initial_occupants(before, a, b, hexes)
+	var capture := capture_after_complete_turn(after, a, b, hexes, previous)
+	var held_a: bool = capture.completed[a]
+	var held_b: bool = capture.completed[b]
+	var eliminated := elimination_outcome(after, a, b)
+	if held_a and held_b:
+		capture.outcome = {"winner": "", "termination_reason": "simultaneous_command_hex_capture"}
+	elif not eliminated.is_empty():
+		capture.outcome = eliminated
+	elif held_a or held_b:
+		capture.outcome = {"winner": a if held_a else b, "termination_reason": "command_hex_capture"}
+	else:
+		capture.outcome = {"winner": "", "termination_reason": ""}
+	capture.outcome["draw"] = capture.outcome.winner == "" and capture.outcome.termination_reason != ""
+	return capture
+
+
+static func elimination_outcome(state: Dictionary, group_a: String, group_b: String) -> Dictionary:
+	var counts := alive_counts(state, group_a, group_b)
+	if counts[group_a] > 0 and counts[group_b] > 0:
+		return {}
+	var winner := ""
+	if counts[group_a] > 0:
+		winner = group_a
+	elif counts[group_b] > 0:
+		winner = group_b
+	return {"winner": winner, "termination_reason": "elimination"}
+
+
+static func alive_counts(state: Dictionary, group_a: String, group_b: String) -> Dictionary:
+	var counts: Dictionary = {}
+	counts[group_a] = _alive_count_for_group(state, group_a)
+	counts[group_b] = _alive_count_for_group(state, group_b)
+	return counts
+
+
+static func _alive_count_for_group(state: Dictionary, group_name: String) -> int:
+	for group_variant in state.get("groups", []):
+		if not (group_variant is Dictionary):
+			continue
+		var group: Dictionary = group_variant
+		if str(group.get("name", "")) != group_name:
+			continue
+		var count := 0
+		for unit_variant in group.get("units", []):
+			if unit_variant is Dictionary and int((unit_variant as Dictionary).get("health", 0)) > 0:
+				count += 1
+		return count
+	return 0
+
+
 static func initial_occupants(
 	game_state: Dictionary,
 	group_a: String,
@@ -113,8 +171,8 @@ static func initial_occupants(
 
 ## Positional value used by the one-turn evaluator so a runner cannot make
 ## endless kiting optimal. Moving toward the enemy command hex improves value;
-## allowing an enemy toward our own objective hurts it. Actual capture remains a
-## rollout terminal rule rather than an evaluator shortcut.
+## allowing an enemy toward our own objective hurts it. Capture is adjudicated separately at
+## the complete-turn boundary.
 static func objective_score(game_state: Dictionary, group_name: String) -> float:
 	var command_variant = game_state.get("command_hexes", {})
 	if not (command_variant is Dictionary):
