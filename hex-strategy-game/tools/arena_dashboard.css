@@ -1,0 +1,36 @@
+:root {
+    color-scheme: light;
+    background: #f2f4f0;
+    color: #192a28;
+    font: 15px/1.5 ui-sans-serif, system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+body { max-width: 1080px; margin: auto; padding: 4vw 4vw 10vw }
+header { border-top: 4px solid #116752; padding: 20px 0 }
+header small { text-transform: uppercase; letter-spacing: .12em; font-weight: 700; color: #116752 }
+h1 { font: 500 clamp(2.4rem, 6vw, 4.7rem)/1.1 Georgia, serif; letter-spacing: -.04em; margin: .2em 0 }
+p, small, .line { color: #536561 }
+section { background: #153e36; padding: 22px; color: white; border-radius: 12px }
+section b { color: #b5ebc6; font-size: 1.15rem }
+section, .line { display: grid; gap: 16px; align-items: center }
+section { grid-template-columns: 1fr 1fr 2fr }
+article { background: white; margin-top: 14px; border: 1px solid #d6dfdb; border-radius: 12px; padding: 20px }
+.line { grid-template-columns: 2fr 1.6fr 1fr 1fr .8fr; overflow-wrap: anywhere }
+.line b, h2 { color: #192a28; font-size: 1.1rem }
+h2 { margin: 0 }
+span { font-weight: 400; color: #536561 }
+details { border-top: 1px solid #e1e8e6; margin-top: 16px; padding-top: 12px }
+summary, a, .Win { color: #116752; font-weight: 600; cursor: pointer }
+summary:hover { text-decoration: underline }
+.scroll { overflow-x: auto }
+table { width: 100%; border-collapse: collapse; text-align: left }
+th, td { padding: 8px }
+th, tr:nth-child(even) { background: #f2f6f3 }
+.Loss, .Failed { color: #a02b14; font-weight: 600 }
+@media (max-width: 900px) {
+    section, .line { grid-template-columns: 1fr 1fr }
+    section div:last-child, .line div:first-child { grid-column: 1 / -1 }
+}
+@media (max-width: 480px) {
+    section, .line { grid-template-columns: 1fr }
+}
