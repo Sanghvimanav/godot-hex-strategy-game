@@ -9,6 +9,7 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 static func run_all(tests: Node) -> bool:
 	var ok := true
 	ok = _test_search_hold(tests) and ok
+	ok = _test_partial_elimination(tests) and ok
 	ok = _test_paired_outcomes(tests) and ok
 	ok = _test_elimination_on_capture(tests) and ok
 	ok = _test_command_hexes_use_opposite_back_edges(tests) and ok
@@ -357,3 +358,31 @@ static func _compare_paths(
 		tests._fail("a simultaneous hold must score zero despite material imbalance")
 		return {}
 	return live.next_state
+
+
+static func _test_partial_elimination(tests: Node) -> bool:
+	var before := {
+		"observer_group": "terran",
+		"command_hexes": {"terran": [5, 0], "zerg": [-5, 0]},
+		"groups": [
+			{"name": "terran", "units": [_make_unit(1, Vector2i.ZERO)]},
+			{"name": "zerg", "units": [_make_unit(2, Vector2i.RIGHT)]},
+		],
+	}
+	var after := before.duplicate(true)
+	after.groups[1].units.clear()
+	if not PureStateCommandHexRules.elimination_outcome(after, "terran", "zerg").is_empty():
+		tests._fail("An observer cannot confirm the last enemy died")
+		return false
+	after.groups[0].units.clear()
+	var observed: Dictionary = PureStateCommandHexRules.adjudicate_turn(before, after).outcome
+	if observed.draw or observed.winner != "" or observed.termination_reason != "":
+		tests._fail("An observer cannot infer a draw when unseen enemies could survive")
+		return false
+	before.erase("observer_group")
+	after.erase("observer_group")
+	if not PureStateCommandHexRules.adjudicate_turn(before, after).outcome.draw:
+		tests._fail("The authority must confirm mutual elimination")
+		return false
+	tests._pass("Only authority can confirm elimination of an unseen side")
+	return true
