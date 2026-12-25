@@ -273,6 +273,14 @@ layout_mode = 2
 text = "Offline AI"
 tooltip_text = "Local handwritten opponent. Play Default as either side without an API key."
 
+[node name="offline_variant" type="OptionButton" parent="center/panel/margin/vbox/actions_row"]
+layout_mode = 2
+visible = false
+
+[node name="offline_budget" type="OptionButton" parent="center/panel/margin/vbox/actions_row"]
+layout_mode = 2
+visible = false
+
 [node name="start_btn" type="Button" parent="center/panel/margin/vbox/actions_row"]
 custom_minimum_size = Vector2(168, 44)
 layout_mode = 2

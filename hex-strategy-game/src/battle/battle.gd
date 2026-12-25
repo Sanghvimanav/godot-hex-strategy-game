@@ -54,7 +54,8 @@ func _ready() -> void:
 			offline.name = "OfflineMatch"
 			add_child(offline)
 			units.offline_match = offline
-			offline.setup(units)
+			var settings := preload("res://src/battle/ai/local_opponent.gd").settings(scenario.offline_preview)
+			offline.setup(units, settings, scenario.budget_ms)
 			$turn_ui.llm_thinking_button.hide()
 			$turn_ui.end_game_button.hide()
 		units.start_battle()
