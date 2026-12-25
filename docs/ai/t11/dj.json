@@ -1,0 +1,31 @@
+{
+  "experiment_id": "exp-t11-dj",
+  "hypothesis": "Coordinating orders and anticipating threats could improve outcomes in multiple families relative to Balanced self-play within 32 simulations per decision.",
+  "seeds": [
+    620000,
+    620001,
+    620002,
+    620003,
+    620004,
+    620005,
+    620006,
+    620007
+  ],
+  "game_cap": 16,
+  "seconds_cap": 900,
+  "incremental_usd": 0,
+  "champion": {
+    "name": "balanced",
+    "own": 4,
+    "replies": 4
+  },
+  "challenger": {
+    "name": "dj",
+    "own": 4,
+    "replies": 4,
+    "flags": {
+      "distinct_threats": true,
+      "joint_edits": true
+    }
+  }
+}
