@@ -29,3 +29,25 @@ a real turn with a note and a stage-two replay, changed orders and revision,
 then injects fog and fallback fixtures on the resolution signal and opens
 a second battle. On macOS Godot 4.6, both recorded decisions matched,
 the altered record diverged and the unavailable build produced a warning.
+
+## Inspect a resolved decision · #123
+
+Play Terran on Default against the ordinary Normal opponent. Rest all
+three units, wait at least half a second for planning, then execute.
+Choose **Review AI** and scroll past the submitted orders and visible
+post-turn positions and health to see the predictions. Each plan lists
+the most damaging reply by evaluation among those tested. The AI knows
+only its own view. Even a complete row covers only the sampled replies.
+
+On Godot 4.6 the isolated scene above recorded 13 simulations at stage 2.
+The Zergling chose Fast Move to (-2, 1), scoring −313.64 in the worst
+case across four replies. Rest was pruned after one reply scored −394.44.
+Its full average is unavailable. In play the Terrans rested, the Zergling
+arrived with 3 HP and the match continued. The script prints the actual
+panel text. An early submission may produce a smaller search or Rest
+without scores.
+
+The scene also checks a terminal result and a previous hidden turn,
+missing diagnostics, fallback, and a second battle with a saved library.
+A unit state outside the player's planning view, an older sighting or
+private inventory defers inspection and saving until the match ends.

@@ -48,6 +48,11 @@ func _run() -> void:
 		return _fail("Review dialog clipped")
 	if not get_viewport().get_visible_rect().encloses(ui.execute_button.get_global_rect()):
 		return _fail("Execute clipped")
+	var panel := modal.find_children("*", "RichTextLabel", true, false).front() as RichTextLabel
+	var explanation := panel.get_parsed_text()
+	for fact in ["Selected orders", "Your orders", "Actual outcome", "Match continues", "HP", "Predictions", "Worst reply", "Complete", "Average", "Alternative"]:
+		if not explanation.contains(fact):
+			return _fail("Missing decision evidence: " + fact + "\n" + explanation)
 	var note := modal.find_child("Note", true, false) as LineEdit
 	if note == null:
 		return _fail("Expected an optional note")
@@ -58,6 +63,22 @@ func _run() -> void:
 		return _fail("Expected one local report")
 	var path := folder.path_join(DirAccess.get_files_at(folder)[0])
 	var record: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var saw_pruned := false
+	for row in record.diagnostics.ranked_results:
+		if row.average_complete:
+			var full := "Complete   ·   %d/%d replies   ·   Worst %.2f   ·   Average %.2f" % [
+				row.responses_considered, row.responses_total, row.worst_case_score, row.average_score]
+			if not explanation.contains(full):
+				return _fail("Missing complete evidence: " + full)
+		if row.pruned:
+			saw_pruned = true
+			var evidence := "Pruned   ·   %d/%d replies   ·   Worst so far %.2f   ·   Average unavailable" % [
+				row.responses_considered, row.responses_total, row.worst_case_score]
+			if not explanation.contains(evidence):
+				return _fail("Missing partial evidence: " + evidence)
+	if not saw_pruned or not explanation.contains("Chosen") or not explanation.contains("not probabilities"):
+		return _fail("Expected a chosen plan and a pruned alternative")
+	print(explanation)
 	if record.completed_stage != 2 or record.simulations <= 0:
 		return _fail("Missing completed search")
 	if record.note != note.text or record.observation.observer_group != "zerg" or record.turn != 1:
@@ -89,11 +110,20 @@ func _run() -> void:
 	var decision := {"settings": record.settings, "observation": record.observation,
 		"actions": [{"unit_id": 4, "action_key": "fast_move", "path": [[-7, 0]], "end_point": [-7, 0]}]}
 	offline.turn_resolved.emit(2, state, {}, decision, {})
+	if not panel.get_parsed_text().contains("Fog of war") or panel.get_parsed_text().contains("Fast Move"):
+		return _fail("Hidden order shown")
 	note.text = "Hidden order"
 	modal.find_child("Save", true, false).pressed.emit()
 	if DirAccess.get_files_at(folder).size() != 1 or not result.text.contains("match ends"):
 		return _fail("Hidden turn escaped before game over")
 	offline.turn_resolved.emit(3, state, {}, decision, {"winner": "terran"})
+	if not panel.get_parsed_text().contains("Terran won") or not panel.get_parsed_text().contains("No search evidence"):
+		return _fail("Missing terminal outcome or unavailable evidence warning")
+	var selector := modal.find_children("*", "OptionButton", true, false).front() as OptionButton
+	selector.select(1)
+	selector.item_selected.emit(1)
+	if not panel.get_parsed_text().contains("(-7, 0)"):
+		return _fail("Hidden turn still locked")
 	if DirAccess.get_files_at(folder).size() != 2:
 		return _fail("Flagged turn missing at game over")
 	for entry in DirAccess.get_files_at(folder):
@@ -108,6 +138,8 @@ func _run() -> void:
 	decision.fallback = "rest"
 	decision.completed_stage = 0
 	offline.turn_resolved.emit(4, state, {}, decision, {"winner": "terran"})
+	if not panel.get_parsed_text().contains("Rest fallback") or panel.get_parsed_text().contains("Worst reply"):
+		return _fail("Fallback must not imply a scored decision")
 	modal.find_child("Save", true, false).pressed.emit()
 	modal.find_child("Replay", true, false).pressed.emit()
 	if not result.text.contains("Orders match") or not result.text.contains("rest"):
@@ -125,9 +157,30 @@ func _run() -> void:
 	var library := modal.find_child("Saved", true, false) as OptionButton
 	if library == null or library.item_count != 3:
 		return _fail("Saved reports missing")
+	panel = modal.find_children("*", "RichTextLabel", true, false).front()
+	if panel.get_parsed_text().contains("Selected orders"):
+		return _fail("New match leaked pending orders")
 	library.select(0)
 	modal.find_child("Replay", true, false).pressed.emit()
 	if not modal.find_child("Result", true, false).text.contains("Orders match"):
 		return _fail("Latest persisted report unavailable")
+	offline = battle.get_node("OfflineMatch")
+	var world: Dictionary = battle.units._build_game_state_from_scene()
+	var turn := 0
+	for field in ["public", "energy", "history", "inventory"]:
+		turn += 1
+		var view := GameplayAI.new().observe(world, "review", turn, "zerg")
+		for side in view.groups:
+			if side.name == "zerg":
+				match field:
+					"energy": side.units[0].energy = 999
+					"history": view.last_seen[9] = {"turn": 0, "unit": {"unit_id": 9}}
+					"inventory": side.resources = {"ore": 7}
+		offline.turn_resolved.emit(turn, world, {}, {"settings": record.settings, "observation": view, "actions": []}, {})
+		if field == "public":
+			if not panel.get_parsed_text().contains("Actual outcome"):
+				return _fail("Public resolution blocked")
+		elif not panel.get_parsed_text().contains("Fog of war"):
+			return _fail("Private " + field + " exposed before match end")
 	print("PASS: review after reveal")
 	get_tree().quit()

@@ -13,6 +13,7 @@ var withheld := {}
 var flagged := {}
 var sight := {}
 var visible_tiles := {}
+var visible_units := {}
 var human: String
 var dialog := AcceptDialog.new()
 var details := RichTextLabel.new()
@@ -78,20 +79,27 @@ func _remember_sight(units: UnitsContainer) -> void:
 	for unit in units.get_active_units():
 		if unit.get_parent().name == human:
 			HexGrid.add_sight(sight, unit.cell.x, unit.cell.y, unit.def.sight_range)
-	visible_tiles = GameplayAI._player_view(units._build_game_state_from_scene(), human).tile_resources
+	var view := GameplayAI._player_view(units._build_game_state_from_scene(), human)
+	visible_tiles = view.tile_resources
+	visible_units.clear()
+	for side in view.groups:
+		visible_units[side.name] = side.units
 
 
 func _can_show(report: Dictionary) -> bool:
 	for side in report.observation.groups:
-		if side.name != report.opponent:
-			continue
 		if not side.resources.is_empty():
 			return false
 		for unit in side.units:
-			if not HexGrid.is_visible_cell(sight, HexGrid.get_cell_key(unit.cell[0], unit.cell[1])):
+			if unit not in visible_units.get(side.name, []):
 				return false
+	# A saved report includes sighting history. An older sighting can
+	# disclose when a hidden observer lost sight of the player's units.
+	for seen in report.observation.last_seen.values():
+		if seen.turn != report.turn or seen.unit not in visible_units.get(human, []):
+			return false
 	for key in report.observation.tile_resources:
-		if key not in visible_tiles:
+		if key not in visible_tiles or visible_tiles[key] != report.observation.tile_resources[key]:
 			return false
 	for order in report.orders[report.opponent]:
 		for cell in order.path + [order.end_point]:
@@ -135,9 +143,8 @@ func _show_turn(report: Dictionary) -> void:
 		for i in library.item_count:
 			if library.get_item_metadata(i) == paths[report.turn]:
 				library.select(i)
-	details.text = "%s · Stage %d · %d simulations\n%s" % [
-		report.opponent.capitalize(), report.completed_stage, report.simulations,
-		JSON.stringify(report.orders, "  ")]
+	details.text = preload("res://src/battle/decision_inspector.gd").describe(report)
+	details.scroll_to_line(0)
 
 
 func _save() -> void:
