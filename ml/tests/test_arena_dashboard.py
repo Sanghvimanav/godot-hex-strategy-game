@@ -27,7 +27,7 @@ class ArenaDashboardTest(unittest.TestCase):
     def test_archive_reports_comparison_once_without_guessing_missing_replays(self):
         html = dashboard(T06, T06)
         for item in ("balanced", "fast", "0 W · 1 D · 1 L", "23.05 ms", "45.004 ms",
-                     "Replay unavailable", "2026-12", "$0.00", "$25.00"):
+                     "Replay unavailable", "2026-12", "$0.00", "Validation subtotal", "Unknown remaining"):
             self.assertIn(item, html)
         self.assertEqual(html.count("exp-t06-handwritten"), 1)
 
@@ -57,10 +57,13 @@ class ArenaDashboardTest(unittest.TestCase):
             metrics = record["measurements"][0]["raw_metrics"]
             metrics["incremental_usd"] = 4.5
             (root / "records" / path.name).write_text(json.dumps(record))
-            self.assertIn("$20.50 remaining", dashboard(root))
+            html = dashboard(root)
+            self.assertIn("$4.50", html)
+            self.assertIn("Unknown remaining", html)
+            self.assertNotIn("$20.50", html)
             del metrics["incremental_usd"]
             (root / "records" / path.name).write_text(json.dumps(record))
-            self.assertIn("Unknown remaining", dashboard(root))
+            self.assertIn("Unknown used", dashboard(root))
 
     def test_lost_scenario_and_faction_survive_missing_trace(self):
         html = dashboard(T06)

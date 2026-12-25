@@ -87,10 +87,15 @@ func _on_action_key_selected(action_key: String) -> void:
 			selected_action_key = ""
 			EventBus.action_key_selected.emit("")
 
+func can_execute_turn() -> bool:
+	return (
+		battle_phase == BattlePhase.Phase.PLANNING and not _llm_batch_running
+		and (offline_match == null or offline_match.outcome.is_empty())
+		and _all_units_have_planned_action()
+	)
+
 func _on_execute_turn_requested() -> void:
-	if _llm_batch_running:
-		return
-	if battle_phase != BattlePhase.Phase.PLANNING or not _all_units_have_planned_action():
+	if not can_execute_turn():
 		return
 	if MultiplayerState.is_multiplayer:
 		_submit_actions_to_server()
@@ -1053,6 +1058,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_advance_planning()
 				return
 		var units_at_cell = _get_units_at_cell_for_planning(cell)
+		if offline_match != null:
+			units_at_cell = units_at_cell.filter(func(unit: Unit): return unit.visible)
 		var friendly_at_cell: Array = []
 		for u in units_at_cell:
 			var gname: String = u.get_parent().name if u.get_parent() else ""

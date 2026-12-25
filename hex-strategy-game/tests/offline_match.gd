@@ -47,6 +47,8 @@ func _run() -> void:
 			_network_requested = true
 	)
 	Engine.time_scale = 12
+	if not _hidden_stack():
+		return _fail("Unexpected panel for fogged stack")
 	if not await _interrupt():
 		return _fail("Worker interruption or stale result")
 	if not await _play("zerg", false, true):
@@ -92,6 +94,10 @@ func _play(seat: String, block_splash := false, instant := false) -> bool:
 			if not options.is_empty():
 				expected[uid] = {"group": str(unit.get_parent().name), "options": options}
 		EventBus.planning_started.emit()
+		EventBus.planning_complete.emit()
+		if not ui.execute_button.disabled:
+			push_error("Stale completion enabled Execute before orders")
+			return false
 		EventBus.llm_retry_requested.emit()
 		_completed = 0
 		for step in range(3):
@@ -108,6 +114,18 @@ func _play(seat: String, block_splash := false, instant := false) -> bool:
 		if ui.execute_button.disabled or _completed != 1:
 			return false
 		EventBus.planning_complete.emit()
+		EventBus.planning_started.emit()
+		if ui.execute_button.disabled:
+			push_error("Duplicate planning start blocked Execute")
+			return false
+		if turn == 2 and seat == "terran":
+			ui.replay_button.pressed.emit()
+			if not ui.execute_button.disabled:
+				return false
+			await EventBus.replay_finished
+			if ui.execute_button.disabled:
+				push_error("Replay did not restore Execute")
+				return false
 		# Emulate a board edge clipping the Mage's splash after pure planning.
 		if block_splash:
 			Navigation.grid[HexGrid.get_cell_key(-1, 0)].is_solid = true
@@ -173,6 +191,34 @@ func _play(seat: String, block_splash := false, instant := false) -> bool:
 			battle.free()
 			return passed
 	return false
+
+
+func _hidden_stack() -> bool:
+	Scenarios.select_scenario("default")
+	Scenarios.set_player_group("zerg")
+	Scenarios.offline_opponent = true
+	var battle = preload("res://src/battle/battle.tscn").instantiate()
+	add_child(battle)
+	# Clicking a stack in the fog must look like clicking an empty hex.
+	var units: UnitsContainer = battle.units
+	var hidden := Vector2(-6, 0)
+	for unit in units.get_active_units():
+		if unit.get_parent().name == "terran":
+			unit.global_position = Navigation.cell_to_world(hidden)
+	battle.hex_map.refresh_fog()
+	var panels := []
+	EventBus.show_units_panel.connect(func(entries): panels.append(entries), CONNECT_ONE_SHOT)
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	var viewport := get_viewport()
+	var previous := viewport.canvas_transform
+	click.position = viewport.get_mouse_position()
+	viewport.canvas_transform = Transform2D(0, click.position - Navigation.cell_to_world(hidden))
+	viewport.push_input(click, true)
+	viewport.canvas_transform = previous
+	battle.free()
+	return panels == [[]]
 
 
 func _interrupt() -> bool:

@@ -16,7 +16,7 @@ var _human: String
 var _arena_state: Callable
 
 
-func setup(units: UnitsContainer, settings := GameplayAI.handwritten_settings(8, 4, 8, 4), budget_ms := 500, arena_state := Callable()) -> void:
+func setup(units: UnitsContainer, settings := PureStateArenaSuite.agent_settings("balanced"), budget_ms := 500, arena_state := Callable()) -> void:
 	_arena_state = arena_state
 	_settings = settings
 	_budget_ms = budget_ms

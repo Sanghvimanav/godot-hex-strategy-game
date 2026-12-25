@@ -18,6 +18,7 @@ var human: String
 var dialog := AcceptDialog.new()
 var details := RichTextLabel.new()
 var turns := OptionButton.new()
+var back := Button.new()
 var reports := []
 
 
@@ -36,6 +37,10 @@ func setup(offline: Node, units: UnitsContainer) -> void:
 	var box := VBoxContainer.new()
 	dialog.add_child(box)
 	box.add_child(turns)
+	back.name = "BackToTurn"
+	back.hide()
+	back.pressed.connect(func(): _show_turn(reports[turns.selected], true))
+	box.add_child(back)
 	details.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	details.selection_enabled = true
 	box.add_child(details)
@@ -121,16 +126,20 @@ func _resolved(turn: int, state: Dictionary, actions: Dictionary, decision: Dict
 		withheld[turn] = true
 	_refresh_library()
 	turns.disabled = false
-	save.disabled = false
-	note.editable = true
 	turns.add_item("Turn %d" % turn)
 	turns.select(reports.size() - 1)
 	_show_turn(reports.back())
 	disabled = false
 
 
-func _show_turn(report: Dictionary) -> void:
-	note.text = report.note
+func _show_turn(report: Dictionary, restore_draft := false) -> void:
+	back.hide()
+	turns.show()
+	note.editable = true
+	save.disabled = false
+	note.show()
+	if not restore_draft:
+		note.text = report.note
 	save.text = "Flag mistake" if report.turn in withheld else "Save mistake"
 	if report.turn in withheld:
 		details.text = "Fog of war · You can flag this turn now. Review and saving unlock at match end. Leaving early discards unsaved flags."
@@ -148,6 +157,8 @@ func _show_turn(report: Dictionary) -> void:
 
 
 func _save() -> void:
+	if save.disabled:
+		return
 	var report: Dictionary = reports[turns.selected]
 	report.note = note.text
 	if report.turn in withheld:
@@ -181,6 +192,13 @@ func _refresh_library(selected_path := "") -> void:
 
 
 func _replay() -> void:
+	save.disabled = true
+	note.editable = false
+	note.hide()
+	turns.hide()
+	if turns.selected >= 0:
+		back.text = "Back to " + turns.get_item_text(turns.selected)
+		back.show()
 	var comparison := Report.replay(library.get_selected_metadata())
 	result.text = comparison.get_slice("\n", 0)
 	details.text = comparison
