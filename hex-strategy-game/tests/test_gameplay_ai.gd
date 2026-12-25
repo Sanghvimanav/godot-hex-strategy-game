@@ -9,6 +9,8 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 static func run_all(tests: Node) -> bool:
 	var ok := true
+	ok = _test_fog(tests) and ok
+	ok = _test_sighting_memory(tests) and ok
 	ok = _test_handwritten_entry_point_matches_existing_search(tests) and ok
 	ok = _test_policy_exploration_is_seeded_and_near_best_only(tests) and ok
 	ok = _test_neural_evaluator_requires_explicit_checkpoint(tests) and ok
@@ -202,3 +204,74 @@ static func _make_unit(
 		"effects": [],
 		"is_active": true,
 	}
+
+
+static func _test_fog(tests: Node) -> bool:
+	var world := _one_hp_zergling_vs_marine_state()
+	world.command_hexes = {"zerg": [-5, 0], "terran": [5, 0]}
+	world.groups[0].resources = {"minerals": 3}
+	var hidden := _make_unit(3, "res://src/unit/definitions/marine.tres", Vector2i(1, 0))
+	world.groups[1].units.append(hidden)
+	world.tile_resources = {"-2,0": 2, "1,0": 9}
+	var before := world.duplicate(true)
+	var settings := GameplayAI.handwritten_settings(4, 2, 4, 2)
+	settings.exploration_profile = PureStatePolicyExploration.PROFILE_LIGHT
+	settings.exploration_seed = 27
+	var ai := GameplayAI.new()
+	var result: Dictionary = ai.plan_turn(world, "first", 1, "zerg", "terran", settings)
+	var view: Dictionary = result.observation
+	if not result.valid or view.groups[1].units.size() != 1 or view.groups[1].units[0].unit_id != 2 \
+			or view.groups[0].resources != {"minerals": 3} or view.tile_resources != {"-2,0": 2} \
+			or view.command_hexes != world.command_hexes or before != world:
+		tests._fail("Only the marine at sight range two and visible resources should enter planning")
+		return false
+	for change in ["hidden", "resources", "orders", "hints"]:
+		var candidate := world.duplicate(true)
+		var options := settings.duplicate(true)
+		match change:
+			"hidden":
+				candidate.groups[1].units[1].cell = [5, 0]
+				candidate.groups[1].units[1].health = 1
+			"resources":
+				candidate.groups[1].resources = {"minerals": 100}
+				candidate.tile_resources["1,0"] = 0
+			"orders":
+				var order := {"unit_id": 2, "action_key": "rest"}
+				candidate.groups[1].units[0].planned_action = order
+				candidate.player_actions = {"terran": [order]}
+				options.fixed_other_group_actions = candidate.player_actions
+			"hints":
+				candidate.enemy_count = 42
+				candidate.groups[0].units[0].legal_options = [{"action_key": "rest"}]
+		var paired := GameplayAI.new().plan_turn(candidate, "first", 1, "zerg", "terran", options)
+		if not paired.valid or paired.observation != view or paired.actions != result.actions \
+				or paired.settings != result.settings or paired.diagnostics.simulations_run != result.diagnostics.simulations_run \
+				or paired.diagnostics.ranked_results != result.diagnostics.ranked_results:
+			tests._fail("Private %s must not enter seeded planning" % change)
+			return false
+	world.groups[1].units[0].cell = [1, 0]
+	var changed := GameplayAI.new().plan_turn(world, "first", 1, "zerg", "terran", settings)
+	if not changed.valid or changed.observation == view or changed.diagnostics.ranked_results == result.diagnostics.ranked_results:
+		tests._fail("Removing the visible opponent must change the search results")
+		return false
+	tests._pass("Only observable changes affect seeded gameplay planning")
+	return true
+
+
+static func _test_sighting_memory(tests: Node) -> bool:
+	var ai := GameplayAI.new()
+	var world := _one_hp_zergling_vs_marine_state()
+	var settings := GameplayAI.handwritten_settings(3, 2, 3, 2)
+	var first := ai.plan_turn(world, "first", 1, "zerg", "terran", settings)
+	world.groups[1].units[0].cell = [4, 0]
+	var second := ai.plan_turn(world, "first", 2, "zerg", "terran", settings)
+	if not second.valid or not second.observation.groups[1].units.is_empty() \
+			or second.observation.get("last_seen", {}).get(2) != {"turn": 1, "unit": first.observation.groups[1].units[0]}:
+		tests._fail("Losing sight must preserve only the old sighting outside the live board")
+		return false
+	var fresh := ai.plan_turn(world, "second", 2, "zerg", "terran", settings)
+	if not fresh.observation.last_seen.is_empty():
+		tests._fail("A new match must start without prior sightings")
+		return false
+	tests._pass("Sighting memory expires between matches")
+	return true

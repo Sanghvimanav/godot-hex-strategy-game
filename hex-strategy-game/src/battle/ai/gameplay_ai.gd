@@ -28,6 +28,78 @@ const DEFAULT_SETTINGS := {
 }
 
 
+var _match_id := ""
+var _observer := ""
+var _last_turn := -1
+var _last_seen := {}
+
+
+## Live play uses one instance per seat. Research can still replay a frozen
+## pre-turn input directly with choose_actions.
+func plan_turn(
+	world: Dictionary, match_id: String, turn_number: int,
+	group_name: String, opponent_group_name: String, settings: Dictionary = {}
+) -> Dictionary:
+	var observation := _player_view(world, group_name)
+	if match_id != _match_id or group_name != _observer or turn_number < _last_turn:
+		_last_seen.clear()
+	_match_id = match_id
+	_observer = group_name
+	_last_turn = turn_number
+	# Remember observations only. A sighting cannot occupy cells, capture an
+	# objective, or restrict movement in a later hypothetical turn.
+	for side in observation.groups:
+		if side.name == group_name:
+			continue
+		for unit in side.units:
+			_last_seen[unit.unit_id] = {"turn": turn_number, "unit": unit.duplicate(true)}
+	observation["last_seen"] = _last_seen.duplicate(true)
+	# Only offline analysis can pin another side's submitted actions.
+	var live_settings := settings.duplicate()
+	live_settings.erase("fixed_other_group_actions")
+	var result := choose_actions(observation, group_name, opponent_group_name, live_settings)
+	result["observation"] = observation
+	return result
+
+
+static func _player_view(world: Dictionary, observer: String) -> Dictionary:
+	var visible := {}
+	for group in world.groups:
+		if group.name != observer:
+			continue
+		for unit in group.units:
+			if not unit.get("is_active", true) or unit.health <= 0:
+				continue
+			var definition := load(unit.def_path) as UnitDefinition
+			if definition == null or definition.sight_range <= 0:
+				continue
+			for cell in HexGrid.get_hexes_in_range(unit.cell[0], unit.cell[1], definition.sight_range):
+				visible[HexGrid.get_cell_key(cell.x, cell.y)] = true
+
+	var view := {"groups": [], "tile_resources": {}}
+	for key in ["scenario_id", "hex_radius", "command_hexes"]:
+		if world.has(key):
+			view[key] = world[key]
+	for key in world.get("tile_resources", {}):
+		if visible.has(key):
+			view.tile_resources[key] = world.tile_resources[key]
+	for group in world.groups:
+		var own: bool = group.name == observer
+		var side := {"name": group.name, "units": [], "resources": group.get("resources", {}) if own else {}}
+		for unit in group.units:
+			if not unit.get("is_active", true) or unit.health <= 0:
+				continue
+			if not own and not visible.has(HexGrid.get_cell_key(unit.cell[0], unit.cell[1])):
+				continue
+			var seen := {}
+			for key in ["unit_id", "cell", "def_path", "health", "max_health", "energy", "max_energy", "is_active", "effects"]:
+				if unit.has(key):
+					seen[key] = unit[key]
+			side.units.append(seen)
+		view.groups.append(side)
+	return view.duplicate(true)
+
+
 static func choose_actions(
 	game_state: Dictionary,
 	group_name: String,
