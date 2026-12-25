@@ -41,14 +41,8 @@ static func select(state: Dictionary, selected: Array, source: Array, own: Array
 
 static func _threats(state: Dictionary, reply: Dictionary, destinations: Array) -> Array:
 	var hits := []
-	for action in reply.actions:
-		var config := Actions.get_action_config(action.action_key)
-		if config.get("damage", 0) <= 0:
-			continue
-		var origin: Array = TurnExecutionCore.find_unit_by_id(state, action.unit_id).unit.cell
-		var cells := PureStatePlans._damage_cells_for_action(Vector2i(origin[0], origin[1]), action, config)
-		for cell in cells:
-			var target := [cell[0], cell[1]]
-			if target in destinations and target not in hits:
-				hits.append(target)
+	for cell in PureStatePlans.damage_footprint(state, reply.actions):
+		var target := [cell.x, cell.y]
+		if target in destinations:
+			hits.append(target)
 	return hits

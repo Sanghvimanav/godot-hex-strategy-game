@@ -8,10 +8,7 @@ var replay_turns := 0
 
 
 func _ready() -> void:
-	var definitions := []
-	for file in DirAccess.get_files_at("res://src/unit/definitions"):
-		if file.ends_with(".tres"):
-			definitions.append(load("res://src/unit/definitions/" + file))
+	var definitions := preload("res://tools/arena_resources.gd").unit_definitions()
 	for fixture in ["forced", "race"]:
 		for selective in [false, true]:
 			var replay := _run(fixture, selective)

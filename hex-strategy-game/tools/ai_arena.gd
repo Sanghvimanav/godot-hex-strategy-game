@@ -66,10 +66,7 @@ func _run_arena() -> void:
 		challenger_profile = plan.challenger.name
 		champion_settings = _local_settings(plan.champion)
 		challenger_settings = _local_settings(plan.challenger)
-		# Keep definitions resident across simulations on the local CPU.
-		for path in DirAccess.get_files_at("res://src/unit/definitions"):
-			if path.ends_with(".tres"):
-				_definitions.append(load("res://src/unit/definitions/" + path))
+		_definitions = preload("res://tools/arena_resources.gd").unit_definitions()
 		for opening in plan.seeds:
 			all_jobs.append_array(PureStateArenaSuite._make_pair_jobs(int(opening), preset, map_profile))
 	else:
