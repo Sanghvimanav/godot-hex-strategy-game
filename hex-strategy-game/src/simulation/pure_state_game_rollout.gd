@@ -63,6 +63,20 @@ static func play_game_with_settings(
 	record_states: bool = false,
 	turn_limit_winner: String = ""
 ) -> Dictionary:
+	return _run(game_state, group_a, group_b, settings_a, settings_b, max_turns, record_states, turn_limit_winner, [])
+
+
+## Replay committed joint orders through the same rollout loop without running
+## either planner. A partial recording ends in play, not at a game turn cap.
+static func replay_turns(state: Dictionary, group_a: String, group_b: String, turns: Array) -> Dictionary:
+	return _run(state, group_a, group_b, {}, {}, turns.size(), true, "", turns)
+
+
+static func _run(
+	game_state: Dictionary, group_a: String, group_b: String,
+	settings_a: Dictionary, settings_b: Dictionary, max_turns: int,
+	record_states: bool, turn_limit_winner: String, turns: Array
+) -> Dictionary:
 	var invalid := _empty_result(game_state, group_a, group_b)
 	if group_a.is_empty() or group_b.is_empty() or group_a == group_b:
 		return invalid
@@ -81,21 +95,22 @@ static func play_game_with_settings(
 	if not initial_outcome.is_empty():
 		return _build_result(true, "terminal", str(initial_outcome.get("winner", "")), 0, state, history, group_a, group_b, "elimination")
 
+	# Each seat owns its sightings for this game only. Resolve the two
+	# independently chosen plans together on the authoritative state.
+	var seat_a := GameplayAI.new()
+	var seat_b := GameplayAI.new()
 	for turn_index in range(max_turns):
-		# Both searches intentionally read the same pre-turn state. Neither side gets
-		# privileged knowledge of the other side's selected simultaneous action.
-		var decision_a := GameplayAI.choose_actions(
-			state,
-			group_a,
-			group_b,
-			settings_a
-		)
-		var decision_b := GameplayAI.choose_actions(
-			state,
-			group_b,
-			group_a,
-			settings_b
-		)
+		var decision_a: Dictionary
+		var decision_b: Dictionary
+		if turns.is_empty():
+			decision_a = seat_a.plan_turn(state, "rollout", turn_index + 1, group_a, group_b, settings_a)
+			decision_b = seat_b.plan_turn(state, "rollout", turn_index + 1, group_b, group_a, settings_b)
+		else:
+			var orders = turns[turn_index]
+			if not orders is Dictionary or not orders.get(group_a) is Array or not orders.get(group_b) is Array:
+				return invalid
+			decision_a = {"valid": true, "actions": orders[group_a]}
+			decision_b = {"valid": true, "actions": orders[group_b]}
 
 		if not bool(decision_a.get("valid", false)) or not bool(decision_b.get("valid", false)):
 			var failed_history := history.duplicate(true)
@@ -150,10 +165,11 @@ static func play_game_with_settings(
 		}
 		turn_record[group_a + "_actions"] = actions_a
 		turn_record[group_b + "_actions"] = actions_b
-		turn_record[group_a + "_worst_case_score"] = float(diagnostics_a.get("best_worst_case_score", 0.0))
-		turn_record[group_b + "_worst_case_score"] = float(diagnostics_b.get("best_worst_case_score", 0.0))
-		_add_search_metrics(turn_record, group_a, diagnostics_a)
-		_add_search_metrics(turn_record, group_b, diagnostics_b)
+		if turns.is_empty():
+			turn_record[group_a + "_worst_case_score"] = float(diagnostics_a.get("best_worst_case_score", 0.0))
+			turn_record[group_b + "_worst_case_score"] = float(diagnostics_b.get("best_worst_case_score", 0.0))
+			_add_search_metrics(turn_record, group_a, diagnostics_a)
+			_add_search_metrics(turn_record, group_b, diagnostics_b)
 		if record_states:
 			turn_record["state_before"] = state.duplicate(true)
 			turn_record["state_after"] = next_state.duplicate(true)
@@ -166,6 +182,8 @@ static func play_game_with_settings(
 				group_a, group_b, outcome.termination_reason
 			)
 
+	if not turns.is_empty():
+		return _build_result(true, "playing", "", max_turns, state, history, group_a, group_b)
 	if not turn_limit_winner.is_empty():
 		return _build_result(
 			true,
@@ -332,6 +350,7 @@ static func _build_result(
 		"valid": valid,
 		"status": status,
 		"winner": winner,
+		"draw": status == "terminal" and winner.is_empty(),
 		"termination_reason": termination_reason,
 		"turns_played": turns_played,
 		"final_state": state.duplicate(true),

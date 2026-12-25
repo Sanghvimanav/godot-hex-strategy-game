@@ -9,6 +9,7 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 static func run_all(tests: Node) -> bool:
 	var ok := true
 	ok = _test_search_hold(tests) and ok
+	ok = _test_partial_elimination(tests) and ok
 	ok = _test_paired_outcomes(tests) and ok
 	ok = _test_elimination_on_capture(tests) and ok
 	ok = _test_command_hexes_use_opposite_back_edges(tests) and ok
@@ -337,17 +338,57 @@ static func _test_paired_outcomes(tests: Node) -> bool:
 	return true
 
 
+# Supply the scene's committed input and keep session artifacts in memory.
+class SubmittedUnits extends UnitsContainer:
+	var actions: Array
+
+	func _build_player_actions_from_units(_state: Dictionary) -> Dictionary:
+		return {"terran": actions, "zerg": []}
+
+
+class LocalSession extends ArenaPlaytestController:
+	var artifacts := {}
+
+	func _publish_session(result: Dictionary) -> void:
+		artifacts = result
+
+
 static func _compare_paths(
 	tests: Node, label: String, state: Dictionary, actions: Array,
 	winner: String, reason: String, draw: bool
 ) -> Dictionary:
 	# Freeze Terran's orders and stun the sole defender so search sees the same joint turn.
 	var search := PureStateOneTurnSearch.search(state, "zerg", {"terran": actions}, 1, 1)
-	var rollout := PureStateGameRollout.resolve_joint_turn(state, "terran", actions, "zerg", [])
-	var live := PureStateSimulator.simulate_turn(state, {"terran": actions, "zerg": []})
-	var decision := ArenaPlaytestController.match_decision(live.next_state, 1, 12)
+	var rollout: Dictionary = PureStateGameRollout.replay_turns(state, "terran", "zerg", [{"terran": actions, "zerg": []}])
+	var units := SubmittedUnits.new()
+	units.actions = actions
+	var session := LocalSession.new()
+	var scenario := {
+		"arena_playtest": {"enabled": true, "initial_state": state},
+		"groups": [{"name": "terran"}, {"name": "zerg", "ai": true}],
+	}
+	var commits := []
+	if session.setup(scenario, units, null):
+		session.turn_committed.connect(func(result, after): commits.append([result, after]))
+		EventBus.planning_started.emit()
+		EventBus.planning_complete.emit()
+		EventBus.turn_changed.emit(2)
+		EventBus.turn_changed.emit(2)
+	var artifacts := session.artifacts
+	session.free()
+	units.free()
+	if commits.size() != 1 or artifacts.is_empty() != reason.is_empty():
+		tests._fail("%s must commit once and publish only a finished session" % label)
+		return {}
+	var decision: Dictionary = commits[0][0]
+	var after: Dictionary = commits[0][1]
 	var scores: Dictionary = search.best_evaluation_breakdown
-	var outcomes := [scores, rollout.outcome, decision]
+	if rollout.get("turns_played") != 1 or rollout.get("final_state") != after:
+		tests._fail("%s rollout did not publish the resolved turn" % label)
+		return {}
+	var outcomes := [scores, rollout, decision]
+	if not artifacts.is_empty():
+		outcomes.append_array([artifacts.manifest, artifacts.trace])
 	for i in range(outcomes.size()):
 		var outcome: Dictionary = outcomes[i]
 		if outcome.get("winner") != winner or outcome.get("termination_reason") != reason or outcome.get("draw") != draw:
@@ -356,4 +397,32 @@ static func _compare_paths(
 	if draw and scores.total != 0.0:
 		tests._fail("a simultaneous hold must score zero despite material imbalance")
 		return {}
-	return live.next_state
+	return after
+
+
+static func _test_partial_elimination(tests: Node) -> bool:
+	var before := {
+		"observer_group": "terran",
+		"command_hexes": {"terran": [5, 0], "zerg": [-5, 0]},
+		"groups": [
+			{"name": "terran", "units": [_make_unit(1, Vector2i.ZERO)]},
+			{"name": "zerg", "units": [_make_unit(2, Vector2i.RIGHT)]},
+		],
+	}
+	var after := before.duplicate(true)
+	after.groups[1].units.clear()
+	if not PureStateCommandHexRules.elimination_outcome(after, "terran", "zerg").is_empty():
+		tests._fail("An observer cannot confirm the last enemy died")
+		return false
+	after.groups[0].units.clear()
+	var observed: Dictionary = PureStateCommandHexRules.adjudicate_turn(before, after).outcome
+	if observed.draw or observed.winner != "" or observed.termination_reason != "":
+		tests._fail("An observer cannot infer a draw when unseen enemies could survive")
+		return false
+	before.erase("observer_group")
+	after.erase("observer_group")
+	if not PureStateCommandHexRules.adjudicate_turn(before, after).outcome.draw:
+		tests._fail("The authority must confirm mutual elimination")
+		return false
+	tests._pass("Only authority can confirm elimination of an unseen side")
+	return true

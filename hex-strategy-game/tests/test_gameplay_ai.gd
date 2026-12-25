@@ -10,6 +10,7 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 static func run_all(tests: Node) -> bool:
 	var ok := true
 	ok = _test_fog(tests) and ok
+	ok = _test_no_sight(tests) and ok
 	ok = _test_sighting_memory(tests) and ok
 	ok = _test_handwritten_entry_point_matches_existing_search(tests) and ok
 	ok = _test_policy_exploration_is_seeded_and_near_best_only(tests) and ok
@@ -288,4 +289,17 @@ static func _test_sighting_memory(tests: Node) -> bool:
 		tests._fail("A new match must start without prior sightings")
 		return false
 	tests._pass("Sighting memory expires between matches")
+	return true
+
+
+static func _test_no_sight(tests: Node) -> bool:
+	var world := _one_hp_zergling_vs_marine_state()
+	world.groups[0].units = [_make_unit(1, "res://src/unit/definitions/mage.tres", Vector2i(-4, 0))]
+	world.groups[1].units[0].cell = [4, 0]
+	world.tile_resources = {"4,0": 7}
+	var turn := GameplayAI.new().plan_turn(world, "no-fog", 1, "zerg", "terran", GameplayAI.handwritten_settings(2, 1, 2, 1))
+	if not turn.valid or turn.observation.groups[1].units.size() != 1 or turn.observation.tile_resources != world.tile_resources:
+		tests._fail("A seat without positive sight should see the full map")
+		return false
+	tests._pass("No positive sight disables fog for AI seats")
 	return true

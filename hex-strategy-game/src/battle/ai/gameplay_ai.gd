@@ -71,10 +71,8 @@ static func _player_view(world: Dictionary, observer: String) -> Dictionary:
 			if not unit.get("is_active", true) or unit.health <= 0:
 				continue
 			var definition := load(unit.def_path) as UnitDefinition
-			if definition == null or definition.sight_range <= 0:
-				continue
-			for cell in HexGrid.get_hexes_in_range(unit.cell[0], unit.cell[1], definition.sight_range):
-				visible[HexGrid.get_cell_key(cell.x, cell.y)] = true
+			if definition != null:
+				HexGrid.add_sight(visible, unit.cell[0], unit.cell[1], definition.sight_range)
 
 	var view := {"observer_group": observer, "groups": [], "tile_resources": {}}
 	# Generated scenario IDs encode deployment seeds, which can also affect
@@ -83,7 +81,7 @@ static func _player_view(world: Dictionary, observer: String) -> Dictionary:
 		if world.has(key):
 			view[key] = world[key]
 	for key in world.get("tile_resources", {}):
-		if visible.has(key):
+		if HexGrid.is_visible_cell(visible, key):
 			view.tile_resources[key] = world.tile_resources[key]
 	for group in world.groups:
 		var own: bool = group.name == observer
@@ -91,7 +89,7 @@ static func _player_view(world: Dictionary, observer: String) -> Dictionary:
 		for unit in group.units:
 			if not unit.get("is_active", true) or unit.health <= 0:
 				continue
-			if not own and not visible.has(HexGrid.get_cell_key(unit.cell[0], unit.cell[1])):
+			if not own and not HexGrid.is_visible_cell(visible, HexGrid.get_cell_key(unit.cell[0], unit.cell[1])):
 				continue
 			var seen := {}
 			for key in ["unit_id", "cell", "def_path", "health", "max_health", "energy", "max_energy", "is_active", "effects"]:

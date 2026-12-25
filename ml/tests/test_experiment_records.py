@@ -276,6 +276,16 @@ class ExperimentRecordCliTests(unittest.TestCase):
                 registry["datasets"][1] = {**training, **change}
                 self.assertEqual(self.check_pool("selection", registry, training="train").returncode, 1)
 
+    def test_pool_reserves_procedural_training_openings(self):
+        for family in range(1, 9):
+            for variant in (1, 2):
+                seed = 510000 + family * 100 + variant
+                with self.subTest(seed=seed):
+                    fixture = {"source_id": "fixture", "pool": "sealed", "seeds": [seed]}
+                    result = self.check_pool("confirmation", {"datasets": [fixture]})
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("share an opening seed", result.stderr)
+
     def test_pool_retired_sealed_set_is_diagnostic_even_after_renaming(self):
         registry = {"datasets": [{"source_id": "fixture", "pool": "sealed", "seeds": [555]}]}
         self.assertEqual(self.check_pool("confirmation", registry).returncode, 0)

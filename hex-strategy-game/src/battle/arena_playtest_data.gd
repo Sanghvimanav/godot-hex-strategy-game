@@ -23,11 +23,13 @@ static func build_artifacts(
 	winner: String,
 	termination_reason: String
 ) -> Dictionary:
+	var draw := status == "terminal" and winner.is_empty()
 	var source := build_source_metadata(human_group, ai_group, arena_config)
 	var rollout := {
 		"valid": true,
 		"status": status,
 		"winner": winner,
+		"draw": draw,
 		"termination_reason": termination_reason,
 		"turns_played": history.size(),
 		"max_non_progress_streak": 0,
@@ -56,6 +58,7 @@ static func build_artifacts(
 		"game_id": game_id,
 		"status": status,
 		"winner": winner,
+		"draw": draw,
 		"termination_reason": termination_reason,
 		"turns_played": history.size(),
 		"groups": [human_group, ai_group],
@@ -71,6 +74,7 @@ static func build_artifacts(
 		"data_source": "human_vs_arena_ai",
 		"status": status,
 		"winner": winner,
+		"draw": draw,
 		"termination_reason": termination_reason,
 		"turns_played": history.size(),
 		"human_group": human_group,

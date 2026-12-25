@@ -111,10 +111,6 @@ static func adjudicate_turn(before: Dictionary, after: Dictionary) -> Dictionary
 	var held_a: bool = capture.completed[a]
 	var held_b: bool = capture.completed[b]
 	var eliminated := elimination_outcome(after, a, b)
-	# The planner can confirm its own losses, but the opponent may have
-	# survivors outside its field of view. Authoritative states have no observer.
-	if before.has("observer_group") and eliminated.get("winner") == before.observer_group:
-		eliminated = {}
 	if held_a and held_b:
 		capture.outcome = {"winner": "", "termination_reason": "simultaneous_command_hex_capture"}
 	elif not eliminated.is_empty():
@@ -127,8 +123,16 @@ static func adjudicate_turn(before: Dictionary, after: Dictionary) -> Dictionary
 	return capture
 
 
+## A partial observation can prove only the observer's own elimination.
+static func can_confirm_elimination(state: Dictionary, side: String) -> bool:
+	return not state.has("observer_group") or state.observer_group == side
+
+
 static func elimination_outcome(state: Dictionary, group_a: String, group_b: String) -> Dictionary:
 	var counts := alive_counts(state, group_a, group_b)
+	for side in [group_a, group_b]:
+		if counts[side] == 0 and not can_confirm_elimination(state, side):
+			return {}
 	if counts[group_a] > 0 and counts[group_b] > 0:
 		return {}
 	var winner := ""
