@@ -1,5 +1,8 @@
 extends Node
 
+var network_requested := false
+
+
 func _ready() -> void:
 	call_deferred("_run")
 
@@ -8,6 +11,16 @@ func _run() -> void:
 	var root := OS.get_environment("OFFLINE_TEST_ROOT")
 	if root.is_empty() or not OS.get_user_data_dir().begins_with(root + "/"):
 		return _fail("Expected isolated settings")
+	if "dummy" in OS.get_cmdline_user_args():
+		var settings := LlmAiSettings.new()
+		settings.api_key = "dummy"
+		settings.model = ""
+		if settings.save_to_disk() != OK:
+			return _fail("Cannot prepare dummy fixture")
+	EventBus.llm_planning_status.connect(func(status, _detail):
+		if status != "idle":
+			network_requested = true
+	)
 	Scenarios.select_scenario("default")
 	var picker = preload("res://src/battle/scenario_picker.tscn").instantiate()
 	add_child(picker)
@@ -28,10 +41,29 @@ func _run() -> void:
 		if not control.is_visible_in_tree() or not get_viewport().get_visible_rect().encloses(control.get_global_rect()):
 			return _fail("Clipped " + control.name)
 	picker.free()
+	Scenarios.set_player_group("zerg")
+	var battle = preload("res://src/battle/battle.tscn").instantiate()
+	add_child(battle)
+	var resolved := []
+	battle.get_node("OfflineMatch").turn_resolved.connect(func(_turn, _state, _actions, decision, _outcome):
+		resolved.append(decision)
+	)
+	var unit: Unit = battle.units.current_unit
+	EventBus.action_key_selected.emit(unit.def.get_move_action_keys_resolved().back())
+	EventBus.execute_turn_requested.emit()
+	for frame in range(400):
+		await get_tree().process_frame
+		if not resolved.is_empty():
+			break
+	battle.free()
+	if resolved.size() != 1 or resolved[0].budget_ms != 5000 or not resolved[0].settings.selective_depth:
+		return _fail("Preview lost in battle")
 	if "measure" in OS.get_cmdline_user_args() and not await _measure():
 		return _fail("Budget or settings failed")
 	if not await _arena():
 		return _fail("Arena preview failed")
+	if network_requested:
+		return _fail("Attempted LLM planning")
 	print("PASS preview")
 	get_tree().quit()
 

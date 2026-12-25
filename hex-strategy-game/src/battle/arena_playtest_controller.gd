@@ -118,6 +118,7 @@ func setup(scenario: Dictionary, units: UnitsContainer, hex_map: Node) -> bool:
 
 	EventBus.planning_started.connect(_on_planning_started)
 	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+		# Subscribe after this controller so the immutable Arena state is ready first.
 		var offline := preload("res://src/battle/offline_match.gd").new()
 		get_parent().add_child(offline)
 		_units.offline_match = offline
@@ -272,6 +273,9 @@ func _commit_pending_turn() -> void:
 		"ai_settings": (_pending_ai_decision.get("settings", {}) as Dictionary).duplicate(true),
 		"ai_diagnostics": (_pending_ai_decision.get("diagnostics", {}) as Dictionary).duplicate(true),
 	}
+	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+		for field in ["budget_ms", "early_submit", "completed_stage", "completed_usec", "fallback"]:
+			turn_record[field] = _pending_ai_decision[field]
 	_history.append(turn_record)
 	_current_state = state_after
 

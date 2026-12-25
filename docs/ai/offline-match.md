@@ -84,3 +84,66 @@ waiting through the Normal deadline, both seats through elimination and
 reproduction of the chosen orders. The wide search is a cancellation
 fixture only. The script prints startup and mid-search commit times in
 microseconds.
+
+## Selective preview · #121
+
+V1.2 found [no qualifying Challenger](t11.md). This experimental option lets
+you try selective second turns and inspect mistakes. It has no demonstrated
+strength advantage. Both routes use local handwritten GameplayAI with
+8 actions and 4 plans per side, `selective_depth = true`, and the same
+interruptible planner. Difficulty changes the time ceiling. Increasing it
+has no effect once stage 2 finishes.
+
+- In Single player choose Default, enable Offline AI and switch Balanced to
+  Selective preview. Either faction works. Balanced and Normal are selected
+  initially. Changing scenario clears the opt-in. Campaigns, random and
+  debug maps, drills, other ordinary scenarios and multiplayer are unsupported.
+- In AI Arena Playtest choose Selective preview under AI variant and set
+  Preview difficulty. It replaces the profile control and works with either
+  faction on the fast seed list. Handwritten/Fast remains the initial choice.
+  Select Handwritten and Balanced to restore the original Balanced search.
+  Neural and LLM still require their usual setup. Arena retains command
+  hexes, the turn limit and its existing local playtest export. In preview,
+  planning completion only enables Execute. The export and adjudication use
+  the actual orders frozen on Execute. The review UI is ordinary-only.
+
+### CPU check
+
+Godot 4.6 stable headless on Apple M1 Pro, local CPU, USD 0 incremental.
+Scope declared before timing at the #120 integration base `329ff6d` with the
+preview settings and timing harness included in `b9d9ff9`. No training,
+confirmation, game strength comparisons or external services. Four opening
+positions per level (Default and Arena 1701, both AI seats). One immediate
+commit and five timed trials per position, capped at 16 immediate and 80
+timed decisions total. One timed trial waits through the deadline, four
+submit on reaching stage 2 or the deadline. Results include fallback
+preparation and both searches, measured from start to publication of the
+last accepted result. Nearest-rank p50 and p95 use the 20 timed trials.
+An early timed submission means commitment before the deadline. It can
+happen when full search finishes early.
+
+| Level | p50 ms | p95 ms | Published late | Stage 2 missed | Early timed | Immediate early |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Easy 100 ms | 75.867 | 96.197 | 0/20 | 9/20 | 7/20 | 4/4 |
+| Normal 500 ms | 92.213 | 134.115 | 0/20 | 0/20 | 16/20 | 4/4 |
+| Hard 2 s | 90.870 | 129.776 | 0/20 | 0/20 | 16/20 | 4/4 |
+| Expert 5 s | 95.751 | 138.456 | 0/20 | 0/20 | 16/20 | 4/4 |
+
+All nine Easy misses used stage 1. No timed trial needed Rest fallback.
+These figures describe accepted work on two openings. They exclude player
+waiting time, canceled work after the cutoff, rendering and animation.
+Later turns and slower devices may use the fallback more often.
+
+Run from `hex-strategy-game` after import. Each script uses isolated settings.
+
+```sh
+tests/run_preview.sh
+tests/run_preview.sh dummy
+tests/run_preview.sh measure
+```
+
+The smoke checks picker bounds, a Default Expert submission and both Arena
+seats on seed 1701 with a two-turn test limit. It duplicates planning and
+Execute signals, submits immediately and after Normal's deadline, and
+compares both resolved states with simulations of the submitted orders.
+The optional measure flag adds the timing protocol.
