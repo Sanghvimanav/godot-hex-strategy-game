@@ -1,0 +1,27 @@
+{
+  "experiment_id": "exp-t09-five",
+  "hypothesis": "Changing live reply coverage improves paired terminal outcomes relative to Balanced self-play. Wider beams may change own plans and increase work.",
+  "seeds": [
+    620000,
+    620001,
+    620002,
+    620003,
+    620004,
+    620005,
+    620006,
+    620007
+  ],
+  "game_cap": 16,
+  "seconds_cap": 900,
+  "incremental_usd": 0,
+  "champion": {
+    "name": "balanced",
+    "own": 4,
+    "replies": 4
+  },
+  "challenger": {
+    "name": "five",
+    "own": 4,
+    "replies": 5
+  }
+}
