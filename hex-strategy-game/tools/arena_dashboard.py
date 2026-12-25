@@ -28,8 +28,7 @@ def budget(months):
     rows = []
     for month, costs in sorted(months.items(), reverse=True):
         spent = None if None in costs else sum(costs)
-        remaining = None if spent is None else max(0, MONTHLY_LIMIT - spent)
-        rows.append(f"<div><b>{month}</b> · {usd(spent)} used · {usd(remaining)} remaining</div>")
+        rows.append(f"<div><b>{month}</b> · {usd(spent)} used · Unknown remaining</div>")
     return "".join(rows)
 
 
@@ -158,10 +157,10 @@ def render(roots):
     <section>
       <div>Recorded champion<br><b>{", ".join(sorted(champions)) or UNKNOWN}</b></div>
       <div>Comparisons<br><b>{len(comparisons)}</b></div>
-      <div>Monthly spend in USD{budget(months)}</div>
+      <div>Validation subtotal in USD{budget(months)}</div>
     </section>
-    <p>Based on the records shown, by UTC completion month against a USD {MONTHLY_LIMIT} ceiling.
-       Excludes other spending. Decision times show the 95th percentile.</p>
+    <p>Subtotals include only the displayed records by UTC completion month.
+       Other spending counts toward the USD {MONTHLY_LIMIT} monthly limit. Decision times show the 95th percentile.</p>
     <main>{"".join(comparisons.values()) or "<p>No public comparisons</p>"}</main>
     </body></html>"""
 

@@ -113,6 +113,17 @@ func _run() -> void:
 	if not panel.get_parsed_text().contains("Fog of war") or panel.get_parsed_text().contains("Fast Move"):
 		return _fail("Hidden order shown")
 	note.text = "Hidden order"
+	modal.find_child("Replay", true, false).pressed.emit()
+	if note.editable or not modal.find_child("Save", true, false).disabled:
+		return _fail("Saved replay allowed editing the live turn")
+	var back := modal.find_child("BackToTurn", true, false) as Button
+	if back == null or not back.visible:
+		return _fail("Missing return to current turn")
+	back.pressed.emit()
+	if not note.editable or modal.find_child("Save", true, false).disabled or not panel.get_parsed_text().contains("Fog of war"):
+		return _fail("Return did not restore current turn")
+	if note.text != "Hidden order":
+		return _fail("Replay lost the draft note")
 	modal.find_child("Save", true, false).pressed.emit()
 	if DirAccess.get_files_at(folder).size() != 1 or not result.text.contains("match ends"):
 		return _fail("Hidden turn escaped before game over")

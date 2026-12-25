@@ -62,7 +62,7 @@ func _ready() -> void:
 	_units_node = get_parent().get_node_or_null("units") as UnitsContainer
 	_hex_map_node = get_parent().get_node_or_null("hex_map")
 	_resources_panel_base_height = resources_panel.offset_bottom - resources_panel.offset_top
-	_update_replay_controls()
+	_update_turn_controls()
 	_update_resource_inventory()
 	_update_hovered_tile_resource()
 	_fit_resources_panel_to_content()
@@ -121,18 +121,19 @@ func _on_planning_started() -> void:
 	call_deferred("_fit_turn_panel_to_content")
 	if MultiplayerState.is_multiplayer:
 		execute_button.text = "Submit"
-	_update_replay_controls()
+	_update_turn_controls()
 	_update_resource_inventory()
 
 func _on_planning_complete() -> void:
-	if _units_node and _units_node.offline_match and not _units_node.offline_match.outcome.is_empty():
+	if _units_node and _units_node.offline_match:
+		_update_turn_controls()
 		return
 	execute_button.disabled = false
 
 func _on_execute_pressed() -> void:
 	EventBus.execute_turn_requested.emit()
 	execute_button.disabled = true
-	_update_replay_controls()
+	_update_turn_controls()
 	if MultiplayerState.is_multiplayer:
 		execute_button.text = "Waiting for other players..."
 
@@ -152,19 +153,19 @@ func _on_replay_pressed() -> void:
 	var is_planning: bool = _units_node != null and _units_node.battle_phase == BattlePhase.Phase.PLANNING
 	if not is_planning:
 		_replay_in_progress = false
-		_update_replay_controls()
+		_update_turn_controls()
 		return
 	EventBus.replay_turn_requested.emit(turn_to_replay)
 	_replay_in_progress = true
-	_update_replay_controls()
+	_update_turn_controls()
 
 func _on_replay_finished() -> void:
 	_replay_in_progress = false
-	_update_replay_controls()
+	_update_turn_controls()
 
 func _on_replay_available_changed(available: bool) -> void:
 	_replay_available = available
-	_update_replay_controls()
+	_update_turn_controls()
 
 func _on_replay_history_changed(turn_numbers: Array, selected_turn: int) -> void:
 	_replay_turn_numbers.clear()
@@ -184,7 +185,7 @@ func _on_replay_history_changed(turn_numbers: Array, selected_turn: int) -> void
 		if selected_index >= 0:
 			replay_turn_picker.select(selected_index)
 		_updating_replay_picker = false
-	_update_replay_controls()
+	_update_turn_controls()
 
 func _on_replay_turn_selected(index: int) -> void:
 	if _updating_replay_picker:
@@ -192,13 +193,15 @@ func _on_replay_turn_selected(index: int) -> void:
 	if index < 0 or index >= _replay_turn_numbers.size():
 		return
 	_selected_replay_turn = _replay_turn_numbers[index]
-	_update_replay_controls()
+	_update_turn_controls()
 
-func _update_replay_controls() -> void:
+func _update_turn_controls() -> void:
 	var has_history: bool = not _replay_turn_numbers.is_empty()
 	var is_planning: bool = true
 	if _units_node != null:
 		is_planning = _units_node.battle_phase == BattlePhase.Phase.PLANNING
+	if _units_node and _units_node.offline_match:
+		execute_button.disabled = not _units_node.can_execute_turn()
 	if replay_button:
 		replay_button.disabled = (not _replay_available) or (not has_history) or _replay_in_progress or (not is_planning)
 	if replay_turn_picker:

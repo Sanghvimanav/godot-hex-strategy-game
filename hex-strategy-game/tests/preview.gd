@@ -29,6 +29,11 @@ func _run() -> void:
 	var budget := picker.find_child("offline_budget") as OptionButton
 	if variant == null or budget == null or variant.selected != 0 or budget.selected != 1:
 		return _fail("Expected Balanced Normal default")
+	var balanced := PureStateArenaSuite.agent_settings("balanced")
+	for preview in [false, true]:
+		balanced.selective_depth = preview
+		if preload("res://src/battle/ai/local_opponent.gd").settings(preview) != balanced:
+			return _fail("Local settings drifted from Arena Balanced")
 	_select(variant, 1)
 	for index in range(4):
 		_select(budget, index)

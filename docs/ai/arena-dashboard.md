@@ -19,7 +19,7 @@ python3 hex-strategy-game/tools/arena_dashboard.py "$catalog/112" "$catalog/115"
 echo "$report"
 ```
 
-The December 2026 archive covers 14 completed comparisons, 210 games and USD 0 recorded incremental usage. This leaves USD 25 relative to these records alone. The report counts each Experiment ID once, preferring the first visible copy. It uses the UTC measurement month and treats missing costs as unknown for the whole month. It cannot establish available funds or authorize spending. The champion is the recorded reference opponent. Repeated openings and selection runs cannot establish promotion or human parity.
+The December 2026 archive covers 14 completed comparisons, 210 games and USD 0 recorded incremental usage. The validation subtotal excludes other spending. Remaining funds are unknown because the catalog contains no complete monthly spending aggregate. The report counts each Experiment ID once, preferring the first visible copy. It uses the UTC measurement month and treats missing costs as unknown for the whole month. It cannot establish available funds or authorize spending. The champion is the recorded reference opponent. Repeated openings and selection runs cannot establish promotion or human parity.
 
 The tool reads canonical `records/*.json` directly so a regenerated catalog index is unnecessary. Only registered familiar validation comparisons from the [handwritten runner](t06.md) are eligible. Other pools, unsupported formats and invalid records are omitted. Trace links require a matching local manifest, valid replay metrics and declared relative evidence paths. The line column identifies each replay in the JSONL file. No server, remote assets or database are required.
 

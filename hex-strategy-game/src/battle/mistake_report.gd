@@ -13,7 +13,10 @@ const REVISION := "offline-handwritten-v1"
 # Also detect local changes to the source checkout. Packaged builds use
 # the explicit compatibility revision and engine version.
 static func revision() -> String:
-	var sources := ["res://src/battle/turn_execution_core.gd", "res://src/global/actions.gd"]
+	var sources := [
+		"res://src/battle/turn_execution_core.gd", "res://src/global/actions.gd",
+		"res://src/global/hex_grid.gd",
+	]
 	if not FileAccess.file_exists(sources[0]):
 		return REVISION
 	for folder in ["res://src/simulation", "res://src/unit/definitions", "res://src/battle/ai"]:

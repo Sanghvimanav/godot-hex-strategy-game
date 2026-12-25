@@ -9,7 +9,9 @@ Offline AI is off initially. Selecting a scenario clears the switch. Only
 Default supports it. Campaigns, random maps, drills, multiplayer and Arena
 keep their existing paths. Local matches skip API planning, retry and
 post-game learning even with a configured key. The local seat starts planning alongside you. You can execute as soon
-as your units have orders. Balanced still targets 8 actions and 4 plans per
+as your units have orders. Replaying a previous turn pauses Execute until
+playback finishes. Clicking a stack only lists units visible to your side.
+The shared Arena Balanced profile targets 8 actions and 4 plans per
 side with handwritten GameplayAI. Its Normal budget is 500 ms. This
 changes delivery timing without promoting a new opponent. There is no turn cap.
 Repeated resting can produce a stalemate.

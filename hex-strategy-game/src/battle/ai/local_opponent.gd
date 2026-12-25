@@ -12,6 +12,6 @@ static func populate_budget(option: OptionButton) -> void:
 
 
 static func settings(preview: bool) -> Dictionary:
-	var result := GameplayAI.handwritten_settings(8, 4, 8, 4)
+	var result := PureStateArenaSuite.agent_settings("balanced")
 	result.selective_depth = preview
 	return result
