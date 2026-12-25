@@ -1,258 +1,31 @@
-name: Collect AI Arena completion
+name: Review AI Arena recovery
 
 on:
-  workflow_run:
-    workflows: ["AI Arena"]
-    types: [completed]
-  schedule:
-    - cron: "17 */6 * * *"
+  workflow_dispatch:
 
 permissions:
   actions: read
-  contents: write
-
-concurrency:
-  group: experiment-lifecycle-writers
-  cancel-in-progress: false
+  contents: read
 
 jobs:
-  collect:
-    if: >-
-      github.event.workflow_run.event == 'workflow_dispatch' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out the default branch
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          fetch-depth: 0
-
-      - name: Refresh durable lifecycle state
-        run: git pull --ff-only origin "${{ github.event.repository.default_branch }}"
-
-      - name: Download source Arena artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/source
-          gh api --paginate "/repos/${GITHUB_REPOSITORY}/actions/runs/${SOURCE_RUN_ID}/artifacts?per_page=100" > artifacts/source-run-artifacts.json
-          python3 - <<'PY'
-          import json
-          import os
-          import subprocess
-          from pathlib import Path
-
-          artifacts = json.loads(Path("artifacts/source-run-artifacts.json").read_text(encoding="utf-8"))["artifacts"]
-          for artifact in artifacts:
-              if artifact["expired"] or not artifact["name"].startswith("ai-arena-"):
-                  continue
-              target = Path("artifacts/source") / str(artifact["id"])
-              target.mkdir(parents=True, exist_ok=True)
-              archive = target / "artifact.zip"
-              with archive.open("wb") as output:
-                  subprocess.run(
-                      ["gh", "api", f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/artifacts/{artifact['id']}/zip"],
-                      check=True,
-                      stdout=output,
-                  )
-              subprocess.run(["unzip", "-q", str(archive), "-d", str(target)], check=True)
-          PY
-
-      - name: Locate the receipt and merged Arena manifest
-        run: |
-          set -euo pipefail
-          receipt_path="$(find artifacts/source -name receipt.json -print -quit)"
-          test -n "$receipt_path"
-          artifact_name="$(python3 - "$receipt_path" <<'PY'
-          import json
-          import sys
-          print(json.load(open(sys.argv[1], encoding="utf-8"))["merged_artifact_name"])
-          PY
-          )"
-          artifact_id="$(python3 - "$artifact_name" <<'PY'
-          import json
-          import sys
-          artifacts = json.load(open("artifacts/source-run-artifacts.json", encoding="utf-8"))["artifacts"]
-          matches = [str(item["id"]) for item in artifacts if item["name"] == sys.argv[1] and not item["expired"]]
-          if len(matches) != 1:
-              raise SystemExit("expected exactly one unexpired merged Arena artifact")
-          print(matches[0])
-          PY
-          )"
-          arena_path="$(find "artifacts/source/$artifact_id" -name manifest.json -print -quit)"
-          test -n "$arena_path"
-          {
-            echo "RECEIPT_PATH=$receipt_path"
-            echo "ARENA_PATH=$arena_path"
-            echo "MERGED_ARTIFACT_ID=$artifact_id"
-            echo "MERGED_ARTIFACT_NAME=$artifact_name"
-          } >> "$GITHUB_ENV"
-
-      - name: Write trusted completion metadata
-        env:
-          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
-          SOURCE_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-          COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
-          ARENA_STARTED_AT: ${{ github.event.workflow_run.created_at }}
-          PIPELINE_ENDED_AT: ${{ github.event.workflow_run.updated_at }}
-          MERGED_ARTIFACT_ID: ${{ env.MERGED_ARTIFACT_ID }}
-          MERGED_ARTIFACT_NAME: ${{ env.MERGED_ARTIFACT_NAME }}
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          ended_at = os.environ["PIPELINE_ENDED_AT"]
-          payload = {
-              "workflow_name": "AI Arena",
-              "event_name": "workflow_dispatch",
-              "conclusion": "success",
-              "source_run_id": int(os.environ["SOURCE_RUN_ID"]),
-              "source_run_attempt": int(os.environ["SOURCE_RUN_ATTEMPT"]),
-              "commit_sha": os.environ["COMMIT_SHA"],
-              "merged_artifact": {
-                  "id": int(os.environ["MERGED_ARTIFACT_ID"]),
-                  "name": os.environ["MERGED_ARTIFACT_NAME"],
-                  "url": f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['SOURCE_RUN_ID']}/artifacts/{os.environ['MERGED_ARTIFACT_ID']}",
-              },
-              "recorded_at": ended_at,
-              "arena_started_at": os.environ["ARENA_STARTED_AT"],
-              "pipeline_ended_at": ended_at,
-          }
-          Path("artifacts/completion.json").write_text(json.dumps(payload), encoding="utf-8")
-          PY
-
-      - name: Collect planned Arena completion
-        run: |
-          python3 hex-strategy-game/tools/collect_ai_arena_completion.py \
-            --root docs/experiments \
-            --receipt "$RECEIPT_PATH" \
-            --arena "$ARENA_PATH" \
-            --completion artifacts/completion.json
-
-      - name: Commit canonical completion history
-        run: |
-          set -euo pipefail
-          git diff --check
-          if git diff --quiet -- docs/experiments; then
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/experiments
-          git commit -m "Consolidate AI Arena Experiment completion"
-          git push origin "HEAD:${{ github.event.repository.default_branch }}"
-
   recover:
-    if: github.event_name == 'schedule'
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Check out the default branch
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.repository.default_branch }}
-          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Refresh durable lifecycle state
-        run: git pull --ff-only origin "${{ github.event.repository.default_branch }}"
-
-      - name: Download recoverable planned Arena evidence
+      - name: Download default-branch Arena evidence
         env:
           GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json
-          import os
-          import shutil
-          import subprocess
-          from datetime import datetime, timedelta, timezone
-          from pathlib import Path
+          mkdir -p artifacts/recovery
+          python3 hex-strategy-game/tools/download_ai_arena_evidence.py
 
-          root = Path("docs/experiments/records")
-          downloaded = Path("artifacts/recovery-downloads")
-          recovered = Path("artifacts/recovery")
-          runs = []
-          bound_run_ids = set()
-          for record_path in sorted(root.glob("*.json")):
-              record = json.loads(record_path.read_text(encoding="utf-8"))
-              binding = record.get("run_binding")
-              if record.get("status") != "in_progress" or not isinstance(binding, dict):
-                  continue
-              if binding.get("workflow_name") != "AI Arena":
-                  continue
-              bound_run_ids.add(binding["source_run_id"])
-          recent_runs = json.loads(subprocess.check_output([
-              "gh", "api", "--paginate", "--slurp",
-              f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/ai-arena.yml/runs?event=workflow_dispatch&per_page=100",
-          ], text=True))
-          cutoff = datetime.now(timezone.utc) - timedelta(days=14)
-          recent_run_ids = {
-              run["id"]
-              for page in recent_runs
-              for run in page["workflow_runs"]
-              if datetime.fromisoformat(run["updated_at"].replace("Z", "+00:00")) >= cutoff
-          }
-          for run_id in sorted(bound_run_ids | recent_run_ids):
-              run = json.loads(subprocess.check_output([
-                  "gh", "api", f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run_id}"
-              ], text=True))
-              normalized = {
-                  "workflow_name": run["name"],
-                  "event_name": run["event"],
-                  "conclusion": run["conclusion"],
-                  "source_run_id": run["id"],
-                  "source_run_attempt": run["run_attempt"],
-                  "commit_sha": run["head_sha"],
-                  "recorded_at": run["updated_at"],
-                  "arena_started_at": run["created_at"],
-                  "pipeline_ended_at": run["updated_at"],
-              }
-              artifacts = json.loads(subprocess.check_output([
-                  "gh", "api", "--paginate",
-                  f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run_id}/artifacts?per_page=100",
-              ], text=True))["artifacts"]
-              for artifact in artifacts:
-                  if artifact["expired"] or not artifact["name"].startswith("ai-arena-"):
-                      continue
-                  target = downloaded / str(run_id) / str(artifact["id"])
-                  target.mkdir(parents=True, exist_ok=True)
-                  with (target / "artifact.zip").open("wb") as output:
-                      subprocess.run(
-                          ["gh", "api", f"/repos/{os.environ['GITHUB_REPOSITORY']}/actions/artifacts/{artifact['id']}/zip"],
-                          check=True,
-                          stdout=output,
-                      )
-                  subprocess.run(["unzip", "-q", str(target / "artifact.zip"), "-d", str(target)], check=True)
-              receipt_paths = list((downloaded / str(run_id)).glob("**/receipt.json"))
-              if len(receipt_paths) == 1:
-                  receipt = json.loads(receipt_paths[0].read_text(encoding="utf-8"))
-                  matches = [
-                      artifact for artifact in artifacts
-                      if not artifact["expired"] and artifact["name"] == receipt["merged_artifact_name"]
-                  ]
-                  if len(matches) == 1:
-                      manifest_paths = list((downloaded / str(run_id) / str(matches[0]["id"])).glob("**/manifest.json"))
-                      if len(manifest_paths) == 1:
-                          target = recovered / str(run_id)
-                          target.mkdir(parents=True, exist_ok=True)
-                          shutil.copy2(receipt_paths[0], target / "receipt.json")
-                          shutil.copy2(manifest_paths[0], target / "manifest.json")
-                          normalized["merged_artifact"] = {
-                              "id": matches[0]["id"],
-                              "name": matches[0]["name"],
-                              "url": f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run_id}/artifacts/{matches[0]['id']}",
-                          }
-              runs.append(normalized)
-          Path("artifacts/source-runs.json").write_text(json.dumps({"workflow_runs": runs}), encoding="utf-8")
-          PY
-
-      - name: Recover incomplete planned Arena measurements
+      - name: Propose Experiment record changes
         run: |
           python3 hex-strategy-game/tools/recover_ai_arena_completions.py \
             --root docs/experiments \
@@ -260,15 +33,13 @@ jobs:
             --artifacts-root artifacts/recovery \
             --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-      - name: Commit recovered canonical history
-        run: |
-          set -euo pipefail
-          git diff --check
-          if git diff --quiet -- docs/experiments; then
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/experiments
-          git commit -m "Recover AI Arena Experiment measurements"
-          git push origin "HEAD:${{ github.event.repository.default_branch }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arena-recovery-review
+          path: |
+            artifacts/source-runs.json
+            docs/experiments/records/*.json
+            docs/experiments/evidence/*.json
+            docs/experiments/flags/*.json
+          if-no-files-found: error
+          retention-days: 14

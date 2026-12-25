@@ -1,4 +1,10 @@
-import re
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import zipfile
+from datetime import datetime, timezone
 import unittest
 from pathlib import Path
 
@@ -32,34 +38,98 @@ class AiArenaWorkflowTests(unittest.TestCase):
         self.assertIn('"challenger_evaluator": os.environ["CHALLENGER_EVALUATOR"]', workflow)
         self.assertIn("artifacts/lifecycle/receipt.json", workflow)
 
-    def test_trusted_manual_arena_completions_use_a_serialized_direct_collector(self) -> None:
+    def test_recovery_is_manual_read_only_and_uploads_a_review_bundle(self) -> None:
         workflow = COLLECTOR_WORKFLOW.read_text(encoding="utf-8")
 
-        self.assertIn("workflow_run:", workflow)
-        self.assertIn('workflows: ["AI Arena"]', workflow)
-        self.assertIn("types: [completed]", workflow)
-        self.assertIn("github.event.workflow_run.event == 'workflow_dispatch'", workflow)
-        self.assertIn("github.event.workflow_run.conclusion == 'success'", workflow)
-        self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", workflow)
-        self.assertIn("contents: write", workflow)
+        self.assertIn("on:\n  workflow_dispatch:", workflow)
+        self.assertIn("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", workflow)
+        self.assertIn("contents: read", workflow)
         self.assertIn("actions: read", workflow)
-        self.assertIn("group: experiment-lifecycle-writers", workflow)
-        self.assertIn("cancel-in-progress: false", workflow)
-        self.assertIn("collect_ai_arena_completion.py", workflow)
-        self.assertIn("git commit", workflow)
-
-    def test_recovery_scan_runs_every_six_hours_without_dispatching_arena_work(self) -> None:
-        workflow = COLLECTOR_WORKFLOW.read_text(encoding="utf-8")
-
-        self.assertIn("schedule:", workflow)
-        self.assertRegex(workflow, r"cron: ['\"]\d+ \*/6 \* \* \*['\"]")
-        self.assertIn("github.event_name == 'schedule'", workflow)
+        self.assertIn("persist-credentials: false", workflow)
         self.assertIn("recover_ai_arena_completions.py", workflow)
-        self.assertIn("actions/workflows/ai-arena.yml/runs?event=workflow_dispatch", workflow)
-        self.assertIn('"--paginate", "--slurp"', workflow)
-        self.assertIn("timedelta(days=14)", workflow)
-        self.assertNotIn("gh workflow run", workflow)
-        self.assertNotIn("workflow_dispatch:", workflow)
+        self.assertIn("actions/upload-artifact@", workflow)
+        self.assertIn("artifacts/source-runs.json", workflow)
+        self.assertIn("docs/experiments/records/*.json", workflow)
+        for forbidden in ("schedule:", "workflow_run:", ": write", "git push", "git commit", "gh workflow run"):
+            self.assertNotIn(forbidden, workflow)
+
+
+    def download(self, root: Path, responses: dict) -> dict:
+        gh = root / "gh"
+        gh.write_text("""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+if sys.argv[-1].endswith('/zip'):
+    assert sys.argv[-1].endswith(('/42/zip', '/43/zip'))
+    sys.stdout.buffer.write(Path('legacy.zip' if sys.argv[-1].endswith('/43/zip') else 'merged.zip').read_bytes())
+else:
+    assert '--paginate' in sys.argv and '--slurp' in sys.argv
+    print(json.dumps(json.loads(Path('responses.json').read_text())[sys.argv[-1].split('?')[0]]))
+""")
+        gh.chmod(0o755)
+        (root / "responses.json").write_text(json.dumps(responses))
+        subprocess.run(
+            [sys.executable, REPO_ROOT / "hex-strategy-game/tools/download_ai_arena_evidence.py"],
+            cwd=root, check=True,
+            env=dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", DEFAULT_BRANCH="main",
+                     GITHUB_REPOSITORY="org/repo", GITHUB_SERVER_URL="https://github.com"),
+        )
+        return json.loads((root / "artifacts/source-runs.json").read_text())
+
+    def test_empty_scan_still_produces_review_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.download(Path(directory), {
+                "/repos/org/repo/actions/workflows/ai-arena.yml/runs": [{"workflow_runs": []}],
+            })
+            self.assertEqual(result, {"workflow_runs": []})
+
+
+    def test_recovery_stages_only_trusted_merged_evidence_across_pages(self) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        run = {
+            "name": "AI Arena", "path": ".github/workflows/ai-arena.yml", "id": 7,
+            "head_repository": {"full_name": "org/repo"}, "head_branch": "main",
+            "event": "workflow_dispatch", "conclusion": "success", "run_number": 12,
+            "head_sha": "a" * 40, "run_attempt": 1, "created_at": now, "updated_at": now,
+            "actor": {"login": "omit-me"},
+        }
+        name = "ai-arena-full-4x4-12"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with zipfile.ZipFile(root / "legacy.zip", "w") as archive:
+                archive.writestr("manifest.json", "{}")
+            with zipfile.ZipFile(root / "merged.zip", "w") as archive:
+                archive.writestr("lifecycle/receipt.json", json.dumps({
+                    "merged_artifact_name": name, "source_run_id": 7,
+                    "source_run_attempt": 1, "commit_sha": run["head_sha"],
+                }))
+                archive.writestr("arena_merged/manifest.json", "{}")
+                archive.writestr("../../leak.txt", "never extract this")
+            result = self.download(root, {
+                "/repos/org/repo/actions/workflows/ai-arena.yml/runs": [
+                    {"workflow_runs": [
+                        dict(run, id=1, head_branch="other"),
+                        dict(run, id=2, head_repository={"full_name": "fork/repo"}),
+                        dict(run, id=3, event="pull_request"),
+                        dict(run, id=4, path=".github/workflows/other.yml"),
+                    ]},
+                    {"workflow_runs": [run, dict(run, id=8, run_number=13)]},
+                ],
+                "/repos/org/repo/actions/runs/8/artifacts": [
+                    {"artifacts": [{"id": 43, "name": "ai-arena-full-4x4-13", "expired": False}]},
+                ],
+                "/repos/org/repo/actions/runs/7/artifacts": [
+                    {"artifacts": [{"id": 1, "name": "ai-arena-manual-shard-1", "expired": False}]},
+                    {"artifacts": [{"id": 42, "name": name, "expired": False}]},
+                ],
+            })
+            source, legacy = result["workflow_runs"]
+            self.assertNotIn("merged_artifact", legacy)
+            self.assertFalse((root / "artifacts/recovery/8").exists())
+            self.assertNotIn("actor", source)
+            self.assertEqual(source["merged_artifact"]["id"], 42)
+            self.assertEqual((root / "artifacts/recovery/7/manifest.json").read_text(), "{}")
+            self.assertFalse(list(root.rglob("leak.txt")))
 
 
 if __name__ == "__main__":
