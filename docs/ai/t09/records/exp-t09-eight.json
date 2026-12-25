@@ -1,0 +1,191 @@
+{
+  "amendments": [],
+  "authorship": {
+    "hypothesis": "agent",
+    "interpretation": "agent",
+    "next_decision": "agent"
+  },
+  "controlled_change": "Swap named handwritten search settings across both factions.",
+  "created_at": "2026-12-25T20:15:46.095298+00:00",
+  "data_sources": [
+    {
+      "role": "familiar_evaluation",
+      "source_id": "compact-v4-620000-620001-620002-620003-620004-620005-620006-620007"
+    }
+  ],
+  "evidence_quality": "reproducible_raw_output",
+  "experiment_id": "exp-t09-eight",
+  "frozen_conditions": {
+    "challenger": {
+      "configuration": "{\"name\": \"eight\", \"own\": 4, \"replies\": 8}",
+      "identifier": "eight",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "code_revision": "git:ff7cc3d940dcc59c28c4c3699602c1bc00631124",
+    "execution": {
+      "decision_time_budget_ms": 5000,
+      "hardware": "macOS-26.7.3-arm64-arm-64bit",
+      "runner_type": "local CPU",
+      "timing": "observed target only, fixed work",
+      "worker_count": 1
+    },
+    "fixture_or_seed_source": "compact-v4-620000-620001-620002-620003-620004-620005-620006-620007",
+    "handwritten_evaluator": {
+      "configuration": "{\"name\": \"balanced\", \"own\": 4, \"replies\": 4}",
+      "identifier": "balanced",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "plan": {
+      "challenger": {
+        "name": "eight",
+        "own": 4,
+        "replies": 8
+      },
+      "champion": {
+        "name": "balanced",
+        "own": 4,
+        "replies": 4
+      },
+      "experiment_id": "exp-t09-eight",
+      "game_cap": 16,
+      "hypothesis": "Changing live reply coverage improves paired terminal outcomes relative to Balanced self-play. Wider beams may change own plans and increase work.",
+      "incremental_usd": 0,
+      "seconds_cap": 900,
+      "seeds": [
+        620000,
+        620001,
+        620002,
+        620003,
+        620004,
+        620005,
+        620006,
+        620007
+      ]
+    },
+    "rules_version": "ff7cc3d940dcc59c28c4c3699602c1bc00631124"
+  },
+  "hypothesis": "Changing live reply coverage improves paired terminal outcomes relative to Balanced self-play. Wider beams may change own plans and increase work.",
+  "interpretation": "Challenger used +790 simulations relative to champion. Match strength remains inconclusive.",
+  "measurements": [
+    {
+      "measurement_id": "validation",
+      "raw_metrics": {
+        "challenger": {
+          "decisions": 97,
+          "identifier": "eight",
+          "p50_ms": 42.814,
+          "p95_ms": 104.428,
+          "simulations": 1758,
+          "target_misses": 0
+        },
+        "champion": {
+          "decisions": 97,
+          "identifier": "balanced",
+          "p50_ms": 31.557,
+          "p95_ms": 61.063,
+          "simulations": 968,
+          "target_misses": 0
+        },
+        "counts": {
+          "challenger": 6,
+          "champion": 5,
+          "draw": 5,
+          "failed": 0,
+          "unresolved": 0
+        },
+        "incremental_usd": 0,
+        "usd_per_game": 0
+      },
+      "recorded_at": "2026-12-25T20:15:54.767856+00:00"
+    }
+  ],
+  "next_decision": "Review paired outcomes and timing before selecting another comparison. Keep defaults.",
+  "pipeline": {
+    "candidate_pipeline_elapsed_seconds": 0,
+    "cycles": [
+      {
+        "cycle_id": "local",
+        "data_volume": {
+          "games": 16
+        },
+        "diagnostics": {
+          "challenger": {
+            "decisions": 97,
+            "identifier": "eight",
+            "p50_ms": 42.814,
+            "p95_ms": 104.428,
+            "simulations": 1758,
+            "target_misses": 0
+          },
+          "champion": {
+            "decisions": 97,
+            "identifier": "balanced",
+            "p50_ms": 31.557,
+            "p95_ms": 61.063,
+            "simulations": 968,
+            "target_misses": 0
+          },
+          "counts": {
+            "challenger": 6,
+            "champion": 5,
+            "draw": 5,
+            "failed": 0,
+            "unresolved": 0
+          },
+          "incremental_usd": 0,
+          "usd_per_game": 0
+        },
+        "elapsed_seconds": 8.672558,
+        "ended_at": "2026-12-25T20:15:54.767856+00:00",
+        "interim_result": "Validation only",
+        "started_at": "2026-12-25T20:15:46.095298+00:00"
+      }
+    ],
+    "ended_at": "2026-12-25T20:15:54.767856+00:00",
+    "final_evaluation_elapsed_seconds": 8.672558,
+    "started_at": "2026-12-25T20:15:46.095298+00:00",
+    "total_experiment_elapsed_seconds": 8.672558,
+    "training_source_ids": []
+  },
+  "promotion_gate": {
+    "eligibility_assessment": {
+      "blocking_reasons": [
+        "Validation openings cannot confirm promotion."
+      ],
+      "checks": [
+        {
+          "check_id": "purpose",
+          "detail": "Validation openings cannot confirm promotion.",
+          "passed": false
+        }
+      ],
+      "eligible": false,
+      "outcome_checks": [
+        {
+          "check_id": "matched",
+          "detail": "Both seats completed.",
+          "passed": true
+        }
+      ]
+    },
+    "gate_version": "validation-only-v1",
+    "snapshot": {
+      "purpose": "selection"
+    },
+    "state": "diagnostic_only"
+  },
+  "raw_evidence": [
+    {
+      "description": "Per-game outcomes and settings",
+      "reference": "exp-t09-eight/manifest.json"
+    },
+    {
+      "description": "Joint orders and per-turn search metrics",
+      "reference": "exp-t09-eight/traces.jsonl"
+    }
+  ],
+  "record_schema_version": 1,
+  "status": "completed"
+}

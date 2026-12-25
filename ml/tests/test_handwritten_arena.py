@@ -32,26 +32,23 @@ class HandwrittenArenaTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             arena.freeze(self.plan, "")
 
-    def test_archived_pair_reconciles_settings_and_replays(self):
-        folder = ROOT / "docs/ai/t06"
-        experiment = self.plan["experiment_id"]
-        record = records.validate_record(json.loads((folder / "records" / (experiment + ".json")).read_text()))
-        manifest = json.loads((folder / experiment / "manifest.json").read_text())
-        traces = [json.loads(line) for line in (folder / experiment / "traces.jsonl").read_text().splitlines()]
-        for trace in traces:
-            for turn in trace["history"]:
-                for side in ("terran", "zerg"):
-                    self.assertIsInstance(turn[side + "_actions"], list)
-        plan = arena.freeze(self.plan, manifest["code_revision"])
-        with self.assertRaises(ValueError):
-            arena.complete(plan, manifest, traces[:1])
-        with self.assertRaises(ValueError):
-            arena.complete(plan, {**manifest, "counts": {"draw": 2}}, traces)
-        with self.assertRaises(ValueError):
-            arena.complete(plan, {**manifest, "champion_search_simulations": 0}, traces)
-        self.assertEqual(record["promotion_gate"]["state"], "diagnostic_only")
-        expected = record["measurements"][0]["raw_metrics"]
-        self.assertEqual(arena.complete(plan, manifest, traces)["measurements"][0]["raw_metrics"], expected)
+    def test_archived_records_match_compact_evidence(self):
+        import hashlib
+        for task, arms in (("t06", 1), ("t09", 4), ("t11", 9)):
+            root = ROOT / "docs/ai" / task
+            files = list((root / "records").glob("*.json"))
+            self.assertEqual(len(files), arms)
+            for path in files:
+                with self.subTest(experiment=path.stem):
+                    record = records.validate_record(json.loads(path.read_text()))
+                    manifest = json.loads((root / "evidence" / path.name).read_text())
+                    self.assertEqual(record["experiment_id"], manifest["experiment_id"])
+                    self.assertEqual(record["promotion_gate"]["state"], "diagnostic_only")
+                    self.assertEqual(record["frozen_conditions"], manifest["frozen_provenance"])
+                    self.assertEqual(record["measurements"][0]["raw_metrics"], manifest["normalized_metrics"])
+                    hashes = manifest["digests_sha256"]
+                    self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), hashes["records/" + path.name])
+                    self.assertIn(path.stem + "/traces.jsonl", hashes)
 
     def test_demo_seed_is_reserved_against_reuse(self):
         with self.assertRaises(ValueError):

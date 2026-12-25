@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 
+from handwritten_arena import verified_metrics, records
+
 
 def signature(actions):
     return tuple(sorted(json.dumps(action, sort_keys=True) for action in actions))
@@ -49,7 +51,14 @@ def compare(folders, godot=None):
         record = json.loads((folder.parent / "records" / (folder.name + ".json")).read_text())
         if record["status"] != "completed":
             raise ValueError("unfinished experiment")
-        arm = record["measurements"][0]["raw_metrics"].copy()
+        records.validate_record(record)
+        plan = json.loads((folder / "plan.json").read_text())
+        if record["experiment_id"] != folder.name or record["frozen_conditions"]["plan"] != plan:
+            raise ValueError("wrong experiment or plan")
+        traces = [json.loads(line) for line in (folder / "traces.jsonl").read_text().splitlines()]
+        arm = verified_metrics(record, trial, traces)
+        if arm != record["measurements"][0]["raw_metrics"]:
+            raise ValueError("record does not match measured totals")
         arm["elapsed_seconds"] = record["pipeline"]["total_experiment_elapsed_seconds"]
         arm["terminations"] = trial["termination_counts"]
         arm["games"] = {}

@@ -77,10 +77,15 @@ def freeze(plan, revision):
     return record
 
 
-def complete(record, manifest, traces):
+def verified_metrics(record, manifest, traces):
     frozen = record["frozen_conditions"]
     plan = frozen["plan"]
     revision = frozen["code_revision"].split(":")[1]
+    if (record["experiment_id"] != plan["experiment_id"]
+            or frozen["rules_version"] != revision
+            or frozen["challenger"] != identity(plan["challenger"])
+            or frozen["handwritten_evaluator"] != identity(plan["champion"])):
+        raise ValueError("frozen identity mismatch")
     if (manifest["code_revision"] != revision or manifest["rules_version"] != revision
             or manifest["arena_suite_version"] != 4 or manifest["map_profile"] != "compact_v1"):
         raise ValueError("arena lineage mismatch")
@@ -92,6 +97,8 @@ def complete(record, manifest, traces):
     if set(outcomes) - {*ROLES, "draw", "unresolved"} or outcomes != Counter({
             k: v for k, v in manifest["counts"].items() if v}):
         raise ValueError("outcomes do not match the completed games")
+    if Counter(game["termination_reason"] for game in games) != manifest["termination_counts"]:
+        raise ValueError("termination totals do not match games")
     metrics = {"counts": manifest["counts"], "incremental_usd": 0, "usd_per_game": 0}
     for role in ROLES:
         profile = plan[role]
@@ -101,6 +108,10 @@ def complete(record, manifest, traces):
                         exploration_profile="greedy", exploration_seed=0,
                         fixed_other_group_actions={}, own_max_plans=profile["own"],
                         opponent_max_plans=profile["replies"], **profile.get("flags", {}))
+        # Earlier runs predate the flags. Missing flags were disabled.
+        for flag in ("distinct_threats", "joint_edits", "selective_depth"):
+            if settings.get(flag, False) != profile.get("flags", {}).get(flag, False):
+                raise ValueError("policy flag mismatch")
         if manifest[role + "_profile"] != profile["name"] or any(settings.get(k) != v for k, v in required.items()):
             raise ValueError("policy configuration mismatch")
         times = []
@@ -115,6 +126,10 @@ def complete(record, manifest, traces):
             side = game[role + "_group"]
             if len(trace["decision_times_ms"]) != len(history):
                 raise ValueError("missing decision timings")
+            search = game[role + "_search"]
+            if (search["decisions"] != len(history)
+                    or search["simulations"] != sum(t[side + "_search_simulations"] for t in history)):
+                raise ValueError("game search totals do not match traces")
             for turn, timing in zip(history, trace["decision_times_ms"]):
                 if not isinstance(turn.get(side + "_actions"), list):
                     raise ValueError("missing joint orders")
@@ -126,6 +141,12 @@ def complete(record, manifest, traces):
         metrics[role] = dict(identifier=profile["name"], decisions=len(times), simulations=simulations,
                              p50_ms=times[(len(times)-1)//2], p95_ms=times[(95*len(times)-1)//100],
                              target_misses=sum(ms > TARGET_MS for ms in times))
+    return metrics
+
+
+def complete(record, manifest, traces):
+    metrics = verified_metrics(record, manifest, traces)
+    games = manifest["games"]
     ended = now()
     started = record["created_at"]
     elapsed = (datetime.fromisoformat(ended) - datetime.fromisoformat(started)).total_seconds()
