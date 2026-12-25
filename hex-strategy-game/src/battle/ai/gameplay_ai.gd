@@ -15,6 +15,8 @@ const EVALUATOR_HANDWRITTEN := "handwritten"
 const EVALUATOR_NEURAL := "neural"
 
 const DEFAULT_SETTINGS := {
+	"selective_depth": false,
+	"joint_edits": false,
 	"distinct_threats": false,
 	"policy": POLICY_OPPONENT_RESPONSE,
 	"evaluator": EVALUATOR_HANDWRITTEN,

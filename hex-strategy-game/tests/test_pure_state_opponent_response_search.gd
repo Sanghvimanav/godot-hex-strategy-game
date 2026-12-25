@@ -7,7 +7,9 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 
 static func run_all(tests: Node) -> bool:
-	var ok := true
+	var ok := _test_joint_focus(tests)
+	ok = _test_split(tests) and ok
+	ok = _test_escape(tests) and ok
 	ok = _test_search_is_bounded_deterministic_and_pure(tests) and ok
 	ok = _test_response_search_avoids_predictable_shot(tests) and ok
 	ok = _test_collapse_stays_winning_under_responses(tests) and ok
@@ -243,3 +245,108 @@ static func _cell_from_variant(value: Variant) -> Vector2i:
 	if value is Array and value.size() >= 2:
 		return Vector2i(int(value[0]), int(value[1]))
 	return Vector2i.ZERO
+
+
+static func _focus_state() -> Dictionary:
+	var state := _one_hp_zergling_vs_marine_state()
+	var friendly: Array = state.groups[0].units
+	friendly.append(_make_unit(3, friendly[0].def_path, Vector2i.ZERO))
+	var enemy: Array = state.groups[1].units
+	enemy[0].cell = [-1, 0]
+	enemy[0].health = 3
+	enemy.append(_make_unit(4, enemy[0].def_path, Vector2i(1, 0)))
+	enemy[1].health = 2
+	return state
+
+
+static func _test_joint_focus(tests: Node) -> bool:
+	var state := _focus_state()
+	var settings := GameplayAI.handwritten_settings(8, 4, 8, 4)
+	var original := GameplayAI.choose_actions(state, "terran", "zerg", settings)
+	settings.joint_edits = true
+	var edited := GameplayAI.choose_actions(state, "terran", "zerg", settings)
+	var info: Dictionary = edited.diagnostics.get("joint_edit", {})
+	if info.get("kind") != "focus" or original.diagnostics.get("joint_edit", {}) != {}:
+		tests._fail("expected coordinated focus only when enabled")
+		return false
+	var hold := []
+	for id in [2, 4]:
+		for action in PureStateLegalActions.get_legal_actions(state, id):
+			if action.action_key == "reload":
+				hold.append(action)
+	if hold.size() != 2:
+		tests._fail("expected two legal stationary replies")
+		return false
+	var scores := []
+	for orders in [info.base, [info.added[0], info.base[1]], [info.base[0], info.added[1]], info.added]:
+		for action in orders:
+			if action not in PureStateLegalActions.get_legal_actions(state, action.unit_id):
+				tests._fail("illegal coordinated order")
+				return false
+		var result := PureStateSimulator.simulate_turn(state, {"terran": orders, "zerg": hold})
+		scores.append(PureStateEvaluator.evaluate(result.next_state, "terran"))
+	tests._log("T08 base, A, B, AB %s" % [scores])
+	if scores[1] > scores[0] or scores[2] > scores[0] or scores[3] <= scores[0]:
+		tests._fail("both edits must be necessary for better value against the same reply")
+		return false
+	return _check_edit(tests, state, original, edited)
+
+
+static func _check_edit(tests: Node, state: Dictionary, original: Dictionary, edited: Dictionary) -> bool:
+	var before: Dictionary = original.diagnostics
+	var after: Dictionary = edited.diagnostics
+	var info: Dictionary = after.joint_edit
+	tests._log("T08 %s pairs=%d tries=%d sims=%d->%d worst=%f->%f added=%s removed=%s" % [
+		info.kind, info.pairs, info.combinations, before.simulations_run, after.simulations_run,
+		before.best_worst_case_score, after.best_worst_case_score,
+		_plan_summary(info.added), _plan_summary(info.removed)])
+	for i in range(2):
+		var action: Dictionary = info.added[i]
+		if action == info.base[i] or action not in PureStateLegalActions.get_legal_actions(
+			state, action.unit_id
+		):
+			tests._fail("expected two changed legal orders")
+			return false
+	var old_rows: Array = before.ranked_results.map(func(row): return row.actions)
+	var new_rows: Array = after.ranked_results.map(func(row): return row.actions)
+	if old_rows.size() != 4 or new_rows.size() != 4 or after.simulations_run > 16 \
+			or info.added in old_rows or info.added not in new_rows \
+			or info.removed not in old_rows or info.removed in new_rows:
+		tests._fail("expected one distinct substitution inside the same 4×4 budget")
+		return false
+	return true
+
+
+static func _test_split(tests: Node) -> bool:
+	var state := _focus_state()
+	var enemy: Array = state.groups[1].units
+	enemy[0].health = 1
+	enemy.append(_make_unit(5, enemy[0].def_path, Vector2i(0, -1)))
+	var settings := GameplayAI.handwritten_settings(8, 4, 8, 4)
+	var original := GameplayAI.choose_actions(state, "terran", "zerg", settings)
+	settings.joint_edits = true
+	var edited := GameplayAI.choose_actions(state, "terran", "zerg", settings)
+	var info: Dictionary = edited.diagnostics.joint_edit
+	if info.get("kind") != "split" or info.added[0].end_point == info.added[1].end_point:
+		tests._fail("expected two distinct threats covered by changed shots: %s" % info)
+		return false
+	return _check_edit(tests, state, original, edited)
+
+
+static func _test_escape(tests: Node) -> bool:
+	var state := _one_hp_zergling_vs_marine_state()
+	var friendly: Array = state.groups[1].units
+	friendly.append(_make_unit(3, friendly[0].def_path, Vector2i(-2, 1)))
+	var settings := GameplayAI.handwritten_settings(8, 4, 8, 4)
+	var original := GameplayAI.choose_actions(state, "zerg", "terran", settings)
+	settings.joint_edits = true
+	var edited := GameplayAI.choose_actions(state, "zerg", "terran", settings)
+	var info: Dictionary = edited.diagnostics.joint_edit
+	if info.get("kind") != "escape" or info.added[0].end_point == info.added[1].end_point:
+		tests._fail("expected adjacent allies to escape to separate cells")
+		return false
+	for action in info.added:
+		if HexGrid.hex_distance(0, 0, action.end_point[0], action.end_point[1]) <= 2:
+			tests._fail("each order should increase distance to the marine")
+			return false
+	return _check_edit(tests, state, original, edited)
