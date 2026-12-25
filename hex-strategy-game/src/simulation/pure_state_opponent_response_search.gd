@@ -552,18 +552,7 @@ static func _continue_threat(
 # whether the predicted joint damage actually kills after movement and effects.
 static func _threatens_kill(state: Dictionary, orders: Dictionary) -> bool:
 	for side in state.groups:
-		var damage := {}
-		for action in orders[side.name]:
-			var config: Dictionary = Actions.get_action_config(action.action_key)
-			if config.get("damage", 0) <= 0:
-				continue
-			for unit in side.units:
-				if unit.unit_id != action.unit_id:
-					continue
-				var origin := Vector2i(unit.cell[0], unit.cell[1])
-				for raw in PureStatePlans._damage_cells_for_action(origin, action, config):
-					var cell := PureStatePlans._cell_from_variant(raw, origin)
-					damage[cell] = damage.get(cell, 0) + config.damage
+		var damage := PureStatePlans.damage_footprint(state, orders[side.name])
 		for target in state.groups:
 			if target.name == side.name:
 				continue

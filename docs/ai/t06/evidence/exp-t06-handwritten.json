@@ -1,0 +1,88 @@
+{
+  "digests_sha256": {
+    "exp-t06-handwritten/godot.log": "2ad78e5729e7b21ed6a0593f8a340a6dcb3cbbac6295aa190c202fc534a61792",
+    "exp-t06-handwritten/manifest.json": "bf8c1840d7891f25e196eb5aeebf0f28941d1c229ccfbba4b1f3c038cb6819ee",
+    "exp-t06-handwritten/plan.json": "19578bd246f8c02f4e709d282b410ed9ad8655e7088ad618a44307ac61b73f62",
+    "exp-t06-handwritten/traces.jsonl": "10b6ebc574b7018b3e10dc5a91aef0ddeffc6a2d20eab8ac970b0fa903ce8362",
+    "records/exp-t06-handwritten.json": "834edbc037898c92d0cb4474ba73330ba96c98b1c014386872f232c379419e7c"
+  },
+  "evidence_manifest_schema_version": 1,
+  "experiment_id": "exp-t06-handwritten",
+  "frozen_provenance": {
+    "challenger": {
+      "configuration": "{\"name\": \"fast\", \"own\": 2, \"replies\": 2}",
+      "identifier": "fast",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "code_revision": "git:c7d8bbf9ea1180182df18516ed7d6adaf4d3a084",
+    "execution": {
+      "decision_time_budget_ms": 5000,
+      "hardware": "macOS-26.7.3-arm64-arm-64bit",
+      "runner_type": "local CPU",
+      "timing": "observed target only, fixed work",
+      "worker_count": 1
+    },
+    "fixture_or_seed_source": "compact-v4-619997",
+    "handwritten_evaluator": {
+      "configuration": "{\"name\": \"balanced\", \"own\": 4, \"replies\": 4}",
+      "identifier": "balanced",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "plan": {
+      "challenger": {
+        "name": "fast",
+        "own": 2,
+        "replies": 2
+      },
+      "champion": {
+        "name": "balanced",
+        "own": 4,
+        "replies": 4
+      },
+      "experiment_id": "exp-t06-handwritten",
+      "game_cap": 2,
+      "hypothesis": "Fast uses fewer search simulations than Balanced over the same two games.",
+      "incremental_usd": 0,
+      "seconds_cap": 120,
+      "seeds": [
+        619997
+      ]
+    },
+    "rules_version": "c7d8bbf9ea1180182df18516ed7d6adaf4d3a084"
+  },
+  "immutable": true,
+  "normalized_metrics": {
+    "challenger": {
+      "decisions": 12,
+      "identifier": "fast",
+      "p50_ms": 13.644,
+      "p95_ms": 23.05,
+      "simulations": 40,
+      "target_misses": 0
+    },
+    "champion": {
+      "decisions": 12,
+      "identifier": "balanced",
+      "p50_ms": 26.353,
+      "p95_ms": 45.004,
+      "simulations": 134,
+      "target_misses": 0
+    },
+    "counts": {
+      "challenger": 0,
+      "champion": 1,
+      "draw": 1,
+      "failed": 0,
+      "unresolved": 0
+    },
+    "incremental_usd": 0,
+    "usd_per_game": 0
+  },
+  "source_run": {
+    "engine": "Godot Engine v4.6.stable.official.89cea1439 - https://godotengine.org",
+    "local_catalog": "arena-evidence/v1.2/112",
+    "record": "records/exp-t06-handwritten.json"
+  }
+}

@@ -3,10 +3,7 @@ extends Node
 
 
 func _ready() -> void:
-	var definitions := []
-	for file in DirAccess.get_files_at("res://src/unit/definitions"):
-		if file.ends_with(".tres"):
-			definitions.append(load("res://src/unit/definitions/" + file))
+	var definitions := preload("res://tools/arena_resources.gd").unit_definitions()
 	var path := OS.get_cmdline_user_args()[0]
 	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path + "/manifest.json"))
 	var traces := FileAccess.open(path + "/traces.jsonl", FileAccess.READ)

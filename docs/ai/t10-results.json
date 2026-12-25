@@ -1,11 +1,11 @@
 {
-  "experiment_id": "t10-selective",
+  "experiment_id": "t10-selective-repeat",
   "status": "completed",
-  "plan": "t10-plan.json",
-  "code_and_rules": "338963a2c68ff7b6af1370a1dead0f5b4df6bb4f",
+  "plan": "t10-repeat-plan.json",
+  "code_and_rules": "bd6f546d0f62d1f48c08fc9f655b6ee071365a4a",
   "engine": "4.6.stable.official.89cea1439",
   "host": "local macOS 26.7.3 arm64, one process",
-  "elapsed_seconds": 1.1515,
+  "elapsed_seconds": 1.19153,
   "incremental_usd": 0,
   "verdict": "Diagnostic only. Earlier recognition, identical orders, slower. Keep disabled. Test whether an avoidable threat changes the decision.",
   "replays": [
@@ -16,7 +16,7 @@
           "depth": {},
           "late": false,
           "simulations": 11,
-          "us": 5121,
+          "us": 5108,
           "worst_draw": false,
           "worst_score": 150.0,
           "worst_terminal": 0.0
@@ -26,7 +26,7 @@
           "depth": {},
           "late": false,
           "simulations": 11,
-          "us": 5329,
+          "us": 5261,
           "worst_draw": false,
           "worst_score": -150.0,
           "worst_terminal": 0.0
@@ -102,7 +102,7 @@
           },
           "late": false,
           "simulations": 11,
-          "us": 16650,
+          "us": 16680,
           "worst_draw": false,
           "worst_score": 650.0,
           "worst_terminal": 0.0
@@ -118,7 +118,7 @@
           },
           "late": false,
           "simulations": 20,
-          "us": 33291,
+          "us": 33231,
           "worst_draw": false,
           "worst_score": -100650.0,
           "worst_terminal": -100000.0
@@ -188,7 +188,7 @@
           "depth": {},
           "late": false,
           "simulations": 20,
-          "us": 8199,
+          "us": 8194,
           "worst_draw": false,
           "worst_score": 0.0,
           "worst_terminal": 0.0
@@ -198,7 +198,7 @@
           "depth": {},
           "late": false,
           "simulations": 20,
-          "us": 8353,
+          "us": 8301,
           "worst_draw": false,
           "worst_score": 0.0,
           "worst_terminal": 0.0
@@ -265,7 +265,7 @@
           },
           "late": false,
           "simulations": 19,
-          "us": 19866,
+          "us": 19752,
           "worst_draw": true,
           "worst_score": 0.0,
           "worst_terminal": 0.0
@@ -281,7 +281,7 @@
           },
           "late": false,
           "simulations": 19,
-          "us": 19809,
+          "us": 19811,
           "worst_draw": true,
           "worst_score": 0.0,
           "worst_terminal": 0.0

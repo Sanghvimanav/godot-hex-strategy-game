@@ -3,11 +3,12 @@ extends Node
 const Fixtures = preload("res://tests/test_gameplay_ai.gd")
 
 
+const REPLAY_TURN_CAP := 8
+var replay_turns := 0
+
+
 func _ready() -> void:
-	var definitions := []
-	for file in DirAccess.get_files_at("res://src/unit/definitions"):
-		if file.ends_with(".tres"):
-			definitions.append(load("res://src/unit/definitions/" + file))
+	var definitions := preload("res://tools/arena_resources.gd").unit_definitions()
 	for fixture in ["forced", "race"]:
 		for selective in [false, true]:
 			var replay := _run(fixture, selective)
@@ -15,10 +16,14 @@ func _ready() -> void:
 				get_tree().quit(1)
 				return
 			print("T10 ", JSON.stringify(replay))
-	get_tree().quit()
+	get_tree().quit(0 if replay_turns == REPLAY_TURN_CAP else 1)
 
 
 func _run(fixture: String, selective: bool) -> Dictionary:
+	# Reserve both scripted turns before either simulator call.
+	if replay_turns + 2 > REPLAY_TURN_CAP:
+		return {}
+	replay_turns += 2
 	var world := Fixtures.forced_threat() if fixture == "forced" else Fixtures.capture_race()
 	var settings := GameplayAI.handwritten_settings(8, 4, 8, 4 if selective else 8)
 	settings.selective_depth = selective
