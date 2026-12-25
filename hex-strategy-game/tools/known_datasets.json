@@ -1,0 +1,78 @@
+{
+  "datasets": [
+    {
+      "source_id": "balanced-seven",
+      "pool": "development",
+      "seeds": [
+        1701,
+        9620,
+        17539
+      ],
+      "trace_sha256": [
+        "d33e481129de304d35cbca7e73bfba223d6ed63a7582612f2b6e89319a3495c4",
+        "6b7e9080fe8e4d35ab76497d672331d7660c71defeaa38827a24402fb6015949",
+        "696e06ef67bcb51f657645092dc410c4ffd587c0c60eff4640acb41f989e8000",
+        "02943f9f9625292c1667d82a20746f1b414b266d4ae2dc07b0d5c658c9990511",
+        "841ec3d3c57bf35d6fe03a364105f8b63dcd53a2018faef968b2aaca6a56766e",
+        "841618e1cf55734a04b01836c7ef8b3fd50520a7ba13f28289455fb19efbced1",
+        "506e1550bf48409e4da4cf46f5192a0ebabc14ede8fc1656ef26502623f380d2"
+      ]
+    },
+    {
+      "source_id": "arena-v4-other-public-openings",
+      "pool": "development",
+      "seeds": [
+        25458,
+        33377,
+        41296,
+        49215,
+        57134,
+        65053,
+        72972,
+        80891,
+        88810,
+        96729,
+        104648,
+        112567,
+        120486,
+        128405,
+        136324,
+        144243,
+        152162,
+        160081,
+        168000,
+        175919,
+        183838,
+        191757,
+        199676,
+        207595,
+        215514,
+        223433,
+        231352,
+        239271,
+        247190
+      ]
+    },
+    {
+      "source_id": "diverse-variations",
+      "pool": "development",
+      "training": true,
+      "seeds": [
+        11,
+        12,
+        13,
+        21,
+        22,
+        23,
+        31,
+        32,
+        41,
+        42,
+        51,
+        52,
+        61,
+        62
+      ]
+    }
+  ]
+}

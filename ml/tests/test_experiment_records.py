@@ -240,6 +240,77 @@ class ExperimentRecordCliTests(unittest.TestCase):
         path.write_text(json.dumps(payload), encoding="utf-8")
         return path
 
+    def check_pool(self, purpose, registry, source="fixture", training=None):
+        record = arena_planned_record()
+        record["frozen_conditions"]["fixture_or_seed_source"] = source
+        role = "familiar_evaluation" if purpose == "diagnosis" else "unfamiliar_evaluation"
+        record["data_sources"] = [{"source_id": source, "role": role}]
+        if training:
+            record["pipeline"]["training_source_ids"] = [training]
+            record["data_sources"].append({"source_id": training, "role": "self_play_training"})
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self.write_input(Path(tmp), "plan.json", record)
+            datasets = self.write_input(Path(tmp), "datasets.json", registry)
+            result = self.run_tool("check-pools", "--record", str(plan), "--registry", str(datasets),
+                                   "--purpose", purpose, check=False)
+            self.assertEqual(json.loads(plan.read_text()), record)
+            return result
+
+    def test_pool_enforces_evaluation_purpose(self):
+        for pool, intended in [("development", "diagnosis"), ("validation", "selection"),
+                               ("sealed", "confirmation"), ("human", "human_evaluation")]:
+            registry = {"datasets": [{"source_id": "fixture", "pool": pool, "seeds": [555]}]}
+            for purpose in ("diagnosis", "selection", "confirmation", "human_evaluation"):
+                with self.subTest(pool=pool, purpose=purpose):
+                    result = self.check_pool(purpose, registry)
+                    self.assertEqual(result.returncode, 0 if purpose == intended else 1, result.stderr)
+
+    def test_pool_rejects_training_overlap_by_seed_or_trace(self):
+        fixture = {"source_id": "fixture", "pool": "validation", "seeds": [555], "trace_sha256": ["a" * 64]}
+        training = {"source_id": "train", "pool": "development", "training": True, "seeds": [556]}
+        registry = {"datasets": [fixture, training]}
+        self.assertEqual(self.check_pool("selection", registry, training="train").returncode, 0)
+        for change in [{"seeds": [555]}, {"trace_sha256": ["A" * 64]}, {"seeds": []},
+                       {"seeds": ["555"]}, {"training": False}, {"pool": "human"}]:
+            with self.subTest(change=change):
+                registry["datasets"][1] = {**training, **change}
+                self.assertEqual(self.check_pool("selection", registry, training="train").returncode, 1)
+
+    def test_pool_retired_sealed_set_is_diagnostic_even_after_renaming(self):
+        registry = {"datasets": [{"source_id": "fixture", "pool": "sealed", "seeds": [555]}]}
+        self.assertEqual(self.check_pool("confirmation", registry).returncode, 0)
+        registry["retired"] = ["fixture"]
+        self.assertEqual(self.check_pool("confirmation", registry).returncode, 1)
+        self.assertEqual(self.check_pool("diagnosis", registry).returncode, 0)
+        registry["datasets"].append({"source_id": "replacement", "pool": "sealed", "seeds": [555]})
+        self.assertEqual(self.check_pool("confirmation", registry, "replacement").returncode, 1)
+        registry["datasets"][1]["seeds"] = [556]
+        self.assertEqual(self.check_pool("confirmation", registry, "replacement").returncode, 0)
+
+    def test_pool_reserves_inspected_human_games_for_diagnosis(self):
+        empty = {"datasets": []}
+        source = "balanced-seven"
+        self.assertEqual(self.check_pool("diagnosis", empty, source).returncode, 0)
+        self.assertEqual(self.check_pool("human_evaluation", empty, source).returncode, 1)
+        known = json.loads((TOOL.parent / "known_datasets.json").read_text())["datasets"]
+        historical = next(item for item in known if item["source_id"] == source)
+        self.assertEqual(len(set(historical["trace_sha256"])), 7)
+        for seed in [1701, 9620, 17539]:
+            fixture = {"source_id": "fixture", "pool": "sealed", "seeds": [seed]}
+            self.assertEqual(self.check_pool("confirmation", {"datasets": [fixture]}).returncode, 1)
+        for digest in historical["trace_sha256"]:
+            train = {"source_id": "train", "pool": "development", "training": True,
+                     "seeds": [555], "trace_sha256": [digest]}
+            result = self.check_pool("diagnosis", {"datasets": [train]}, source, training="train")
+            self.assertEqual(result.returncode, 1)
+
+    def test_pool_fails_closed_on_unrecognized_retirement_or_trace_fields(self):
+        fixture = {"source_id": "fixture", "pool": "sealed", "seeds": [555]}
+        for registry in [{"datasets": [fixture], "retire": ["fixture"]},
+                         {"datasets": [{**fixture, "retired": True}]},
+                         {"datasets": [{**fixture, "trace": "unknown"}]}]:
+            self.assertEqual(self.check_pool("confirmation", registry).returncode, 1)
+
     def test_write_planned_record_creates_discoverable_catalog_and_view(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "experiment-records"
