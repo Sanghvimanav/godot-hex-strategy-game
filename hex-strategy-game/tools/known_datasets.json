@@ -1,6 +1,11 @@
 {
   "datasets": [
     {
+      "source_id": "compact-v4-619997",
+      "pool": "validation",
+      "seeds": [619997]
+    },
+    {
       "source_id": "balanced-seven",
       "pool": "development",
       "seeds": [

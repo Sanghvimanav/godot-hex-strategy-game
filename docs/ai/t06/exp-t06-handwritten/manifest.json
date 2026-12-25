@@ -1,0 +1,171 @@
+{
+  "arena_suite_version": 4,
+  "challenger_decisive_win_rate": 0.0,
+  "challenger_evaluator": "handwritten",
+  "challenger_profile": "fast",
+  "challenger_search_elapsed_ms": 144.762,
+  "challenger_search_simulations": 40,
+  "challenger_settings": {
+    "evaluator": "handwritten",
+    "evaluator_settings": {
+
+    },
+    "exploration_profile": "greedy",
+    "exploration_seed": 0,
+    "fixed_other_group_actions": {
+
+    },
+    "opponent_max_actions_per_unit": 8,
+    "opponent_max_plans": 2,
+    "own_max_actions_per_unit": 8,
+    "own_max_plans": 2,
+    "policy": "opponent_response"
+  },
+  "champion_evaluator": "handwritten",
+  "champion_profile": "balanced",
+  "champion_search_elapsed_ms": 269.519,
+  "champion_search_simulations": 134,
+  "champion_settings": {
+    "evaluator": "handwritten",
+    "evaluator_settings": {
+
+    },
+    "exploration_profile": "greedy",
+    "exploration_seed": 0,
+    "fixed_other_group_actions": {
+
+    },
+    "opponent_max_actions_per_unit": 8,
+    "opponent_max_plans": 4,
+    "own_max_actions_per_unit": 8,
+    "own_max_plans": 4,
+    "policy": "opponent_response"
+  },
+  "code_revision": "c7d8bbf9ea1180182df18516ed7d6adaf4d3a084",
+  "counts": {
+    "challenger": 0,
+    "champion": 1,
+    "draw": 1,
+    "failed": 0,
+    "unresolved": 0
+  },
+  "decisive_games": 1,
+  "games": [
+    {
+      "base_scenario_id": "baneling_flank",
+      "challenger_group": "terran",
+      "challenger_search": {
+        "decisions": 6,
+        "elapsed_ms": 111.458,
+        "max_elapsed_ms": 22.708,
+        "mean_elapsed_ms": 18.5763333333333,
+        "simulations": 21
+      },
+      "champion_group": "zerg",
+      "champion_search": {
+        "decisions": 6,
+        "elapsed_ms": 182.862,
+        "max_elapsed_ms": 33.604,
+        "mean_elapsed_ms": 30.477,
+        "simulations": 75
+      },
+      "command_hexes": {
+        "terran": [
+          0,
+          -3
+        ],
+        "zerg": [
+          0,
+          3
+        ]
+      },
+      "final_alive_counts": {
+        "terran": 3,
+        "zerg": 2
+      },
+      "game_id": "baneling_flank-s619997-challenger-terran",
+      "hex_radius": 3,
+      "map_profile": "compact_v1",
+      "max_non_progress_streak": 0,
+      "max_turns": 10,
+      "pair_id": "baneling_flank-s619997",
+      "rotation_steps": 4,
+      "scenario_seed": 619997,
+      "status": "terminal",
+      "termination_reason": "simultaneous_command_hex_capture",
+      "turns_played": 6,
+      "valid": true,
+      "variation_passes": 1,
+      "variation_seed": 2120579410,
+      "winner_agent": "draw",
+      "winner_group": ""
+    },
+    {
+      "base_scenario_id": "baneling_flank",
+      "challenger_group": "zerg",
+      "challenger_search": {
+        "decisions": 6,
+        "elapsed_ms": 33.304,
+        "max_elapsed_ms": 16.01,
+        "mean_elapsed_ms": 5.55066666666667,
+        "simulations": 19
+      },
+      "champion_group": "terran",
+      "champion_search": {
+        "decisions": 6,
+        "elapsed_ms": 86.657,
+        "max_elapsed_ms": 44.64,
+        "mean_elapsed_ms": 14.4428333333333,
+        "simulations": 59
+      },
+      "command_hexes": {
+        "terran": [
+          0,
+          -3
+        ],
+        "zerg": [
+          0,
+          3
+        ]
+      },
+      "final_alive_counts": {
+        "terran": 1,
+        "zerg": 1
+      },
+      "game_id": "baneling_flank-s619997-challenger-zerg",
+      "hex_radius": 3,
+      "map_profile": "compact_v1",
+      "max_non_progress_streak": 0,
+      "max_turns": 10,
+      "pair_id": "baneling_flank-s619997",
+      "rotation_steps": 4,
+      "scenario_seed": 619997,
+      "status": "terminal",
+      "termination_reason": "command_hex_capture",
+      "turns_played": 6,
+      "valid": true,
+      "variation_passes": 1,
+      "variation_seed": 2120579410,
+      "winner_agent": "champion",
+      "winner_group": "terran"
+    }
+  ],
+  "games_requested": 2,
+  "manifest_schema_version": 1,
+  "map_profile": "compact_v1",
+  "mean_turns": 6.0,
+  "pairs_requested": 1,
+  "preset": "validation",
+  "preset_games": 2,
+  "preset_pairs": 1,
+  "rules_version": "c7d8bbf9ea1180182df18516ed7d6adaf4d3a084",
+  "seed_base": 1701,
+  "shard_count": 1,
+  "shard_index": 0,
+  "shard_key": "pair_id_round_robin",
+  "termination_counts": {
+    "command_hex_capture": 1,
+    "simultaneous_command_hex_capture": 1
+  },
+  "wall_elapsed_ms": 427.039
+}

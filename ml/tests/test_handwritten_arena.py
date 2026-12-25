@@ -32,36 +32,6 @@ class HandwrittenArenaTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             arena.freeze(self.plan, "")
 
-    def test_completed_pair_is_diagnostic_and_has_replay_evidence(self):
-        record = arena.freeze(self.plan, self.revision)
-        roles = ("champion", "challenger")
-        games = []
-        traces = []
-        for side, other in (("terran", "zerg"), ("zerg", "terran")):
-            games.append(dict(game_id=side, scenario_seed=619997, challenger_group=side,
-                              champion_group=other, turns_played=1, valid=True, winner_agent="draw"))
-            turn = {f"{side}_search_elapsed_ms": 2, f"{other}_search_elapsed_ms": 4,
-                    f"{side}_search_simulations": 3, f"{other}_search_simulations": 12}
-            traces.append(dict(game_id=side, history=[turn], decision_times_ms=[{side: 2, other: 4}]))
-        manifest = dict(games=games, code_revision=self.revision, rules_version=self.revision,
-                        counts={"draw": 2}, arena_suite_version=4, map_profile="compact_v1")
-        for role in roles:
-            profile = self.plan[role]
-            manifest[role + "_profile"] = profile["name"]
-            manifest[role + "_settings"] = dict(evaluator="handwritten", own_max_plans=profile["own"],
-                                                opponent_max_plans=profile["replies"])
-        with self.assertRaises(ValueError):
-            arena.complete(record, manifest, traces[:1])
-        result = arena.complete(record, manifest, traces)
-        records.validate_record(result)
-        self.assertEqual(result["status"], "completed")
-        self.assertEqual(result["promotion_gate"]["state"], "diagnostic_only")
-        metrics = result["measurements"][0]["raw_metrics"]
-        self.assertEqual(metrics["challenger"]["simulations"], 6)
-        self.assertEqual(metrics["champion"]["p95_ms"], 4)
-        self.assertEqual(metrics["incremental_usd"], 0)
-        self.assertTrue(any(item["reference"].endswith("traces.jsonl") for item in result["raw_evidence"]))
-
     def test_archived_pair_reconciles_settings_and_replays(self):
         folder = ROOT / "docs/ai/t06"
         experiment = self.plan["experiment_id"]
@@ -72,6 +42,17 @@ class HandwrittenArenaTest(unittest.TestCase):
             for turn in trace["history"]:
                 for side in ("terran", "zerg"):
                     self.assertIsInstance(turn[side + "_actions"], list)
-        expected = record["measurements"][0]["raw_metrics"]
         plan = arena.freeze(self.plan, manifest["code_revision"])
+        with self.assertRaises(ValueError):
+            arena.complete(plan, manifest, traces[:1])
+        with self.assertRaises(ValueError):
+            arena.complete(plan, {**manifest, "counts": {"draw": 2}}, traces)
+        with self.assertRaises(ValueError):
+            arena.complete(plan, {**manifest, "champion_search_simulations": 0}, traces)
+        self.assertEqual(record["promotion_gate"]["state"], "diagnostic_only")
+        expected = record["measurements"][0]["raw_metrics"]
         self.assertEqual(arena.complete(plan, manifest, traces)["measurements"][0]["raw_metrics"], expected)
+
+    def test_demo_seed_is_reserved_against_reuse(self):
+        with self.assertRaises(ValueError):
+            arena.freeze({**self.plan, "seeds": [619997, 620100], "game_cap": 4}, self.revision)

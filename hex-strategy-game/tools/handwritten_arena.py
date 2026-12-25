@@ -1,5 +1,6 @@
 """Bounded local validation runs. No dispatch, training or promotion."""
 import argparse
+from collections import Counter
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -70,7 +71,9 @@ def freeze(plan, revision):
                            "snapshot": {"purpose": "selection"}},
     }
     dataset = {"source_id": source, "pool": "validation", "seeds": plan["seeds"]}
-    records.check_pools(record, {"datasets": [dataset]}, "selection")
+    known = json.loads(Path(records.__file__).with_name("known_datasets.json").read_text())
+    additions = [] if dataset in known["datasets"] else [dataset]
+    records.check_pools(record, {"datasets": additions}, "selection")
     return record
 
 
@@ -85,19 +88,27 @@ def complete(record, manifest, traces):
     expected = [(seed, side) for seed in plan["seeds"] for side in ("terran", "zerg")]
     if len(traces) != len(games) or [(g["scenario_seed"], g["challenger_group"]) for g in games] != expected:
         raise ValueError("missing mirrored games or traces")
+    outcomes = Counter(game["winner_agent"] for game in games)
+    if set(outcomes) - {*ROLES, "draw", "unresolved"} or outcomes != Counter({
+            k: v for k, v in manifest["counts"].items() if v}):
+        raise ValueError("outcomes do not match the completed games")
     metrics = {"counts": manifest["counts"], "incremental_usd": 0, "usd_per_game": 0}
     for role in ROLES:
         profile = plan[role]
         settings = manifest[role + "_settings"]
-        required = dict(evaluator="handwritten", own_max_plans=profile["own"],
+        required = dict(evaluator="handwritten", policy="opponent_response",
+                        own_max_actions_per_unit=8, opponent_max_actions_per_unit=8,
+                        exploration_profile="greedy", exploration_seed=0,
+                        fixed_other_group_actions={}, own_max_plans=profile["own"],
                         opponent_max_plans=profile["replies"], **profile.get("flags", {}))
-        if manifest[role + "_profile"] != profile["name"] or not required.items() <= settings.items():
+        if manifest[role + "_profile"] != profile["name"] or any(settings.get(k) != v for k, v in required.items()):
             raise ValueError("policy configuration mismatch")
         times = []
         simulations = 0
         for game, trace in zip(games, traces):
             history = trace["history"]
             if (not game["valid"] or game["game_id"] != trace["game_id"]
+                    or game["winner_agent"] != trace["winner_agent"]
                     or not history or len(history) != game["turns_played"]
                     or {game["champion_group"], game["challenger_group"]} != {"terran", "zerg"}):
                 raise ValueError("invalid game or replay")
@@ -105,8 +116,12 @@ def complete(record, manifest, traces):
             if len(trace["decision_times_ms"]) != len(history):
                 raise ValueError("missing decision timings")
             for turn, timing in zip(history, trace["decision_times_ms"]):
+                if not isinstance(turn.get(side + "_actions"), list):
+                    raise ValueError("missing joint orders")
                 times.append(timing[side])
                 simulations += turn[side + "_search_simulations"]
+        if simulations != manifest[role + "_search_simulations"]:
+            raise ValueError("simulation totals do not match traces")
         times.sort()
         metrics[role] = dict(identifier=profile["name"], decisions=len(times), simulations=simulations,
                              p50_ms=times[(len(times)-1)//2], p95_ms=times[(95*len(times)-1)//100],
