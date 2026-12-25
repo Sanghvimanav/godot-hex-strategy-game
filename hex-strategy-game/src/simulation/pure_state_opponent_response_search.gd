@@ -77,12 +77,15 @@ static func search(
 	var counter_condition_cells := PureStateCounterConditioning.get_condition_cells(opponent_candidates)
 
 	var own_pool_limit := maxi(own_max_plans, own_max_plans * SOURCE_POOL_MULTIPLIER)
+	var choices := {}
+	var joint_enabled: bool = tactical_settings.get("joint_edits", false) == true
 	var own_base_pool := PureStatePlans.get_candidate_plans(
 		game_state,
 		group_name,
 		own_max_actions_per_unit,
 		own_pool_limit,
-		true
+		true,
+		choices if joint_enabled else null
 	)
 	var own_pool := PureStateCounterConditioning.inject_counter_plans(
 		game_state,
@@ -99,6 +102,10 @@ static func search(
 	)
 	if own_candidates.is_empty():
 		return invalid
+
+	var joint_edit := {}
+	if joint_enabled:
+		joint_edit = PureStatePlans.try_joint_edit(game_state, group_name, own_candidates, choices)
 
 	var own_intent_counts := PureStatePlanIntents.count_intents(own_candidates)
 	var opponent_intent_counts := PureStatePlanIntents.count_intents(opponent_candidates)
@@ -310,6 +317,7 @@ static func search(
 		"evaluator": evaluator_mode,
 		"group_name": group_name,
 		"opponent_group_name": opponent_group_name,
+		"joint_edit": joint_edit,
 		"own_base_source_candidates": own_base_pool.size(),
 		"own_source_candidates": own_pool.size(),
 		"counter_injected_source_candidates": counter_injected_source_candidates,
