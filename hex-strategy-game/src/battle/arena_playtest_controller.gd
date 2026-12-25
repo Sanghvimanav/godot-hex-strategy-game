@@ -21,6 +21,7 @@ var _human_group := ""
 var _ai_group := ""
 var _ai_variant := ArenaPlaytestScenario.DEFAULT_AI_VARIANT
 var _ai_settings: Dictionary = {}
+var _planner := GameplayAI.new()
 var _current_state: Dictionary = {}
 var _command_hexes: Dictionary = {}
 var _history: Array = []
@@ -157,8 +158,10 @@ func _on_planning_started() -> void:
 		_update_hud(live_turn)
 		return
 
-	_pending_ai_decision = GameplayAI.choose_actions(
+	_pending_ai_decision = _planner.plan_turn(
 		_pending_state_before,
+		_game_id,
+		live_turn,
 		_ai_group,
 		_human_group,
 		_ai_settings
