@@ -37,7 +37,8 @@ static func get_candidate_plans(
 	group_name: String,
 	max_actions_per_unit: int = 3,
 	max_plans: int = 50,
-	preserve_intent_diversity: bool = false
+	preserve_intent_diversity: bool = false,
+	retained_choices: Variant = null
 ) -> Array:
 	if group_name.is_empty() or max_actions_per_unit <= 0 or max_plans <= 0:
 		return []
@@ -91,6 +92,8 @@ static func get_candidate_plans(
 		kept = _preserve_objective_action(ranked, kept, max_actions_per_unit)
 		if not kept.is_empty():
 			choices_by_unit.append(kept)
+			if retained_choices is Dictionary:
+				retained_choices[unit_id] = kept
 
 	if choices_by_unit.is_empty():
 		# A living group whose units are all temporarily unable to act (for example,
@@ -435,3 +438,106 @@ static func _plan_signature(actions: Array) -> String:
 		if action_variant is Dictionary:
 			parts.append(_action_signature(action_variant))
 	return ";".join(parts)
+
+
+## Replace at most one selected row. Reuse legal, scored orders from the
+## original beam, so no extra action generation or simulations are required.
+static func try_joint_edit(state: Dictionary, side: String, selected: Array, choices: Dictionary) -> Dictionary:
+	var stats := {"pairs": 0, "combinations": 0}
+	if selected.size() < 2 or choices.size() < 2:
+		return stats
+	var base: Dictionary = selected[0]
+	if base.get("counter_conditioned", false):
+		return stats
+	var units := {}
+	for unit in _find_group(state, side).units:
+		units[unit.unit_id] = unit
+	var seen := {}
+	for plan in selected:
+		seen[_plan_signature(plan.actions)] = true
+	var orders: Array = base.actions
+	for i in range(mini(orders.size(), 8)):
+		for j in range(i + 1, mini(orders.size(), 8)):
+			var a: Dictionary = units[orders[i].unit_id]
+			var b: Dictionary = units[orders[j].unit_id]
+			if HexGrid.hex_distance(a.cell[0], a.cell[1], b.cell[0], b.cell[1]) > 1:
+				continue
+			if stats.pairs >= 4:
+				return stats
+			stats.pairs += 1
+			var left := _local_options(state, side, a, orders[i], choices[a.unit_id])
+			var right := _local_options(state, side, b, orders[j], choices[b.unit_id])
+			for x in left:
+				for y in right:
+					stats.combinations += 1
+					var kind := _pair_kind(x, y)
+					if kind.is_empty():
+						continue
+					var edited := orders.duplicate()
+					edited[i] = x.action
+					edited[j] = y.action
+					if seen.has(_plan_signature(edited)):
+						continue
+					var intent := PureStatePlanIntents.classify_plan(state, side, edited)
+					var slot := _replacement_slot(selected, intent)
+					if slot < 0:
+						continue
+					var old: Dictionary = selected[slot]
+					selected[slot] = {
+						"actions": edited, "intent": intent,
+						"proposal_score": base.proposal_score + x.delta + y.delta,
+					}
+					stats.merge({"kind": kind, "base": orders, "added": edited, "removed": old.actions})
+					return stats
+	return stats
+
+
+static func _pair_kind(x: Dictionary, y: Dictionary) -> String:
+	if x.escape != y.escape:
+		return ""
+	if x.escape:
+		return "escape" if x.target != y.target else ""
+	if x.target != y.target:
+		return "split"
+	return "" if x.lethal or y.lethal else "focus"
+
+
+static func _replacement_slot(selected: Array, intent: String) -> int:
+	for slot in range(selected.size() - 1, 0, -1):
+		var old: Dictionary = selected[slot]
+		if old.intent == intent and old.get("objective_progress", 0) <= 0 and not old.get("counter_conditioned", false):
+			return slot
+	return -1
+
+
+static func _local_options(state: Dictionary, side: String, unit: Dictionary, original: Dictionary, choices: Array) -> Array:
+	var options := []
+	var original_score := 0.0
+	for choice in choices:
+		if choice.action == original:
+			original_score = choice.score
+			break
+	for choice in choices.slice(0, 8):
+		var action: Dictionary = choice.action
+		if action == original:
+			continue
+		var config := Actions.get_action_config(action.action_key)
+		var target := _cell_from_variant(action.end_point, Vector2i.ZERO)
+		if PureStatePlanIntents.classify_action(state, side, unit, action) == PureStatePlanIntents.DISENGAGE:
+			options.append({"action": action, "target": target, "delta": choice.score - original_score, "escape": true})
+			continue
+		if int(config.get("damage", 0)) <= 0:
+			continue
+		for group in state.groups:
+			if group.name == side:
+				continue
+			for enemy in group.units:
+				if enemy.health > 0 and enemy.cell == action.end_point:
+					options.append({
+						"action": action, "target": target, "delta": choice.score - original_score,
+						"escape": false, "lethal": enemy.health <= config.damage,
+					})
+					break
+			if not options.is_empty() and options.back().action == action:
+				break
+	return options
