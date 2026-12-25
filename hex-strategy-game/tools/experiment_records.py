@@ -467,6 +467,65 @@ def validate_record(record: Any) -> dict[str, Any]:
     return item
 
 
+EVALUATION_POOLS = {
+    "diagnosis": "development",
+    "selection": "validation",
+    "confirmation": "sealed",
+    "human_evaluation": "human",
+}
+
+
+def check_pools(record: dict[str, Any], registry: dict[str, Any], purpose: str) -> None:
+    """Check declared evidence for a new comparison without rewriting a verdict."""
+    validate_record(record)
+    datasets = _require_list(_require_mapping(registry, "registry").get("datasets"), "datasets")
+    if set(registry) - {"datasets", "retired"}:
+        raise ValidationError("unknown registry field")
+    known = _load_json(Path(__file__).with_name("known_datasets.json"))
+    pools = {}
+    identities = set()
+    for dataset in known["datasets"] + datasets:
+        item = _require_mapping(dataset, "dataset")
+        if set(item) - {"source_id", "pool", "training", "seeds", "trace_sha256"}:
+            raise ValidationError("unknown dataset field")
+        source = _require_string(item.get("source_id"), "dataset.source_id")
+        pool = _require_string(item.get("pool"), "dataset.pool")
+        if source in pools or pool not in EVALUATION_POOLS.values():
+            raise ValidationError("duplicate dataset or unknown pool")
+        training = item.get("training", False)
+        if type(training) is not bool or (training and pool != "development"):
+            raise ValidationError("training requires dedicated development data")
+        pools[source] = "training" if training else pool
+        seeds = _require_list(item.get("seeds"), "dataset.seeds")
+        traces = _require_list(item.get("trace_sha256", []), "dataset.trace_sha256")
+        if not seeds or any(type(seed) is not int for seed in seeds):
+            raise ValidationError("each dataset requires integer opening seeds")
+        if any(not isinstance(t, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", t) for t in traces):
+            raise ValidationError("expected SHA-256 trace digests")
+        keys = set(seeds) | {t.lower() for t in traces}
+        if identities.intersection(keys):
+            raise ValidationError("datasets share an opening seed or trace")
+        identities.update(keys)
+
+    for source in _require_list(registry.get("retired", []), "retired"):
+        if pools.get(_require_string(source, "retired[]")) != "sealed":
+            raise ValidationError("only a registered sealed dataset can be retired")
+        pools[source] = "development"
+
+    fixture = record["frozen_conditions"]["fixture_or_seed_source"]
+    training_ids = set(_require_list(record["pipeline"].get("training_source_ids"), "training_source_ids"))
+    roles = {s["source_id"]: s["role"] for s in record["data_sources"]}
+    if set(roles) != training_ids | {fixture} or fixture in training_ids:
+        raise ValidationError("declare one evaluation fixture and all training sources")
+    for source in training_ids:
+        if roles[source] not in {"self_play_training", "targeted_human_example"} or pools.get(source) != "training":
+            raise ValidationError("ineligible training source")
+    if roles[fixture] not in {"familiar_evaluation", "unfamiliar_evaluation"}:
+        raise ValidationError("evaluation fixture has a training role")
+    if pools.get(fixture) != EVALUATION_POOLS[purpose]:
+        raise ValidationError("fixture unavailable for requested purpose")
+
+
 def _load_json(path: Path) -> dict[str, Any]:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -1330,6 +1389,11 @@ def parse_args() -> argparse.Namespace:
     ):
         subparsers.add_parser(name)
 
+    pools = subparsers.add_parser("check-pools")
+    pools.add_argument("--record", required=True, type=Path)
+    pools.add_argument("--registry", required=True, type=Path)
+    pools.add_argument("--purpose", required=True, choices=EVALUATION_POOLS)
+
     write = subparsers.choices["write"]
     write.add_argument("--root", required=True, type=Path)
     write.add_argument("--record", required=True, type=Path)
@@ -1404,6 +1468,8 @@ def main() -> int:
     try:
         if args.command == "validate":
             validate_record(_load_json(args.record))
+        elif args.command == "check-pools":
+            check_pools(_load_json(args.record), _load_json(args.registry), args.purpose)
         elif args.command == "write":
             write_record(args.root, _load_json(args.record))
         elif args.command == "amend":

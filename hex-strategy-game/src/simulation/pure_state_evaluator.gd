@@ -69,7 +69,11 @@ static func evaluate_breakdown(game_state: Dictionary, group_name: String) -> Di
 		enemies["production"] = int(enemies["production"]) + int(totals["production"])
 
 	var terminal_component := 0.0
-	if enemy_group_count > 0:
+	var outcome: Dictionary = game_state.get("turn_outcome", {})
+	if not outcome.is_empty():
+		if outcome.winner != "":
+			terminal_component = TERMINAL_WEIGHT if outcome.winner == group_name else -TERMINAL_WEIGHT
+	elif enemy_group_count > 0:
 		if int(own["units"]) > 0 and int(enemies["units"]) == 0:
 			terminal_component = TERMINAL_WEIGHT
 		elif int(own["units"]) == 0 and int(enemies["units"]) > 0:
@@ -94,7 +98,10 @@ static func evaluate_breakdown(game_state: Dictionary, group_name: String) -> Di
 
 	return {
 		"valid": true,
-		"total": total,
+		"total": 0.0 if outcome.get("draw", false) else total,
+		"termination_reason": outcome.get("termination_reason", ""),
+		"winner": outcome.get("winner", ""),
+		"draw": outcome.get("draw", false),
 		"terminal": terminal_component,
 		"unit_count": unit_component,
 		"health": health_component,
