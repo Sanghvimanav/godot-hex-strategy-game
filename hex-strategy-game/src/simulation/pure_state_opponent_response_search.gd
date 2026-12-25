@@ -552,7 +552,7 @@ static func _continue_threat(
 # whether the predicted joint damage actually kills after movement and effects.
 static func _threatens_kill(state: Dictionary, orders: Dictionary) -> bool:
 	for side in state.groups:
-		var damage := PureStatePlans.damage_footprint(state, orders[side.name])
+		var damage := preload("res://src/simulation/damage_footprint.gd").estimate(state, orders[side.name])
 		for target in state.groups:
 			if target.name == side.name:
 				continue

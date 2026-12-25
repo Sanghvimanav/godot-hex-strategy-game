@@ -41,7 +41,7 @@ static func select(state: Dictionary, selected: Array, source: Array, own: Array
 
 static func _threats(state: Dictionary, reply: Dictionary, destinations: Array) -> Array:
 	var hits := []
-	for cell in PureStatePlans.damage_footprint(state, reply.actions):
+	for cell in preload("res://src/simulation/damage_footprint.gd").estimate(state, reply.actions):
 		var target := [cell.x, cell.y]
 		if target in destinations:
 			hits.append(target)

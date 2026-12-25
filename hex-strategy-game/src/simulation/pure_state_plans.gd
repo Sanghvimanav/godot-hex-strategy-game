@@ -304,21 +304,6 @@ static func _score_action(game_state: Dictionary, group_name: String, unit: Dict
 	return score
 
 
-## Estimated active damage before movement or effects, keyed by target cell.
-static func damage_footprint(state: Dictionary, actions: Array) -> Dictionary:
-	var damage := {}
-	for action in actions:
-		var config := Actions.get_action_config(action.action_key)
-		if config.get("damage", 0) <= 0:
-			continue
-		var unit: Dictionary = TurnExecutionCore.find_unit_by_id(state, action.unit_id).unit
-		var origin := Vector2i(unit.cell[0], unit.cell[1])
-		for raw in _damage_cells_for_action(origin, action, config):
-			var cell := _cell_from_variant(raw, origin)
-			damage[cell] = damage.get(cell, 0) + config.damage
-	return damage
-
-
 static func _damage_cells_for_action(from_cell: Vector2i, action: Dictionary, config: Dictionary) -> Array:
 	var cells: Array = TurnExecutionCore.get_damage_cells_for_config(
 		from_cell.x,
