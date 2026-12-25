@@ -34,7 +34,7 @@ class HandwrittenArenaTest(unittest.TestCase):
 
     def test_archived_records_match_compact_evidence(self):
         import hashlib
-        for task, arms in (("t06", 1), ("t09", 4), ("t11", 9)):
+        for task, arms in (("t06", 1), ("t09", 4), ("t11", 9), ("t20", 8)):
             root = ROOT / "docs/ai" / task
             files = list((root / "records").glob("*.json"))
             self.assertEqual(len(files), arms)
