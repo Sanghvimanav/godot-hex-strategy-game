@@ -1,0 +1,45 @@
+name: Review AI Arena recovery
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  recover:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download default-branch Arena evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          mkdir -p artifacts/recovery
+          python3 hex-strategy-game/tools/download_ai_arena_evidence.py
+
+      - name: Propose Experiment record changes
+        run: |
+          python3 hex-strategy-game/tools/recover_ai_arena_completions.py \
+            --root docs/experiments \
+            --source-runs artifacts/source-runs.json \
+            --artifacts-root artifacts/recovery \
+            --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arena-recovery-review
+          path: |
+            artifacts/source-runs.json
+            docs/experiments/records/*.json
+            docs/experiments/evidence/*.json
+            docs/experiments/flags/*.json
+          if-no-files-found: error
+          retention-days: 14

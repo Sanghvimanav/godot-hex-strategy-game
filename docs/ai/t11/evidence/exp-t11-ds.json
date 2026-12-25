@@ -1,0 +1,99 @@
+{
+  "digests_sha256": {
+    "exp-t11-ds/godot.log": "ab62ff09b1978c4759fd54593582167be91e2f3564999919975e7ecf7ba221f4",
+    "exp-t11-ds/manifest.json": "f141bc0fa0617830f2ada9781688a3b3cf8b4bf401f5de00e47ec9e77e686670",
+    "exp-t11-ds/plan.json": "d07a62f2c14649c172a77eb1556d67d4a8d2a87cf26a146cb1dadd70c28038e2",
+    "exp-t11-ds/traces.jsonl": "55f0cc755cf9367ceada9a1d4d25fbb6ebdad285c33d386f93b4e570539944d6",
+    "records/exp-t11-ds.json": "587b5bb63a9ac9ace5c50aa22bc2c29bfc6e8e5f14e9d7c9b92de14e1e4cbeab"
+  },
+  "evidence_manifest_schema_version": 1,
+  "experiment_id": "exp-t11-ds",
+  "frozen_provenance": {
+    "challenger": {
+      "configuration": "{\"flags\": {\"distinct_threats\": true, \"selective_depth\": true}, \"name\": \"ds\", \"own\": 4, \"replies\": 4}",
+      "identifier": "ds",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "code_revision": "git:67439b39fbcd1cbcf83f55c679a912191c073369",
+    "execution": {
+      "decision_time_budget_ms": 5000,
+      "hardware": "macOS-26.7.3-arm64-arm-64bit",
+      "runner_type": "local CPU",
+      "timing": "observed target only, fixed work",
+      "worker_count": 1
+    },
+    "fixture_or_seed_source": "compact-v4-620000-620001-620002-620003-620004-620005-620006-620007",
+    "handwritten_evaluator": {
+      "configuration": "{\"name\": \"balanced\", \"own\": 4, \"replies\": 4}",
+      "identifier": "balanced",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "plan": {
+      "challenger": {
+        "flags": {
+          "distinct_threats": true,
+          "selective_depth": true
+        },
+        "name": "ds",
+        "own": 4,
+        "replies": 4
+      },
+      "champion": {
+        "name": "balanced",
+        "own": 4,
+        "replies": 4
+      },
+      "experiment_id": "exp-t11-ds",
+      "game_cap": 16,
+      "hypothesis": "Coordinating orders and anticipating threats could improve outcomes in multiple families relative to Balanced self-play within 32 simulations per decision.",
+      "incremental_usd": 0,
+      "seconds_cap": 900,
+      "seeds": [
+        620000,
+        620001,
+        620002,
+        620003,
+        620004,
+        620005,
+        620006,
+        620007
+      ]
+    },
+    "rules_version": "67439b39fbcd1cbcf83f55c679a912191c073369"
+  },
+  "immutable": true,
+  "normalized_metrics": {
+    "challenger": {
+      "decisions": 93,
+      "identifier": "ds",
+      "p50_ms": 65.954,
+      "p95_ms": 103.989,
+      "simulations": 1385,
+      "target_misses": 0
+    },
+    "champion": {
+      "decisions": 93,
+      "identifier": "balanced",
+      "p50_ms": 34.567,
+      "p95_ms": 65.178,
+      "simulations": 1023,
+      "target_misses": 0
+    },
+    "counts": {
+      "challenger": 7,
+      "champion": 5,
+      "draw": 4,
+      "failed": 0,
+      "unresolved": 0
+    },
+    "incremental_usd": 0,
+    "usd_per_game": 0
+  },
+  "source_run": {
+    "engine": "Godot Engine v4.6.stable.official.89cea1439 - https://godotengine.org",
+    "local_catalog": "arena-evidence/v1.2/117",
+    "record": "records/exp-t11-ds.json"
+  }
+}

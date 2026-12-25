@@ -5,6 +5,9 @@ extends Node
 ## Campaign scenarios (category == "campaign") should set "description" to a short win-condition blurb
 ## for each side (neutral wording — no assumed human seat) and for LLM/classic AI context.
 
+var offline_opponent := false
+var offline_preview := false
+var offline_budget_ms := 500
 var selected_scenario_id: String = "default"
 var available_scenarios: Array[Dictionary] = []
 ## For scenarios with supports_campaign_difficulty: easy / medium / hard (default medium).
@@ -795,6 +798,9 @@ func _build_scenarios() -> void:
 
 func select_scenario(id: String) -> void:
 	selected_scenario_id = id
+	offline_opponent = false
+	offline_preview = false
+	offline_budget_ms = 500
 	player_group_name = ""
 
 
@@ -974,7 +980,12 @@ func get_scenarios_by_category() -> Dictionary:
 	return {"campaign": campaign, "main": main, "debug": debug, "drill": drill}
 
 func get_selected_scenario() -> Dictionary:
-	return get_scenario_by_id(selected_scenario_id)
+	var scenario := get_scenario_by_id(selected_scenario_id)
+	if offline_opponent and selected_scenario_id == "default" and not MultiplayerState.is_multiplayer:
+		scenario["offline_opponent"] = true
+		scenario["offline_preview"] = offline_preview
+		scenario["budget_ms"] = offline_budget_ms
+	return scenario
 
 func _default_tile_resources() -> Dictionary:
 	return {}

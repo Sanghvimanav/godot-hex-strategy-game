@@ -1,0 +1,194 @@
+{
+  "amendments": [],
+  "authorship": {
+    "hypothesis": "agent",
+    "interpretation": "agent",
+    "next_decision": "agent"
+  },
+  "controlled_change": "Swap named handwritten search settings across both factions.",
+  "created_at": "2026-12-25T20:19:53.705992+00:00",
+  "data_sources": [
+    {
+      "role": "familiar_evaluation",
+      "source_id": "compact-v4-620000-620001-620002-620003-620004-620005-620006-620007"
+    }
+  ],
+  "evidence_quality": "reproducible_raw_output",
+  "experiment_id": "exp-t11-d",
+  "frozen_conditions": {
+    "challenger": {
+      "configuration": "{\"flags\": {\"distinct_threats\": true}, \"name\": \"d\", \"own\": 4, \"replies\": 4}",
+      "identifier": "d",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "code_revision": "git:67439b39fbcd1cbcf83f55c679a912191c073369",
+    "execution": {
+      "decision_time_budget_ms": 5000,
+      "hardware": "macOS-26.7.3-arm64-arm-64bit",
+      "runner_type": "local CPU",
+      "timing": "observed target only, fixed work",
+      "worker_count": 1
+    },
+    "fixture_or_seed_source": "compact-v4-620000-620001-620002-620003-620004-620005-620006-620007",
+    "handwritten_evaluator": {
+      "configuration": "{\"name\": \"balanced\", \"own\": 4, \"replies\": 4}",
+      "identifier": "balanced",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "plan": {
+      "challenger": {
+        "flags": {
+          "distinct_threats": true
+        },
+        "name": "d",
+        "own": 4,
+        "replies": 4
+      },
+      "champion": {
+        "name": "balanced",
+        "own": 4,
+        "replies": 4
+      },
+      "experiment_id": "exp-t11-d",
+      "game_cap": 16,
+      "hypothesis": "Coordinating orders and anticipating threats could improve outcomes in multiple families relative to Balanced self-play within 32 simulations per decision.",
+      "incremental_usd": 0,
+      "seconds_cap": 900,
+      "seeds": [
+        620000,
+        620001,
+        620002,
+        620003,
+        620004,
+        620005,
+        620006,
+        620007
+      ]
+    },
+    "rules_version": "67439b39fbcd1cbcf83f55c679a912191c073369"
+  },
+  "hypothesis": "Coordinating orders and anticipating threats could improve outcomes in multiple families relative to Balanced self-play within 32 simulations per decision.",
+  "interpretation": "Challenger used +0 simulations relative to champion. Match strength remains inconclusive.",
+  "measurements": [
+    {
+      "measurement_id": "validation",
+      "raw_metrics": {
+        "challenger": {
+          "decisions": 96,
+          "identifier": "d",
+          "p50_ms": 32.253,
+          "p95_ms": 62.091,
+          "simulations": 974,
+          "target_misses": 0
+        },
+        "champion": {
+          "decisions": 96,
+          "identifier": "balanced",
+          "p50_ms": 31.816,
+          "p95_ms": 61.553,
+          "simulations": 974,
+          "target_misses": 0
+        },
+        "counts": {
+          "challenger": 6,
+          "champion": 6,
+          "draw": 4,
+          "failed": 0,
+          "unresolved": 0
+        },
+        "incremental_usd": 0,
+        "usd_per_game": 0
+      },
+      "recorded_at": "2026-12-25T20:20:01.041890+00:00"
+    }
+  ],
+  "next_decision": "Review paired outcomes and timing before selecting another comparison. Keep defaults.",
+  "pipeline": {
+    "candidate_pipeline_elapsed_seconds": 0,
+    "cycles": [
+      {
+        "cycle_id": "local",
+        "data_volume": {
+          "games": 16
+        },
+        "diagnostics": {
+          "challenger": {
+            "decisions": 96,
+            "identifier": "d",
+            "p50_ms": 32.253,
+            "p95_ms": 62.091,
+            "simulations": 974,
+            "target_misses": 0
+          },
+          "champion": {
+            "decisions": 96,
+            "identifier": "balanced",
+            "p50_ms": 31.816,
+            "p95_ms": 61.553,
+            "simulations": 974,
+            "target_misses": 0
+          },
+          "counts": {
+            "challenger": 6,
+            "champion": 6,
+            "draw": 4,
+            "failed": 0,
+            "unresolved": 0
+          },
+          "incremental_usd": 0,
+          "usd_per_game": 0
+        },
+        "elapsed_seconds": 7.335898,
+        "ended_at": "2026-12-25T20:20:01.041890+00:00",
+        "interim_result": "Validation only",
+        "started_at": "2026-12-25T20:19:53.705992+00:00"
+      }
+    ],
+    "ended_at": "2026-12-25T20:20:01.041890+00:00",
+    "final_evaluation_elapsed_seconds": 7.335898,
+    "started_at": "2026-12-25T20:19:53.705992+00:00",
+    "total_experiment_elapsed_seconds": 7.335898,
+    "training_source_ids": []
+  },
+  "promotion_gate": {
+    "eligibility_assessment": {
+      "blocking_reasons": [
+        "Validation openings cannot confirm promotion."
+      ],
+      "checks": [
+        {
+          "check_id": "purpose",
+          "detail": "Validation openings cannot confirm promotion.",
+          "passed": false
+        }
+      ],
+      "eligible": false,
+      "outcome_checks": [
+        {
+          "check_id": "matched",
+          "detail": "Both seats completed.",
+          "passed": true
+        }
+      ]
+    },
+    "gate_version": "validation-only-v1",
+    "snapshot": {
+      "purpose": "selection"
+    },
+    "state": "diagnostic_only"
+  },
+  "raw_evidence": [
+    {
+      "description": "Per-game outcomes and settings",
+      "reference": "exp-t11-d/manifest.json"
+    },
+    {
+      "description": "Joint orders and per-turn search metrics",
+      "reference": "exp-t11-d/traces.jsonl"
+    }
+  ],
+  "record_schema_version": 1,
+  "status": "completed"
+}

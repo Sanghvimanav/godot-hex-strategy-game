@@ -1,0 +1,141 @@
+{
+  "historical_backfill_schema_version": 1,
+  "records": [
+    {
+      "record_schema_version": 1,
+      "experiment_id": "exp-historical-small-arena-v5-lr1e-3-2026-09",
+      "created_at": "2026-09-24T00:00:00Z",
+      "status": "completed",
+      "hypothesis": "Five generations of balanced Small-Arena self-play at policy learning rate 1e-3, followed by five continuation generations, will improve a greedy neural policy against the same frozen handwritten heuristic. Limitation: this is a historical compact-suite diagnostic, not a current Promotion fixture.",
+      "controlled_change": "Policy self-play and PPO training at learning rate 1e-3. The initial generation 0-5 run was continued with generations 6-10; every checkpoint was evaluated against the same frozen handwritten heuristic.",
+      "frozen_conditions": {
+        "code_revision": "mixed_historical_revisions:git:5b16f0ac75b7d3b2dbe71bc8a49aa39d20eb496a,git:42d481a4de4a756674c87a605534b7c57f5697e3",
+        "rules_version": "not_recorded",
+        "fixture_or_seed_source": "Small Arena V5 balanced fixed 160-game greedy benchmark: radius 1, uniform 1-3 Marines versus 1-4 Zerglings, 10-turn cap",
+        "challenger": {
+          "kind": "neural_policy",
+          "identifier": "small-arena-selfplay-v5-balanced-lr1e-3",
+          "model_or_checkpoint": "per-generation GitHub Actions checkpoint artifacts; exact checkpoint identity is artifact-scoped",
+          "configuration": "current checkpoint versus itself for training; greedy policy versus frozen handwritten heuristic for evaluation; policy_lr=1e-3"
+        },
+        "handwritten_evaluator": {
+          "identifier": "frozen-handwritten-heuristic",
+          "configuration": "fixed greedy benchmark opponent; detailed search configuration not recorded in the run summary"
+        },
+        "execution": {
+          "runner_type": "github_actions",
+          "hardware": "ubuntu-latest",
+          "worker_count": 4,
+          "decision_time_budget_ms": 1,
+          "availability_note": "decision_time_budget_ms is a schema placeholder; the historical Action summaries do not expose the per-decision budget."
+        }
+      },
+      "pipeline": {
+        "started_at": "2026-09-22T18:14:00Z",
+        "ended_at": "2026-09-22T23:58:38Z",
+        "candidate_pipeline_elapsed_seconds": 0,
+        "final_evaluation_elapsed_seconds": 0,
+        "total_experiment_elapsed_seconds": 5287,
+        "availability_note": "total_experiment_elapsed_seconds is the sum of the two successful Actions durations (51m29s and 36m38s), excluding the user-directed gap between them. Per-generation and component timing is unavailable, so zero elapsed values are required-schema placeholders.",
+        "cycles": [
+          {"cycle_id":"eval-g0","started_at":"2026-09-22T18:14:00Z","ended_at":"2026-09-22T18:14:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"source":"Actions learning-curve summary","policy_lr":"1e-3"},"interim_result":"Gen 0: 16 neural wins, 79 heuristic wins, 0 draws, 65 unresolved (16.8% decisive neural win rate).","identity":{"code_revision":"git:5b16f0ac75b7d3b2dbe71bc8a49aa39d20eb496a","model_or_checkpoint":"not_recorded"}},
+          {"cycle_id":"eval-g1","started_at":"2026-09-22T18:14:00Z","ended_at":"2026-09-22T18:14:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.442,"ppo_clipped_percent":23.2},"interim_result":"Gen 1: 15 neural wins, 80 heuristic wins, 0 draws, 65 unresolved (15.8%).","identity":{"code_revision":"git:5b16f0ac75b7d3b2dbe71bc8a49aa39d20eb496a","model_or_checkpoint":"not_recorded"}},
+          {"cycle_id":"eval-g2","started_at":"2026-09-22T18:14:00Z","ended_at":"2026-09-22T18:14:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.427,"ppo_clipped_percent":7.3},"interim_result":"Gen 2: 10 neural wins, 76 heuristic wins, 0 draws, 74 unresolved (11.6%).","identity":{"code_revision":"git:5b16f0ac75b7d3b2dbe71bc8a49aa39d20eb496a","model_or_checkpoint":"not_recorded"}},
+          {"cycle_id":"eval-g3","started_at":"2026-09-22T18:14:00Z","ended_at":"2026-09-22T18:14:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.412,"ppo_clipped_percent":4.4},"interim_result":"Gen 3: 15 neural wins, 78 heuristic wins, 0 draws, 67 unresolved (16.1%).","identity":{"code_revision":"git:5b16f0ac75b7d3b2dbe71bc8a49aa39d20eb496a","model_or_checkpoint":"not_recorded"}},
+          {"cycle_id":"eval-g4","started_at":"2026-09-22T18:14:00Z","ended_at":"2026-09-22T18:14:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.373,"ppo_clipped_percent":4.2},"interim_result":"Gen 4: 15 neural wins, 78 heuristic wins, 0 draws, 67 unresolved (16.1%).","identity":{"code_revision":"git:5b16f0ac75b7d3b2dbe71bc8a49aa39d20eb496a","model_or_checkpoint":"not_recorded"}},
+          {"cycle_id":"eval-g5","started_at":"2026-09-22T18:14:00Z","ended_at":"2026-09-22T18:14:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.365,"ppo_clipped_percent":3.2},"interim_result":"Gen 5: 16 neural wins, 77 heuristic wins, 0 draws, 67 unresolved (17.2%).","identity":{"code_revision":"git:5b16f0ac75b7d3b2dbe71bc8a49aa39d20eb496a","model_or_checkpoint":"artifact:small-selfplay-v5-balanced-g5"}},
+          {"cycle_id":"eval-g6","started_at":"2026-09-22T23:22:00Z","ended_at":"2026-09-22T23:22:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.373,"ppo_clipped_percent":3.2},"interim_result":"Gen 6: 16 neural wins, 77 heuristic wins, 0 draws, 67 unresolved (17.2%).","identity":{"code_revision":"git:42d481a4de4a756674c87a605534b7c57f5697e3","model_or_checkpoint":"artifact:small-selfplay-v5-balanced-g6"}},
+          {"cycle_id":"eval-g7","started_at":"2026-09-22T23:22:00Z","ended_at":"2026-09-22T23:22:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.385,"ppo_clipped_percent":2.9},"interim_result":"Gen 7: 13 neural wins, 76 heuristic wins, 0 draws, 71 unresolved (14.6%).","identity":{"code_revision":"git:42d481a4de4a756674c87a605534b7c57f5697e3","model_or_checkpoint":"artifact:small-selfplay-v5-balanced-g7"}},
+          {"cycle_id":"eval-g8","started_at":"2026-09-22T23:22:00Z","ended_at":"2026-09-22T23:22:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.506,"ppo_clipped_percent":3.4},"interim_result":"Gen 8: 17 neural wins, 76 heuristic wins, 0 draws, 67 unresolved (18.3%).","identity":{"code_revision":"git:42d481a4de4a756674c87a605534b7c57f5697e3","model_or_checkpoint":"artifact:small-selfplay-v5-balanced-g8"}},
+          {"cycle_id":"eval-g9","started_at":"2026-09-22T23:22:00Z","ended_at":"2026-09-22T23:22:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.483,"ppo_clipped_percent":6.3},"interim_result":"Gen 9: 16 neural wins, 76 heuristic wins, 0 draws, 68 unresolved (17.4%).","identity":{"code_revision":"git:42d481a4de4a756674c87a605534b7c57f5697e3","model_or_checkpoint":"artifact:small-selfplay-v5-balanced-g9"}},
+          {"cycle_id":"eval-g10","started_at":"2026-09-22T23:22:00Z","ended_at":"2026-09-22T23:22:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.45,"ppo_clipped_percent":6.0},"interim_result":"Gen 10: 16 neural wins, 76 heuristic wins, 0 draws, 68 unresolved (17.4%).","identity":{"code_revision":"git:42d481a4de4a756674c87a605534b7c57f5697e3","model_or_checkpoint":"artifact:small-selfplay-v5-balanced-g10"}}
+        ],
+        "training_source_ids": []
+      },
+      "data_sources": [
+        {"source_id":"actions-run-35765823247","role":"familiar_evaluation","reference":"github-actions:run:35765823247","evidence_quality":"reproducible_raw_output"},
+        {"source_id":"actions-run-35797109198","role":"familiar_evaluation","reference":"github-actions:run:35797109198","evidence_quality":"reproducible_raw_output"}
+      ],
+      "raw_evidence": [
+        {"reference":"https://github.com/Sanghvimanav/godot-hex-strategy-game/actions/runs/35765823247","description":"Completed V5 balanced LR 1e-3 Action: generations 0-5 learning-curve summary and 60 retained artifacts; learning-curve artifact sha256:67a81f894424681697cad437fc26da1dd3e4e522d100f55ac678d2bca4d4cf1f."},
+        {"reference":"https://github.com/Sanghvimanav/godot-hex-strategy-game/actions/runs/35797109198","description":"Completed V5 balanced LR 1e-3 continuation: generations 6-10 learning-curve summary and 56 retained artifacts; learning-curve artifact sha256:79f18a25071cd961cedcee14ca12b2efe3dd1b442b33b7e48f38ce81f2271b31."}
+      ],
+      "authorship": {"hypothesis":"agent","interpretation":"agent","next_decision":"agent"},
+      "evidence_quality": "reproducible_raw_output",
+      "promotion_gate": {
+        "gate_version":"phase-1-micro-arena-v1",
+        "state":"diagnostic_only",
+        "snapshot":{"fixture":"Micro Arena","minimum_resolved_game_rate":0.5,"minimum_challenger_resolved_win_rate":0.75,"historic_context":"The V5 Small Arena benchmark is retained as a diagnostic learning curve and is not a current Promotion fixture."},
+        "eligibility_assessment": {
+          "eligible":false,
+          "checks":[
+            {"check_id":"promotion_fixture","passed":false,"detail":"The historical V5 Small Arena benchmark is not the current Micro Arena promotion fixture."},
+            {"check_id":"frozen_promotion_lineage","passed":false,"detail":"The historical Action summaries do not retain the current Promotion gate's complete rules, checkpoint, and decision-budget lineage."}
+          ],
+          "outcome_checks":[{"check_id":"challenger_strength","passed":false,"detail":"The best recorded decisive neural win rate was 18.3%, below the current 75% threshold."}],
+          "blocking_reasons":["The historical V5 Small Arena benchmark is not the current Micro Arena promotion fixture.","The historical Action summaries do not retain the current Promotion gate's complete rules, checkpoint, and decision-budget lineage."]
+        }
+      },
+      "measurements": [
+        {"measurement_id":"small-arena-v5-lr1e-3-g0","recorded_at":"2026-09-22T18:14:00Z","raw_metrics":{"game_accounting":{"challenger_wins":16,"handwritten_wins":79,"terminal_draws":0,"unresolved_games":65,"resolved_games":95},"decisive_challenger_win_rate":0.168,"source_reference":"github-actions:run:35765823247"}},
+        {"measurement_id":"small-arena-v5-lr1e-3-g1","recorded_at":"2026-09-22T18:14:00Z","raw_metrics":{"game_accounting":{"challenger_wins":15,"handwritten_wins":80,"terminal_draws":0,"unresolved_games":65,"resolved_games":95},"decisive_challenger_win_rate":0.158,"entropy":1.442,"ppo_clipped_percent":23.2,"source_reference":"github-actions:run:35765823247"}},
+        {"measurement_id":"small-arena-v5-lr1e-3-g2","recorded_at":"2026-09-22T18:14:00Z","raw_metrics":{"game_accounting":{"challenger_wins":10,"handwritten_wins":76,"terminal_draws":0,"unresolved_games":74,"resolved_games":86},"decisive_challenger_win_rate":0.116,"entropy":1.427,"ppo_clipped_percent":7.3,"source_reference":"github-actions:run:35765823247"}},
+        {"measurement_id":"small-arena-v5-lr1e-3-g3","recorded_at":"2026-09-22T18:14:00Z","raw_metrics":{"game_accounting":{"challenger_wins":15,"handwritten_wins":78,"terminal_draws":0,"unresolved_games":67,"resolved_games":93},"decisive_challenger_win_rate":0.161,"entropy":1.412,"ppo_clipped_percent":4.4,"source_reference":"github-actions:run:35765823247"}},
+        {"measurement_id":"small-arena-v5-lr1e-3-g4","recorded_at":"2026-09-22T18:14:00Z","raw_metrics":{"game_accounting":{"challenger_wins":15,"handwritten_wins":78,"terminal_draws":0,"unresolved_games":67,"resolved_games":93},"decisive_challenger_win_rate":0.161,"entropy":1.373,"ppo_clipped_percent":4.2,"source_reference":"github-actions:run:35765823247"}},
+        {"measurement_id":"small-arena-v5-lr1e-3-g5","recorded_at":"2026-09-22T18:14:00Z","raw_metrics":{"game_accounting":{"challenger_wins":16,"handwritten_wins":77,"terminal_draws":0,"unresolved_games":67,"resolved_games":93},"decisive_challenger_win_rate":0.172,"entropy":1.365,"ppo_clipped_percent":3.2,"source_reference":"github-actions:run:35765823247"}},
+        {"measurement_id":"small-arena-v5-lr1e-3-g6","recorded_at":"2026-09-22T23:22:00Z","raw_metrics":{"game_accounting":{"challenger_wins":16,"handwritten_wins":77,"terminal_draws":0,"unresolved_games":67,"resolved_games":93},"decisive_challenger_win_rate":0.172,"entropy":1.373,"ppo_clipped_percent":3.2,"source_reference":"github-actions:run:35797109198"}},
+        {"measurement_id":"small-arena-v5-lr1e-3-g7","recorded_at":"2026-09-22T23:22:00Z","raw_metrics":{"game_accounting":{"challenger_wins":13,"handwritten_wins":76,"terminal_draws":0,"unresolved_games":71,"resolved_games":89},"decisive_challenger_win_rate":0.146,"entropy":1.385,"ppo_clipped_percent":2.9,"source_reference":"github-actions:run:35797109198"}},
+        {"measurement_id":"small-arena-v5-lr1e-3-g8","recorded_at":"2026-09-22T23:22:00Z","raw_metrics":{"game_accounting":{"challenger_wins":17,"handwritten_wins":76,"terminal_draws":0,"unresolved_games":67,"resolved_games":93},"decisive_challenger_win_rate":0.183,"entropy":1.506,"ppo_clipped_percent":3.4,"source_reference":"github-actions:run:35797109198"}},
+        {"measurement_id":"small-arena-v5-lr1e-3-g9","recorded_at":"2026-09-22T23:22:00Z","raw_metrics":{"game_accounting":{"challenger_wins":16,"handwritten_wins":76,"terminal_draws":0,"unresolved_games":68,"resolved_games":92},"decisive_challenger_win_rate":0.174,"entropy":1.483,"ppo_clipped_percent":6.3,"source_reference":"github-actions:run:35797109198"}},
+        {"measurement_id":"small-arena-v5-lr1e-3-g10","recorded_at":"2026-09-22T23:22:00Z","raw_metrics":{"game_accounting":{"challenger_wins":16,"handwritten_wins":76,"terminal_draws":0,"unresolved_games":68,"resolved_games":92},"decisive_challenger_win_rate":0.174,"entropy":1.45,"ppo_clipped_percent":6.0,"source_reference":"github-actions:run:35797109198"}}
+      ],
+      "interpretation": "Across generations 0-10, the 1e-3 trial never materially improved on the frozen handwritten heuristic. Its best point was generation 8 at 17 wins to 76 losses among 93 decisive games (18.3%); the final generation was 16-76 with 68 unresolved. This is useful negative diagnostic evidence, not promotion evidence.",
+      "strongest_result": "Generation 8 had the strongest recorded result: 17 neural wins, 76 handwritten wins, 0 draws, and 67 unresolved games (18.3% decisive neural win rate) on the fixed 160-game benchmark. Direct Action output and artifact digests remain available.",
+      "next_decision": "Do not continue this configuration based on Small-Arena score alone. Diagnose policy targets/candidate coverage and use a fresh, fully lineaged Micro Arena evaluation for any promotion claim.",
+      "amendments": []
+    },
+    {
+      "record_schema_version": 1,
+      "experiment_id": "exp-historical-small-arena-v5-lr3e-3-2026-09",
+      "created_at": "2026-09-24T00:00:00Z",
+      "status": "completed",
+      "hypothesis": "The 3e-3 policy learning-rate variant will improve the balanced Small-Arena neural policy's greedy performance against the same frozen handwritten heuristic. Limitation: this is a historical compact-suite diagnostic, not a current Promotion fixture.",
+      "controlled_change": "Relative to the paired V5 1e-3 trial, policy learning rate was increased to 3e-3; the Small-Arena training distribution and fixed 160-game handwritten benchmark were otherwise held as reported by the Action summary.",
+      "frozen_conditions": {
+        "code_revision": "git:fe7f10eb1e1938de7d32b7d9cf95dd2b6269de7f",
+        "rules_version": "not_recorded",
+        "fixture_or_seed_source": "Small Arena V5 balanced fixed 160-game greedy benchmark: radius 1, uniform 1-3 Marines versus 1-4 Zerglings, 10-turn cap",
+        "challenger": {"kind":"neural_policy","identifier":"small-arena-selfplay-v5-balanced-lr3e-3","model_or_checkpoint":"per-generation GitHub Actions checkpoint artifacts; exact checkpoint identity is artifact-scoped","configuration":"current checkpoint versus itself for training; greedy policy versus frozen handwritten heuristic for evaluation; policy_lr=3e-3"},
+        "handwritten_evaluator": {"identifier":"frozen-handwritten-heuristic","configuration":"fixed greedy benchmark opponent; detailed search configuration not recorded in the run summary"},
+        "execution": {"runner_type":"github_actions","hardware":"ubuntu-latest","worker_count":4,"decision_time_budget_ms":1,"availability_note":"decision_time_budget_ms is a schema placeholder; the historical Action summary does not expose the per-decision budget."}
+      },
+      "pipeline": {
+        "started_at":"2026-09-22T18:14:00Z","ended_at":"2026-09-22T19:04:36Z","candidate_pipeline_elapsed_seconds":0,"final_evaluation_elapsed_seconds":0,"total_experiment_elapsed_seconds":3036,"availability_note":"total_experiment_elapsed_seconds is the completed Action duration (50m36s). Per-generation and component timing is unavailable, so zero elapsed values are required-schema placeholders.",
+        "cycles":[
+          {"cycle_id":"eval-g0","started_at":"2026-09-22T18:14:00Z","ended_at":"2026-09-22T18:14:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"source":"Actions learning-curve summary","policy_lr":"3e-3"},"interim_result":"Gen 0: 16 neural wins, 79 heuristic wins, 0 draws, 65 unresolved (16.8%).","identity":{"code_revision":"git:fe7f10eb1e1938de7d32b7d9cf95dd2b6269de7f","model_or_checkpoint":"not_recorded"}},
+          {"cycle_id":"eval-g1","started_at":"2026-09-22T18:14:00Z","ended_at":"2026-09-22T18:14:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.419,"ppo_clipped_percent":19.8},"interim_result":"Gen 1: 15 neural wins, 78 heuristic wins, 0 draws, 67 unresolved (16.1%).","identity":{"code_revision":"git:fe7f10eb1e1938de7d32b7d9cf95dd2b6269de7f","model_or_checkpoint":"not_recorded"}},
+          {"cycle_id":"eval-g2","started_at":"2026-09-22T18:14:00Z","ended_at":"2026-09-22T18:14:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.429,"ppo_clipped_percent":3.5},"interim_result":"Gen 2: 16 neural wins, 77 heuristic wins, 0 draws, 67 unresolved (17.2%).","identity":{"code_revision":"git:fe7f10eb1e1938de7d32b7d9cf95dd2b6269de7f","model_or_checkpoint":"not_recorded"}},
+          {"cycle_id":"eval-g3","started_at":"2026-09-22T18:14:00Z","ended_at":"2026-09-22T18:14:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.422,"ppo_clipped_percent":3.0},"interim_result":"Gen 3: 11 neural wins, 76 heuristic wins, 0 draws, 73 unresolved (12.6%).","identity":{"code_revision":"git:fe7f10eb1e1938de7d32b7d9cf95dd2b6269de7f","model_or_checkpoint":"not_recorded"}},
+          {"cycle_id":"eval-g4","started_at":"2026-09-22T18:14:00Z","ended_at":"2026-09-22T18:14:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.403,"ppo_clipped_percent":3.1},"interim_result":"Gen 4: 9 neural wins, 76 heuristic wins, 0 draws, 75 unresolved (10.6%).","identity":{"code_revision":"git:fe7f10eb1e1938de7d32b7d9cf95dd2b6269de7f","model_or_checkpoint":"not_recorded"}},
+          {"cycle_id":"eval-g5","started_at":"2026-09-22T18:14:00Z","ended_at":"2026-09-22T18:14:00Z","data_volume":{"games":160,"evaluation_shards":4},"elapsed_seconds":0,"diagnostics":{"entropy":1.423,"ppo_clipped_percent":2.4},"interim_result":"Gen 5: 14 neural wins, 76 heuristic wins, 0 draws, 70 unresolved (15.6%).","identity":{"code_revision":"git:fe7f10eb1e1938de7d32b7d9cf95dd2b6269de7f","model_or_checkpoint":"artifact:small-selfplay-v5-balanced-g5"}}
+        ],"training_source_ids":[]
+      },
+      "data_sources":[{"source_id":"actions-run-35765827880","role":"familiar_evaluation","reference":"github-actions:run:35765827880","evidence_quality":"reproducible_raw_output"}],
+      "raw_evidence":[{"reference":"https://github.com/Sanghvimanav/godot-hex-strategy-game/actions/runs/35765827880","description":"Completed V5 balanced LR 3e-3 Action: generations 0-5 learning-curve summary and 60 retained artifacts; learning-curve artifact sha256:99567a065150199e7bb1832dc3074a0292c2245458c53e48145aa12ebfea7f8e."}],
+      "authorship":{"hypothesis":"agent","interpretation":"agent","next_decision":"agent"},"evidence_quality":"reproducible_raw_output",
+      "promotion_gate":{"gate_version":"phase-1-micro-arena-v1","state":"diagnostic_only","snapshot":{"fixture":"Micro Arena","minimum_resolved_game_rate":0.5,"minimum_challenger_resolved_win_rate":0.75,"historic_context":"The V5 Small Arena benchmark is retained as a diagnostic learning curve and is not a current Promotion fixture."},"eligibility_assessment":{"eligible":false,"checks":[{"check_id":"promotion_fixture","passed":false,"detail":"The historical V5 Small Arena benchmark is not the current Micro Arena promotion fixture."},{"check_id":"frozen_promotion_lineage","passed":false,"detail":"The historical Action summary does not retain the current Promotion gate's complete rules, checkpoint, and decision-budget lineage."}],"outcome_checks":[{"check_id":"challenger_strength","passed":false,"detail":"The best recorded decisive neural win rate was 17.2%, below the current 75% threshold."}],"blocking_reasons":["The historical V5 Small Arena benchmark is not the current Micro Arena promotion fixture.","The historical Action summary does not retain the current Promotion gate's complete rules, checkpoint, and decision-budget lineage."]}},
+      "measurements":[
+        {"measurement_id":"small-arena-v5-lr3e-3-g0","recorded_at":"2026-09-22T18:14:00Z","raw_metrics":{"game_accounting":{"challenger_wins":16,"handwritten_wins":79,"terminal_draws":0,"unresolved_games":65,"resolved_games":95},"decisive_challenger_win_rate":0.168,"source_reference":"github-actions:run:35765827880"}},
+        {"measurement_id":"small-arena-v5-lr3e-3-g1","recorded_at":"2026-09-22T18:14:00Z","raw_metrics":{"game_accounting":{"challenger_wins":15,"handwritten_wins":78,"terminal_draws":0,"unresolved_games":67,"resolved_games":93},"decisive_challenger_win_rate":0.161,"entropy":1.419,"ppo_clipped_percent":19.8,"source_reference":"github-actions:run:35765827880"}},
+        {"measurement_id":"small-arena-v5-lr3e-3-g2","recorded_at":"2026-09-22T18:14:00Z","raw_metrics":{"game_accounting":{"challenger_wins":16,"handwritten_wins":77,"terminal_draws":0,"unresolved_games":67,"resolved_games":93},"decisive_challenger_win_rate":0.172,"entropy":1.429,"ppo_clipped_percent":3.5,"source_reference":"github-actions:run:35765827880"}},
+        {"measurement_id":"small-arena-v5-lr3e-3-g3","recorded_at":"2026-09-22T18:14:00Z","raw_metrics":{"game_accounting":{"challenger_wins":11,"handwritten_wins":76,"terminal_draws":0,"unresolved_games":73,"resolved_games":87},"decisive_challenger_win_rate":0.126,"entropy":1.422,"ppo_clipped_percent":3.0,"source_reference":"github-actions:run:35765827880"}},
+        {"measurement_id":"small-arena-v5-lr3e-3-g4","recorded_at":"2026-09-22T18:14:00Z","raw_metrics":{"game_accounting":{"challenger_wins":9,"handwritten_wins":76,"terminal_draws":0,"unresolved_games":75,"resolved_games":85},"decisive_challenger_win_rate":0.106,"entropy":1.403,"ppo_clipped_percent":3.1,"source_reference":"github-actions:run:35765827880"}},
+        {"measurement_id":"small-arena-v5-lr3e-3-g5","recorded_at":"2026-09-22T18:14:00Z","raw_metrics":{"game_accounting":{"challenger_wins":14,"handwritten_wins":76,"terminal_draws":0,"unresolved_games":70,"resolved_games":90},"decisive_challenger_win_rate":0.156,"entropy":1.423,"ppo_clipped_percent":2.4,"source_reference":"github-actions:run:35765827880"}}
+      ],
+      "interpretation":"The higher learning rate did not improve the compact benchmark. It matched the 1e-3 path's best rate only at generation 2 (17.2%) and then declined to 10.6% by generation 4 before recovering to 15.6% at generation 5. This is useful negative diagnostic evidence, not promotion evidence.",
+      "strongest_result":"Generation 2 had the strongest recorded result: 16 neural wins, 77 handwritten wins, 0 draws, and 67 unresolved games (17.2% decisive neural win rate) on the fixed 160-game benchmark. Direct Action output and artifact digests remain available.",
+      "next_decision":"Reject 3e-3 as a strength-improving change for this historical Small-Arena configuration. Investigate policy targets/candidate coverage before another learning-rate sweep, and use a fresh fully lineaged Micro Arena for promotion claims.",
+      "amendments":[]
+    }
+  ]
+}

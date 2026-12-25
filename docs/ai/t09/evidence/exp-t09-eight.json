@@ -1,0 +1,95 @@
+{
+  "digests_sha256": {
+    "exp-t09-eight/godot.log": "b5e222499597796b3fd0b0726081edd834c1a25c6d0fd4b06e5b792452189940",
+    "exp-t09-eight/manifest.json": "66438dd5a02026c42e01fba4f5cc9c8888c8bfd0ff0baab32615038053837746",
+    "exp-t09-eight/plan.json": "6f2d946fa8de1bdd8e5e2d8e1d64edc49d58ecfbf42a23b86e52ea25a97ab074",
+    "exp-t09-eight/traces.jsonl": "9c63320ebec65cf303da73449bb72f7c77485479617af1e493efa9c1b0804299",
+    "records/exp-t09-eight.json": "6bac20cefe9ec6572d56f4dca3d9a716a846026a031165a4d68f25cf991f3551"
+  },
+  "evidence_manifest_schema_version": 1,
+  "experiment_id": "exp-t09-eight",
+  "frozen_provenance": {
+    "challenger": {
+      "configuration": "{\"name\": \"eight\", \"own\": 4, \"replies\": 8}",
+      "identifier": "eight",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "code_revision": "git:ff7cc3d940dcc59c28c4c3699602c1bc00631124",
+    "execution": {
+      "decision_time_budget_ms": 5000,
+      "hardware": "macOS-26.7.3-arm64-arm-64bit",
+      "runner_type": "local CPU",
+      "timing": "observed target only, fixed work",
+      "worker_count": 1
+    },
+    "fixture_or_seed_source": "compact-v4-620000-620001-620002-620003-620004-620005-620006-620007",
+    "handwritten_evaluator": {
+      "configuration": "{\"name\": \"balanced\", \"own\": 4, \"replies\": 4}",
+      "identifier": "balanced",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "plan": {
+      "challenger": {
+        "name": "eight",
+        "own": 4,
+        "replies": 8
+      },
+      "champion": {
+        "name": "balanced",
+        "own": 4,
+        "replies": 4
+      },
+      "experiment_id": "exp-t09-eight",
+      "game_cap": 16,
+      "hypothesis": "Changing live reply coverage improves paired terminal outcomes relative to Balanced self-play. Wider beams may change own plans and increase work.",
+      "incremental_usd": 0,
+      "seconds_cap": 900,
+      "seeds": [
+        620000,
+        620001,
+        620002,
+        620003,
+        620004,
+        620005,
+        620006,
+        620007
+      ]
+    },
+    "rules_version": "ff7cc3d940dcc59c28c4c3699602c1bc00631124"
+  },
+  "immutable": true,
+  "normalized_metrics": {
+    "challenger": {
+      "decisions": 97,
+      "identifier": "eight",
+      "p50_ms": 42.814,
+      "p95_ms": 104.428,
+      "simulations": 1758,
+      "target_misses": 0
+    },
+    "champion": {
+      "decisions": 97,
+      "identifier": "balanced",
+      "p50_ms": 31.557,
+      "p95_ms": 61.063,
+      "simulations": 968,
+      "target_misses": 0
+    },
+    "counts": {
+      "challenger": 6,
+      "champion": 5,
+      "draw": 5,
+      "failed": 0,
+      "unresolved": 0
+    },
+    "incremental_usd": 0,
+    "usd_per_game": 0
+  },
+  "source_run": {
+    "engine": "Godot Engine v4.6.stable.official.89cea1439 - https://godotengine.org",
+    "local_catalog": "arena-evidence/v1.2/115",
+    "record": "records/exp-t09-eight.json"
+  }
+}

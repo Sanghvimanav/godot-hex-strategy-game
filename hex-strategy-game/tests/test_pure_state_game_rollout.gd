@@ -6,6 +6,7 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 static func run_all(tests: Node) -> bool:
 	var ok := true
+	ok = _test_rollout_seats(tests) and ok
 	ok = _test_rollout_reaches_terminal_collapse_without_mutation(tests) and ok
 	ok = _test_rollout_reports_turn_limit_deterministically(tests) and ok
 	ok = _test_non_progress_streak_is_recorded(tests) and ok
@@ -27,8 +28,8 @@ static func _test_rollout_reaches_terminal_collapse_without_mutation(tests: Node
 	if str(result.get("status", "")) != "terminal":
 		tests._fail("collapse rollout should terminate, got %s" % result.get("status", ""))
 		return false
-	if str(result.get("winner", "")) != "zerg":
-		tests._fail("collapse rollout should produce Zerg winner, got %s" % result.get("winner", ""))
+	if result.get("draw") != false or str(result.get("winner", "")) != "zerg":
+		tests._fail("collapse rollout should produce Zerg winner and draw=false")
 		return false
 	if int(result.get("turns_played", 0)) != 1:
 		tests._fail("collapse should finish in one simulated game turn")
@@ -259,3 +260,24 @@ static func _make_unit(unit_id: int, def_path: String, cell: Vector2i) -> Dictio
 		"effects": [],
 		"is_active": true,
 	}
+
+
+static func _test_rollout_seats(tests: Node) -> bool:
+	var world := _distant_scout_vs_zergling_state()
+	world.command_hexes = {"terran": [5, 0], "zerg": [-5, 0]}
+	world.groups[0].resources = {"minerals": 15}
+	world.groups[1].resources = {"minerals": 4}
+	var settings := GameplayAI.handwritten_settings(4, 2, 4, 2)
+	var game := PureStateGameRollout.play_game_with_settings(world, "terran", "zerg", settings, settings, 1, true)
+	if not game.valid or game.final_alive_counts != {"terran": 1, "zerg": 1} or game.history[0].state_before != world:
+		tests._fail("Rollout must keep the authoritative board and resolve both seats")
+		return false
+	for side in ["terran", "zerg"]:
+		var enemy := "zerg" if side == "terran" else "terran"
+		var expected := GameplayAI.new().plan_turn(world, "fixture", 1, side, enemy, settings)
+		var turn: Dictionary = game.history[0]
+		if turn[side + "_actions"] != expected.actions or turn[side + "_worst_case_score"] != expected.diagnostics.best_worst_case_score:
+			tests._fail("Arena must plan from the same observations as the live %s seat" % side)
+			return false
+	tests._pass("Arena seats plan independently before authoritative resolution")
+	return true

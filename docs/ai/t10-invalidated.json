@@ -1,0 +1,339 @@
+{
+  "experiment_id": "t10-selective",
+  "status": "invalidated",
+  "plan": "t10-plan.json",
+  "code_and_rules": "338963a2c68ff7b6af1370a1dead0f5b4df6bb4f",
+  "engine": "4.6.stable.official.89cea1439",
+  "host": "local macOS 26.7.3 arm64, one process",
+  "elapsed_seconds": 1.1515,
+  "incremental_usd": 0,
+  "verdict": "Excluded. Eight replay turns exceeded the four-turn limit. See t10-repeat-plan.json.",
+  "replays": [
+    {
+      "decisions": {
+        "terran": {
+          "complete_rows": 1,
+          "depth": {},
+          "late": false,
+          "simulations": 11,
+          "us": 5121,
+          "worst_draw": false,
+          "worst_score": 150.0,
+          "worst_terminal": 0.0
+        },
+        "zerg": {
+          "complete_rows": 1,
+          "depth": {},
+          "late": false,
+          "simulations": 11,
+          "us": 5329,
+          "worst_draw": false,
+          "worst_score": -150.0,
+          "worst_terminal": 0.0
+        }
+      },
+      "fixture": "forced",
+      "outcome": {
+        "termination_reason": "elimination",
+        "winner": "terran"
+      },
+      "selective": false,
+      "turns": [
+        {
+          "terran": [
+            {
+              "action_key": "attack_spire",
+              "end_point": [
+                -1,
+                0
+              ],
+              "path": [],
+              "unit_id": 2
+            }
+          ],
+          "zerg": [
+            {
+              "action_key": "attack_spire",
+              "end_point": [
+                1,
+                0
+              ],
+              "path": [],
+              "unit_id": 1
+            }
+          ]
+        },
+        {
+          "terran": [
+            {
+              "action_key": "attack_spire",
+              "end_point": [
+                -1,
+                0
+              ],
+              "path": [],
+              "unit_id": 2
+            }
+          ],
+          "zerg": [
+            {
+              "action_key": "attack_spire",
+              "end_point": [
+                1,
+                0
+              ],
+              "path": [],
+              "unit_id": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "decisions": {
+        "terran": {
+          "complete_rows": 1,
+          "depth": {
+            "budget_skips": 0,
+            "capture": 0,
+            "continued": 4,
+            "fits": true,
+            "lethal": 4
+          },
+          "late": false,
+          "simulations": 11,
+          "us": 16650,
+          "worst_draw": false,
+          "worst_score": 650.0,
+          "worst_terminal": 0.0
+        },
+        "zerg": {
+          "complete_rows": 4,
+          "depth": {
+            "budget_skips": 0,
+            "capture": 0,
+            "continued": 4,
+            "fits": true,
+            "lethal": 4
+          },
+          "late": false,
+          "simulations": 20,
+          "us": 33291,
+          "worst_draw": false,
+          "worst_score": -100650.0,
+          "worst_terminal": -100000.0
+        }
+      },
+      "fixture": "forced",
+      "outcome": {
+        "termination_reason": "elimination",
+        "winner": "terran"
+      },
+      "selective": true,
+      "turns": [
+        {
+          "terran": [
+            {
+              "action_key": "attack_spire",
+              "end_point": [
+                -1,
+                0
+              ],
+              "path": [],
+              "unit_id": 2
+            }
+          ],
+          "zerg": [
+            {
+              "action_key": "attack_spire",
+              "end_point": [
+                1,
+                0
+              ],
+              "path": [],
+              "unit_id": 1
+            }
+          ]
+        },
+        {
+          "terran": [
+            {
+              "action_key": "attack_spire",
+              "end_point": [
+                -1,
+                0
+              ],
+              "path": [],
+              "unit_id": 2
+            }
+          ],
+          "zerg": [
+            {
+              "action_key": "attack_spire",
+              "end_point": [
+                1,
+                0
+              ],
+              "path": [],
+              "unit_id": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "decisions": {
+        "terran": {
+          "complete_rows": 2,
+          "depth": {},
+          "late": false,
+          "simulations": 20,
+          "us": 8199,
+          "worst_draw": false,
+          "worst_score": 0.0,
+          "worst_terminal": 0.0
+        },
+        "zerg": {
+          "complete_rows": 2,
+          "depth": {},
+          "late": false,
+          "simulations": 20,
+          "us": 8353,
+          "worst_draw": false,
+          "worst_score": 0.0,
+          "worst_terminal": 0.0
+        }
+      },
+      "fixture": "race",
+      "outcome": {
+        "draw": true,
+        "termination_reason": "simultaneous_command_hex_capture",
+        "winner": ""
+      },
+      "selective": false,
+      "turns": [
+        {
+          "terran": [
+            {
+              "action_key": "move_short",
+              "end_point": [
+                2,
+                0
+              ],
+              "path": [
+                [
+                  2,
+                  0
+                ]
+              ],
+              "unit_id": 2
+            }
+          ],
+          "zerg": [
+            {
+              "action_key": "move_short",
+              "end_point": [
+                -2,
+                0
+              ],
+              "path": [
+                [
+                  -2,
+                  0
+                ]
+              ],
+              "unit_id": 1
+            }
+          ]
+        },
+        {
+          "terran": [],
+          "zerg": []
+        }
+      ]
+    },
+    {
+      "decisions": {
+        "terran": {
+          "complete_rows": 2,
+          "depth": {
+            "budget_skips": 0,
+            "capture": 7,
+            "continued": 7,
+            "fits": true,
+            "lethal": 0
+          },
+          "late": false,
+          "simulations": 19,
+          "us": 19866,
+          "worst_draw": true,
+          "worst_score": 0.0,
+          "worst_terminal": 0.0
+        },
+        "zerg": {
+          "complete_rows": 2,
+          "depth": {
+            "budget_skips": 0,
+            "capture": 7,
+            "continued": 7,
+            "fits": true,
+            "lethal": 0
+          },
+          "late": false,
+          "simulations": 19,
+          "us": 19809,
+          "worst_draw": true,
+          "worst_score": 0.0,
+          "worst_terminal": 0.0
+        }
+      },
+      "fixture": "race",
+      "outcome": {
+        "draw": true,
+        "termination_reason": "simultaneous_command_hex_capture",
+        "winner": ""
+      },
+      "selective": true,
+      "turns": [
+        {
+          "terran": [
+            {
+              "action_key": "move_short",
+              "end_point": [
+                2,
+                0
+              ],
+              "path": [
+                [
+                  2,
+                  0
+                ]
+              ],
+              "unit_id": 2
+            }
+          ],
+          "zerg": [
+            {
+              "action_key": "move_short",
+              "end_point": [
+                -2,
+                0
+              ],
+              "path": [
+                [
+                  -2,
+                  0
+                ]
+              ],
+              "unit_id": 1
+            }
+          ]
+        },
+        {
+          "terran": [],
+          "zerg": []
+        }
+      ]
+    }
+  ]
+}

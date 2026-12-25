@@ -10,6 +10,8 @@ var _seed_option: OptionButton
 var _side_option: OptionButton
 var _variant_option: OptionButton
 var _profile_option: OptionButton
+const LocalOpponent = preload("res://src/battle/ai/local_opponent.gd")
+var _budget_option: OptionButton
 var _detail_label: Label
 
 
@@ -47,7 +49,7 @@ func _build_ui() -> void:
 	title.add_theme_font_size_override("font_size", 30)
 	vbox.add_child(title)
 	var intro := Label.new()
-	intro.text = "Play one side of the real AI Arena against Handwritten search, Neural-guided search, or the existing LLM planner. Every opponent starts from the same hidden pre-turn state, so it cannot react to choices you have already made."
+	intro.text = "Choose an opponent. Both sides plan simultaneously. Selective preview runs locally without an API key or neural checkpoint."
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(intro)
@@ -75,6 +77,8 @@ func _build_ui() -> void:
 	_variant_option.set_item_metadata(1, ArenaPlaytestScenario.AI_VARIANT_NEURAL)
 	_variant_option.add_item("LLM")
 	_variant_option.set_item_metadata(2, ArenaPlaytestScenario.AI_VARIANT_LLM)
+	_variant_option.add_item(LocalOpponent.PREVIEW_LABEL)
+	_variant_option.set_item_metadata(3, ArenaPlaytestScenario.AI_VARIANT_PREVIEW)
 	_variant_option.select(0)
 	_variant_option.item_selected.connect(func(_idx: int) -> void: _refresh_details())
 
@@ -84,6 +88,9 @@ func _build_ui() -> void:
 		_profile_option.set_item_metadata(_profile_option.item_count - 1, profile)
 	_profile_option.select(0)
 	_profile_option.item_selected.connect(func(_idx: int) -> void: _refresh_details())
+
+	_budget_option = _add_labeled_option(vbox, "Preview difficulty")
+	LocalOpponent.populate_budget(_budget_option)
 
 	_detail_label = Label.new()
 	_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -117,12 +124,15 @@ func _build_ui() -> void:
 
 
 func _add_labeled_option(parent: VBoxContainer, label_text: String) -> OptionButton:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
 	var label := Label.new()
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.text = label_text
-	parent.add_child(label)
+	row.add_child(label)
 	var option := OptionButton.new()
 	option.custom_minimum_size.y = 42
-	parent.add_child(option)
+	row.add_child(option)
 	return option
 
 
@@ -144,11 +154,15 @@ func _refresh_details() -> void:
 		profile = str(_profile_option.get_item_metadata(_profile_option.selected))
 	var variant := _selected_variant()
 	if _profile_option != null:
-		_profile_option.disabled = variant == ArenaPlaytestScenario.AI_VARIANT_LLM
+		_profile_option.disabled = variant in [ArenaPlaytestScenario.AI_VARIANT_LLM, ArenaPlaytestScenario.AI_VARIANT_PREVIEW]
+		_profile_option.get_parent().visible = variant != ArenaPlaytestScenario.AI_VARIANT_PREVIEW
+		_budget_option.get_parent().visible = variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW
 	var max_turns := int(PureStateArenaSuite.FAMILY_MAX_TURNS.get(str(metadata.get("base_scenario_id", "")), 10)) + PureStateArenaSuite.ARENA_TURN_ALLOWANCE
 	var opponent_detail := "Handwritten GameplayAI • %s search" % profile
 	var readiness := ""
-	if variant == ArenaPlaytestScenario.AI_VARIANT_NEURAL:
+	if variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+		opponent_detail = "Selective preview • handwritten Balanced with selective second turns"
+	elif variant == ArenaPlaytestScenario.AI_VARIANT_NEURAL:
 		opponent_detail = "Neural-guided GameplayAI • %s search" % profile
 		if not FileAccess.file_exists(PureStateNeuralEvaluator.DEFAULT_CHECKPOINT_PATH):
 			readiness = "\nNeural checkpoint missing: %s" % PureStateNeuralEvaluator.DEFAULT_CHECKPOINT_PATH
@@ -193,7 +207,8 @@ func _on_start_pressed() -> void:
 		PureStateArenaSuite.DEFAULT_MAP_PROFILE,
 		ArenaPlaytestScenario.DEFAULT_PRESET,
 		variant,
-		PureStateNeuralEvaluator.DEFAULT_CHECKPOINT_PATH
+		PureStateNeuralEvaluator.DEFAULT_CHECKPOINT_PATH,
+		_budget_option.get_selected_id()
 	)
 	if scenario.is_empty():
 		_detail_label.text = "Could not build that Arena scenario."

@@ -1,0 +1,98 @@
+{
+  "digests_sha256": {
+    "exp-t09-distinct/godot.log": "dec8c011fd2074740d9817a0fab3f5bd8efada9d628b7b3d307ef0ccb8267c3d",
+    "exp-t09-distinct/manifest.json": "65cef471450174755093d8910a3b95a2855ef31fc2fe87773044b7ae9f754ffa",
+    "exp-t09-distinct/plan.json": "8605af99bb0ef690941793d10eef8180f78277c3a1cb5f5755763e080cbe354d",
+    "exp-t09-distinct/traces.jsonl": "ab3f03e98e90c9258749af935ab82eb5bfb37940856e56d5c88582258f0a0116",
+    "records/exp-t09-distinct.json": "18b1eb203911d2aa907f12a61e2ec885f04ec736a37ee65e960bd391d93cd465"
+  },
+  "evidence_manifest_schema_version": 1,
+  "experiment_id": "exp-t09-distinct",
+  "frozen_provenance": {
+    "challenger": {
+      "configuration": "{\"flags\": {\"distinct_threats\": true}, \"name\": \"distinct\", \"own\": 4, \"replies\": 4}",
+      "identifier": "distinct",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "code_revision": "git:ff7cc3d940dcc59c28c4c3699602c1bc00631124",
+    "execution": {
+      "decision_time_budget_ms": 5000,
+      "hardware": "macOS-26.7.3-arm64-arm-64bit",
+      "runner_type": "local CPU",
+      "timing": "observed target only, fixed work",
+      "worker_count": 1
+    },
+    "fixture_or_seed_source": "compact-v4-620000-620001-620002-620003-620004-620005-620006-620007",
+    "handwritten_evaluator": {
+      "configuration": "{\"name\": \"balanced\", \"own\": 4, \"replies\": 4}",
+      "identifier": "balanced",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "plan": {
+      "challenger": {
+        "flags": {
+          "distinct_threats": true
+        },
+        "name": "distinct",
+        "own": 4,
+        "replies": 4
+      },
+      "champion": {
+        "name": "balanced",
+        "own": 4,
+        "replies": 4
+      },
+      "experiment_id": "exp-t09-distinct",
+      "game_cap": 16,
+      "hypothesis": "Changing live reply coverage improves paired terminal outcomes relative to Balanced self-play. Wider beams may change own plans and increase work.",
+      "incremental_usd": 0,
+      "seconds_cap": 900,
+      "seeds": [
+        620000,
+        620001,
+        620002,
+        620003,
+        620004,
+        620005,
+        620006,
+        620007
+      ]
+    },
+    "rules_version": "ff7cc3d940dcc59c28c4c3699602c1bc00631124"
+  },
+  "immutable": true,
+  "normalized_metrics": {
+    "challenger": {
+      "decisions": 96,
+      "identifier": "distinct",
+      "p50_ms": 31.644,
+      "p95_ms": 61.331,
+      "simulations": 974,
+      "target_misses": 0
+    },
+    "champion": {
+      "decisions": 96,
+      "identifier": "balanced",
+      "p50_ms": 31.278,
+      "p95_ms": 61.12,
+      "simulations": 974,
+      "target_misses": 0
+    },
+    "counts": {
+      "challenger": 6,
+      "champion": 6,
+      "draw": 4,
+      "failed": 0,
+      "unresolved": 0
+    },
+    "incremental_usd": 0,
+    "usd_per_game": 0
+  },
+  "source_run": {
+    "engine": "Godot Engine v4.6.stable.official.89cea1439 - https://godotengine.org",
+    "local_catalog": "arena-evidence/v1.2/115",
+    "record": "records/exp-t09-distinct.json"
+  }
+}

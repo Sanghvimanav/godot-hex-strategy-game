@@ -31,6 +31,8 @@ var replay_turn_history: Array = []  # [{ turn: int, recording: Dictionary }]
 ## Every executed turn for the whole match (not capped); used for post-game LLM. Replay UI still uses replay_turn_history (last MAX_REPLAY_TURN_HISTORY).
 var match_full_turn_history: Array = []
 
+var offline_match: Node
+
 ## Phase 2 LLM: legal option tables for current planning phase (unit_id -> Array of {ac, is_move}).
 var _llm_option_tables: Dictionary = {}
 var _llm_http: HTTPRequest
@@ -85,10 +87,15 @@ func _on_action_key_selected(action_key: String) -> void:
 			selected_action_key = ""
 			EventBus.action_key_selected.emit("")
 
+func can_execute_turn() -> bool:
+	return (
+		battle_phase == BattlePhase.Phase.PLANNING and not _llm_batch_running
+		and (offline_match == null or offline_match.outcome.is_empty())
+		and _all_units_have_planned_action()
+	)
+
 func _on_execute_turn_requested() -> void:
-	if _llm_batch_running:
-		return
-	if battle_phase != BattlePhase.Phase.PLANNING or not _all_units_have_planned_action():
+	if not can_execute_turn():
 		return
 	if MultiplayerState.is_multiplayer:
 		_submit_actions_to_server()
@@ -260,6 +267,12 @@ func apply_scenario(scenario: Dictionary) -> void:
 		for child in group.get_children():
 			if child is Unit:
 				_ai_initial_enemy_count += 1
+	if scenario.get("offline_opponent", false):
+		# Scene group order is fixed even when the picker swaps player seats.
+		var uid := 1
+		for unit in get_all_units():
+			unit.set_meta("unit_id", uid)
+			uid += 1
 	_init_last_known_enemies()
 
 ## Build board from server game state (multiplayer). Sets unit_id on each unit for submit_actions.
@@ -367,13 +380,15 @@ func apply_server_state(state: Dictionary) -> void:
 		if tile_resources is Dictionary and not tile_resources.is_empty():
 			hex_map_for_resources.apply_tile_resource_state(tile_resources)
 	turn_number = int(state.get("turn", 1))
-	EventBus.turn_changed.emit(turn_number)
+	if offline_match == null or offline_match.outcome.is_empty():
+		EventBus.turn_changed.emit(turn_number)
 	_clear_all_planned_actions()
 	# Refresh fog from current unit positions (per-player vision in multiplayer).
 	var hex_map_node = get_parent().get_node_or_null("hex_map")
 	if hex_map_node and hex_map_node.has_method("refresh_fog"):
 		hex_map_node.refresh_fog()
-	_begin_planning()
+	if offline_match == null or offline_match.outcome.is_empty():
+		_begin_planning()
 
 func _submit_actions_to_server() -> void:
 	var actions: Array = []
@@ -1043,6 +1058,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_advance_planning()
 				return
 		var units_at_cell = _get_units_at_cell_for_planning(cell)
+		if offline_match != null:
+			units_at_cell = units_at_cell.filter(func(unit: Unit): return unit.visible)
 		var friendly_at_cell: Array = []
 		for u in units_at_cell:
 			var gname: String = u.get_parent().name if u.get_parent() else ""
@@ -1165,6 +1182,9 @@ func _advance_planning() -> void:
 			planning_unit_index = idx
 			_select_planning_unit()
 			return
+		# Local play completes once, after checking every human unit.
+		if offline_match != null and i + 1 < active.size():
+			continue
 		# All units have planned actions - clear highlights before completing
 		current_unit = null
 		current_acs = []
@@ -1519,26 +1539,31 @@ func _build_player_actions_from_units(game_state: Dictionary) -> Dictionary:
 			if not child is Unit or not child.is_active:
 				continue
 			var u: Unit = child
-			var unit_id: int = u.get_meta("unit_id", u.get_instance_id()) if u.has_meta("unit_id") else u.get_instance_id()
 			if u.planned_action != null:
-				var ac: ActionInstance = u.planned_action
-				var action_key: String = ac.definition.action_key if ac.definition else ""
-				var path_arr: Array = []
-				for p in ac.path:
-					path_arr.append([int(p.x), int(p.y)])
-				var end_arr: Array = [int(ac.end_point.x), int(ac.end_point.y)]
-				var atype: String = Actions.get_action_type(action_key) if action_key else ""
-				if atype in ["fast move", "move", "slow move"]:
-					path_arr.append(end_arr)
-				player_actions[gname].append({
-					"unit_id": unit_id,
-					"action_key": action_key,
-					"path": path_arr,
-					"end_point": end_arr
-				})
+				player_actions[gname].append(serialize_order(u, u.planned_action))
 	return player_actions
 
+
+func serialize_order(u: Unit, ac: ActionInstance) -> Dictionary:
+	var action_key: String = ac.definition.action_key if ac.definition else ""
+	var path_arr: Array = []
+	for p in ac.path:
+		path_arr.append([int(p.x), int(p.y)])
+	var end_arr: Array = [int(ac.end_point.x), int(ac.end_point.y)]
+	var atype: String = Actions.get_action_type(action_key) if action_key else ""
+	if atype in ["fast move", "move", "slow move"]:
+		path_arr.append(end_arr)
+	return {
+		"unit_id": _get_unit_stable_id(u),
+		"action_key": action_key,
+		"path": path_arr,
+		"end_point": end_arr
+	}
+
+
 func _execute_planned_actions() -> void:
+	if offline_match != null and not offline_match.commit():
+		return
 	print("[EXEC] _execute_planned_actions START")
 	battle_phase = BattlePhase.Phase.EXECUTING
 	EventBus.unit_selected_for_planning.emit(null)
@@ -1549,6 +1574,8 @@ func _execute_planned_actions() -> void:
 	var player_actions := _build_player_actions_from_units(game_state)
 	var recording := TurnExecutionCore.execute_turn(game_state, player_actions)
 	await play_resolved_turn(recording, game_state)
+	if offline_match != null:
+		offline_match.resolve(game_state, player_actions)
 	for u in get_all_units():
 		if is_instance_valid(u) and u is Unit and u.is_active:
 			u.tick_effects()
@@ -2180,6 +2207,13 @@ func play_resolved_turn(turn_result: Dictionary, final_state: Dictionary) -> voi
 				break
 	print("[EXEC] death anims DONE")
 	await get_tree().process_frame
+
+	# Offline play waits for authoritative resync before starting the next plan.
+	if offline_match != null:
+		turn_number += 1
+		EventBus.replay_available_changed.emit(not replay_turn_history.is_empty())
+		_emit_replay_history_changed()
+		return
 
 	# Turn bookkeeping and fog refresh.
 	if not final_state.is_empty() and final_state.has("turn"):

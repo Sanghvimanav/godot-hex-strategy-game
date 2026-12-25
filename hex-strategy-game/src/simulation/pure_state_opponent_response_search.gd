@@ -41,7 +41,9 @@ static func search(
 	opponent_max_plans: int = DEFAULT_OPPONENT_MAX_PLANS,
 	fixed_other_group_actions: Dictionary = {},
 	evaluator_mode: String = EVALUATOR_HANDWRITTEN,
-	evaluator_settings: Dictionary = {}
+	evaluator_settings: Dictionary = {},
+	tactical_settings: Dictionary = {},
+	should_stop := Callable()
 ) -> Dictionary:
 	var started_usec := Time.get_ticks_usec()
 	var invalid := _empty_result(group_name, opponent_group_name, evaluator_mode)
@@ -65,6 +67,8 @@ static func search(
 		opponent_pool_limit,
 		true
 	)
+	if should_stop.is_valid() and should_stop.call():
+		return invalid
 	var opponent_candidates := PureStatePlanIntents.select_opponent_candidates(
 		game_state,
 		opponent_group_name,
@@ -76,13 +80,18 @@ static func search(
 	var counter_condition_cells := PureStateCounterConditioning.get_condition_cells(opponent_candidates)
 
 	var own_pool_limit := maxi(own_max_plans, own_max_plans * SOURCE_POOL_MULTIPLIER)
+	var choices := {}
+	var joint_enabled: bool = tactical_settings.get("joint_edits", false) == true
 	var own_base_pool := PureStatePlans.get_candidate_plans(
 		game_state,
 		group_name,
 		own_max_actions_per_unit,
 		own_pool_limit,
-		true
+		true,
+		choices if joint_enabled else null
 	)
+	if should_stop.is_valid() and should_stop.call():
+		return invalid
 	var own_pool := PureStateCounterConditioning.inject_counter_plans(
 		game_state,
 		group_name,
@@ -99,11 +108,31 @@ static func search(
 	if own_candidates.is_empty():
 		return invalid
 
+	var joint_edit := {}
+	if joint_enabled:
+		joint_edit = PureStatePlans.try_joint_edit(game_state, group_name, own_candidates, choices)
+
+	# Keep the original conditioning cells and own rows fixed for this comparison.
+	var distinct_threat_replaced := false
+	if tactical_settings.get("distinct_threats", false) and opponent_max_plans == 4:
+		var revised := preload("res://src/simulation/distinct_threats.gd").select(
+			game_state, opponent_candidates, opponent_pool, own_candidates
+		)
+		distinct_threat_replaced = revised != opponent_candidates
+		opponent_candidates = revised
+
 	var own_intent_counts := PureStatePlanIntents.count_intents(own_candidates)
 	var opponent_intent_counts := PureStatePlanIntents.count_intents(opponent_candidates)
 	var ranked: Array = []
 	var best_full: Dictionary = {}
 	var simulations_run := 0
+	var selective := bool(tactical_settings.get("selective_depth", false)) and evaluator_mode == EVALUATOR_HANDWRITTEN
+	# Reserve a complete matrix before extending any cell. Never favor earlier
+	# rows if there isn't room for one continuation per response.
+	var depth := {
+		"fits": own_candidates.size() * opponent_candidates.size() * 2 <= 32,
+		"capture": 0, "lethal": 0, "continued": 0, "budget_skips": 0,
+	}
 	var pruned_candidates := 0
 	var use_neural_batch := (
 		evaluator_mode == EVALUATOR_NEURAL
@@ -209,6 +238,8 @@ static func search(
 						break
 		else:
 			for opponent_variant in opponent_candidates:
+				if should_stop.is_valid() and should_stop.call():
+					return invalid
 				if not (opponent_variant is Dictionary):
 					continue
 				var opponent: Dictionary = opponent_variant
@@ -236,6 +267,11 @@ static func search(
 					invalid["simulations_run"] = simulations_run + 1
 					invalid["elapsed_ms"] = float(Time.get_ticks_usec() - started_usec) / 1000.0
 					return invalid
+				if selective and breakdown.valid:
+					var continuation := _continue_threat(next_state, group_name, opponent_group_name, depth)
+					if not continuation.is_empty():
+						simulations_run += 1
+						breakdown = continuation
 				var evaluation := float(breakdown.get("total", 0.0))
 				var response := {
 					"evaluation_score": evaluation,
@@ -297,16 +333,19 @@ static func search(
 		"evaluator": evaluator_mode,
 		"group_name": group_name,
 		"opponent_group_name": opponent_group_name,
+		"joint_edit": joint_edit,
 		"own_base_source_candidates": own_base_pool.size(),
 		"own_source_candidates": own_pool.size(),
 		"counter_injected_source_candidates": counter_injected_source_candidates,
 		"counter_condition_cells": counter_condition_cells.duplicate(true),
 		"opponent_source_candidates": opponent_pool.size(),
+		"distinct_threat_replaced": distinct_threat_replaced,
 		"own_candidates_considered": ranked.size(),
 		"opponent_candidates_considered": opponent_candidates.size(),
 		"own_candidate_intent_counts": own_intent_counts,
 		"opponent_candidate_intent_counts": opponent_intent_counts,
 		"simulations_run": simulations_run,
+		"selective_depth": depth if selective else {},
 		"pruned_candidates": pruned_candidates,
 		"elapsed_ms": elapsed_ms,
 		"neural_batch_evaluation": use_neural_batch,
@@ -477,3 +516,55 @@ static func _empty_result(
 		"best_worst_recording": {},
 		"ranked_results": [],
 	}
+
+
+# Both sides propose independently from the same simulated position. The
+# one-turn replay stays at the root even when the score includes a second ply.
+static func _continue_threat(
+	state: Dictionary, own: String, enemy: String, depth: Dictionary
+) -> Dictionary:
+	if state.has("turn_outcome") or not PureStateCommandHexRules.elimination_outcome(state, own, enemy).is_empty():
+		return {}
+	var orders := {}
+	var capture := false
+	for side in [own, enemy]:
+		var other := enemy if side == own else own
+		var holders := PureStateCommandHexRules.occupants_on_enemy_command(
+			state, side, other, state.get("command_hexes", {})
+		)
+		capture = capture or not holders.is_empty()
+		var plans := PureStatePlans.get_candidate_plans(state, side, 1, 1)
+		orders[side] = plans[0].actions if not plans.is_empty() else []
+		# Prefer staying put over voluntarily abandoning a potential win.
+		for action in orders[side].duplicate():
+			if action.unit_id in holders and Actions.get_action_config(action.action_key).type == "move":
+				orders[side].erase(action)
+	if capture:
+		depth.capture += 1
+	elif _threatens_kill(state, orders):
+		depth.lethal += 1
+	else:
+		return {}
+	if not depth.fits:
+		depth.budget_skips += 1
+		return {}
+	var turn := PureStateSimulator.simulate_turn(state, orders)
+	depth.continued += 1
+	var result := PureStateEvaluator.evaluate_breakdown(turn.next_state, own)
+	result["continuation_orders"] = orders
+	return result
+
+
+# Conservative estimate against current locations. Only the simulator decides
+# whether the predicted joint damage actually kills after movement and effects.
+static func _threatens_kill(state: Dictionary, orders: Dictionary) -> bool:
+	for side in state.groups:
+		var damage := preload("res://src/simulation/damage_footprint.gd").estimate(state, orders[side.name])
+		for target in state.groups:
+			if target.name == side.name:
+				continue
+			for unit in target.units:
+				var cell := Vector2i(unit.cell[0], unit.cell[1])
+				if unit.health > 0 and damage.get(cell, 0) >= unit.health:
+					return true
+	return false

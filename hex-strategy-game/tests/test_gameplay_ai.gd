@@ -9,6 +9,12 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 static func run_all(tests: Node) -> bool:
 	var ok := true
+	ok = _test_selective_threat(tests) and ok
+	ok = _test_selective_capture(tests) and ok
+	ok = _test_depth_budget(tests) and ok
+	ok = _test_fog(tests) and ok
+	ok = _test_no_sight(tests) and ok
+	ok = _test_sighting_memory(tests) and ok
 	ok = _test_handwritten_entry_point_matches_existing_search(tests) and ok
 	ok = _test_policy_exploration_is_seeded_and_near_best_only(tests) and ok
 	ok = _test_neural_evaluator_requires_explicit_checkpoint(tests) and ok
@@ -202,3 +208,160 @@ static func _make_unit(
 		"effects": [],
 		"is_active": true,
 	}
+
+
+static func _test_fog(tests: Node) -> bool:
+	var world := _one_hp_zergling_vs_marine_state()
+	world.command_hexes = {"zerg": [-5, 0], "terran": [5, 0]}
+	world.groups[0].resources = {"minerals": 3}
+	var hidden := _make_unit(3, "res://src/unit/definitions/marine.tres", Vector2i(1, 0))
+	world.groups[1].units.append(hidden)
+	world.tile_resources = {"-2,0": 2, "1,0": 9}
+	var before := world.duplicate(true)
+	var settings := GameplayAI.handwritten_settings(4, 2, 4, 2)
+	settings.exploration_profile = PureStatePolicyExploration.PROFILE_LIGHT
+	settings.exploration_seed = 27
+	var ai := GameplayAI.new()
+	var result: Dictionary = ai.plan_turn(world, "first", 1, "zerg", "terran", settings)
+	var view: Dictionary = result.observation
+	if not result.valid or view.groups[1].units.size() != 1 or view.groups[1].units[0].unit_id != 2 \
+			or view.groups[0].resources != {"minerals": 3} or view.tile_resources != {"-2,0": 2} \
+			or view.command_hexes != world.command_hexes or before != world:
+		tests._fail("Only the marine at sight range two and visible resources should enter planning")
+		return false
+	for change in ["hidden", "resources", "orders", "hints"]:
+		var candidate := world.duplicate(true)
+		var options := settings.duplicate(true)
+		match change:
+			"hidden":
+				candidate.groups[1].units[1].cell = [5, 0]
+				candidate.groups[1].units[1].health = 1
+			"resources":
+				candidate.groups[1].resources = {"minerals": 100}
+				candidate.tile_resources["1,0"] = 0
+			"orders":
+				var order := {"unit_id": 2, "action_key": "rest"}
+				candidate.groups[1].units[0].planned_action = order
+				candidate.player_actions = {"terran": [order]}
+				options.fixed_other_group_actions = candidate.player_actions
+			"hints":
+				candidate.enemy_count = 42
+				candidate.scenario_id = "arena_duel_s999"
+				candidate.groups[0].units[0].legal_options = [{"action_key": "rest"}]
+		var paired := GameplayAI.new().plan_turn(candidate, "first", 1, "zerg", "terran", options)
+		if not paired.valid or paired.observation != view or paired.actions != result.actions \
+				or paired.settings != result.settings or paired.diagnostics.simulations_run != result.diagnostics.simulations_run \
+				or paired.diagnostics.ranked_results != result.diagnostics.ranked_results:
+			tests._fail("Private %s must not enter seeded planning" % change)
+			return false
+	world.groups[1].units[0].cell = [0, 1]
+	var changed := GameplayAI.new().plan_turn(world, "first", 1, "zerg", "terran", settings)
+	if not changed.valid or changed.observation == view or changed.diagnostics.ranked_results == result.diagnostics.ranked_results:
+		tests._fail("Removing the visible opponent must change the search results")
+		return false
+	if changed.diagnostics.best_worst_evaluation_breakdown.terminal != 0.0:
+		tests._fail("An empty field of view cannot prove elimination on a command map")
+		return false
+	tests._pass("Only observable changes affect seeded gameplay planning")
+	return true
+
+
+static func _test_sighting_memory(tests: Node) -> bool:
+	var ai := GameplayAI.new()
+	var world := _one_hp_zergling_vs_marine_state()
+	var settings := GameplayAI.handwritten_settings(3, 2, 3, 2)
+	var first := ai.plan_turn(world, "first", 1, "zerg", "terran", settings)
+	world.groups[1].units[0].cell = [4, 0]
+	var second := ai.plan_turn(world, "first", 2, "zerg", "terran", settings)
+	if not second.valid or not second.observation.groups[1].units.is_empty() \
+			or second.observation.get("last_seen", {}).get(2) != {"turn": 1, "unit": first.observation.groups[1].units[0]}:
+		tests._fail("Losing sight must preserve only the old sighting outside the live board")
+		return false
+	if second.diagnostics.best_worst_evaluation_breakdown.terminal != 0.0:
+		tests._fail("An empty field of view cannot prove elimination on an ordinary map")
+		return false
+	var other := GameplayAI.new()
+	other.plan_turn(_one_hp_zergling_vs_marine_state(), "paired", 1, "zerg", "terran", settings)
+	world.groups[1].units.clear()
+	var paired := other.plan_turn(world, "paired", 2, "zerg", "terran", settings)
+	if paired.observation != second.observation or paired.diagnostics.ranked_results != second.diagnostics.ranked_results:
+		tests._fail("A disappearance outside sight must not change memory or search")
+		return false
+	var fresh := ai.plan_turn(world, "second", 2, "zerg", "terran", settings)
+	if not fresh.observation.last_seen.is_empty():
+		tests._fail("A new match must start without prior sightings")
+		return false
+	tests._pass("Sighting memory expires between matches")
+	return true
+
+
+static func _test_no_sight(tests: Node) -> bool:
+	var world := _one_hp_zergling_vs_marine_state()
+	world.groups[0].units = [_make_unit(1, "res://src/unit/definitions/mage.tres", Vector2i(-4, 0))]
+	world.groups[1].units[0].cell = [4, 0]
+	world.tile_resources = {"4,0": 7}
+	var turn := GameplayAI.new().plan_turn(world, "no-fog", 1, "zerg", "terran", GameplayAI.handwritten_settings(2, 1, 2, 1))
+	if not turn.valid or turn.observation.groups[1].units.size() != 1 or turn.observation.tile_resources != world.tile_resources:
+		tests._fail("A seat without positive sight should see the full map")
+		return false
+	tests._pass("No positive sight disables fog for AI seats")
+	return true
+
+
+static func forced_threat() -> Dictionary:
+	var state := _one_hp_zergling_vs_marine_state()
+	var spire := "res://src/unit/definitions/spire.tres"
+	state.groups[0].units = [_make_unit(1, spire, Vector2i(-1, 0), 2)]
+	state.groups[1].units = [_make_unit(2, spire, Vector2i(1, 0))]
+	return state
+
+
+static func _test_selective_threat(tests: Node) -> bool:
+	var state := forced_threat()
+	var settings := GameplayAI.handwritten_settings(8, 4, 8, 4)
+	settings.selective_depth = true
+	var search: Dictionary = GameplayAI.new().plan_turn(state, "forced", 1, "zerg", "terran", settings).diagnostics
+	if search.best_worst_evaluation_breakdown.terminal >= 0 or search.best_worst_next_state.groups[0].units[0].health != 1:
+		tests._fail("Second volley must eliminate the immobile spire while the first-turn replay retains one HP")
+		return false
+	tests._pass("Selective continuation recognizes the second lethal volley")
+	return true
+
+
+static func capture_race() -> Dictionary:
+	var state := _one_hp_zergling_vs_marine_state()
+	var marine := "res://src/unit/definitions/marine.tres"
+	state.hex_radius = 2
+	state.command_hexes = {"zerg": [2, 0], "terran": [-2, 0]}
+	state.groups[0].units = [_make_unit(1, marine, Vector2i(-1, 0))]
+	state.groups[1].units = [_make_unit(2, marine, Vector2i(1, 0))]
+	return state
+
+
+static func _test_selective_capture(tests: Node) -> bool:
+	var settings := GameplayAI.handwritten_settings(8, 4, 8, 4)
+	settings.selective_depth = true
+	var search: Dictionary = GameplayAI.new().plan_turn(capture_race(), "race", 1, "zerg", "terran", settings).diagnostics
+	if not search.best_worst_evaluation_breakdown.draw or search.best_worst_next_state.has("turn_outcome"):
+		tests._fail("Both marines entering now and holding next turn should project a draw only after the hold")
+		return false
+	tests._pass("Selective continuation projects simultaneous command holds")
+	return true
+
+
+static func _test_depth_budget(tests: Node) -> bool:
+	var settings := GameplayAI.handwritten_settings(8, 4, 8, 8)
+	settings.selective_depth = true
+	var state := forced_threat()
+	var search: Dictionary = GameplayAI.choose_actions(state, "zerg", "terran", settings).diagnostics
+	if search.selective_depth.budget_skips == 0 or search.selective_depth.continued != 0 or search.simulations_run > 32:
+		tests._fail("A full-width matrix should record skipped lethal threats and stay inside the cap")
+		return false
+	settings.opponent_max_plans = 4
+	state.groups[0].units[0].health = 5
+	search = GameplayAI.choose_actions(state, "zerg", "terran", settings).diagnostics
+	if search.selective_depth.continued != 0:
+		tests._fail("Nonlethal volleys without an objective should stay at one turn")
+		return false
+	tests._pass("Depth respects quiet positions and exhausted budgets")
+	return true

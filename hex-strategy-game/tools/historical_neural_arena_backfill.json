@@ -1,0 +1,229 @@
+{
+  "historical_backfill_schema_version": 1,
+  "record": {
+    "record_schema_version": 1,
+    "experiment_id": "exp-historical-neural-arena-2026-09",
+    "created_at": "2026-09-24T00:00:00Z",
+    "status": "completed",
+    "hypothesis": "The historical neural-versus-Handwritten-evaluator Arena evidence can be retained as one chronological Backfill. Limitations: only a recorded 4x4 summary and code/history sources remain; no archived raw shard outputs are available for the initial 2x2 comparison.",
+    "controlled_change": "Retrospective reporting only: compares the historical neural Challenger AI with the Handwritten evaluator and does not change gameplay, model training, or the evaluator.",
+    "frozen_conditions": {
+      "code_revision": "mixed_historical_revisions",
+      "rules_version": "not_recorded",
+      "fixture_or_seed_source": "historical-seeded-arena-fast",
+      "challenger": {
+        "kind": "neural",
+        "identifier": "historical-neural-leaf-evaluator",
+        "model_or_checkpoint": "not_recorded",
+        "configuration": "not_recorded"
+      },
+      "handwritten_evaluator": {
+        "identifier": "historical-handwritten-evaluator",
+        "configuration": "not_recorded"
+      },
+      "execution": {
+        "runner_type": "github_actions_history",
+        "hardware": "ubuntu-latest",
+        "worker_count": 4,
+        "decision_time_budget_ms": 1,
+        "availability_note": "decision_time_budget_ms is a schema placeholder; the historic decision-time budget is not recorded."
+      }
+    },
+    "pipeline": {
+      "started_at": "2026-09-06T14:22:10-07:00",
+      "ended_at": "2026-09-07T13:54:30-07:00",
+      "candidate_pipeline_elapsed_seconds": 0,
+      "final_evaluation_elapsed_seconds": 0,
+      "total_experiment_elapsed_seconds": 0,
+      "availability_note": "Elapsed durations are unavailable in historic sources; zero is a required-schema placeholder, not a measured duration.",
+      "cycles": [
+        {
+          "cycle_id": "arena-fast-2x2-2026-09-06",
+          "started_at": "2026-09-06T14:22:10-07:00",
+          "ended_at": "2026-09-06T14:22:10-07:00",
+          "data_volume": {
+            "matched_pairs": 8,
+            "games": 16,
+            "availability": "configured_from_code_history"
+          },
+          "elapsed_seconds": 0,
+          "diagnostics": {
+            "availability": "outcome accounting and runtime measurements are not recorded"
+          },
+          "interim_result": "Historic 2x2 neural-versus-Handwritten comparison represented; its raw result artifact is unavailable."
+        },
+        {
+          "cycle_id": "arena-fast-4x4-2026-09-07",
+          "started_at": "2026-09-07T13:54:30-07:00",
+          "ended_at": "2026-09-07T13:54:30-07:00",
+          "data_volume": {
+            "matched_pairs": 8,
+            "games": 16,
+            "availability": "recorded_summary"
+          },
+          "elapsed_seconds": 0,
+          "diagnostics": {
+            "availability": "runtime measurements are not recorded"
+          },
+          "interim_result": "Recorded 4x4 diagnostic: all 12 decisive games favored the Handwritten evaluator and four games were unresolved."
+        }
+      ],
+      "training_source_ids": []
+    },
+    "data_sources": [
+      {
+        "source_id": "git-commit-83108c1",
+        "role": "familiar_evaluation",
+        "reference": "git:83108c13308c5688c0bcf9bd6be95974214101c2",
+        "evidence_quality": "code_history_inference"
+      },
+      {
+        "source_id": "git-commit-5c0a68f",
+        "role": "familiar_evaluation",
+        "reference": "git:5c0a68fbe0eb01a4d7e83265f930d4003bed2e26",
+        "evidence_quality": "code_history_inference"
+      },
+      {
+        "source_id": "ai-roadmap-current-position",
+        "role": "familiar_evaluation",
+        "reference": "AI_ROADMAP.md#current-position",
+        "evidence_quality": "recorded_summary"
+      }
+    ],
+    "raw_evidence": [
+      {
+        "reference": "git:83108c13308c5688c0bcf9bd6be95974214101c2",
+        "description": "Historic 2x2 neural-versus-Handwritten Arena workflow source; no raw result artifact remains."
+      },
+      {
+        "reference": "git:5c0a68fbe0eb01a4d7e83265f930d4003bed2e26",
+        "description": "Historic frozen fast-set 4x4 neural-versus-Handwritten Arena workflow source."
+      },
+      {
+        "reference": "AI_ROADMAP.md#current-position",
+        "description": "Recorded 4x4 outcome summary and limitations."
+      }
+    ],
+    "authorship": {
+      "hypothesis": "agent",
+      "interpretation": "agent",
+      "next_decision": "agent"
+    },
+    "evidence_quality": "recorded_summary",
+    "promotion_gate": {
+      "gate_version": "phase-1-micro-arena-v1",
+      "state": "diagnostic_only",
+      "snapshot": {
+        "fixture": "Micro Arena",
+        "minimum_resolved_game_rate": 0.5,
+        "minimum_challenger_resolved_win_rate": 0.75,
+        "historic_context": "The current gate is recorded for comparison only; these historic seeded Arena fixtures predate its integrity and fixture requirements."
+      },
+      "eligibility_assessment": {
+        "eligible": false,
+        "checks": [
+          {
+            "check_id": "micro_arena_fixture",
+            "passed": false,
+            "detail": "Historic generated Arena is not a Micro Arena fixture required by the current Promotion gate."
+          },
+          {
+            "check_id": "complete_reproducible_artifacts",
+            "passed": false,
+            "detail": "Historic raw Arena shard and merged artifacts are incomplete or unavailable, so integrity cannot be established."
+          },
+          {
+            "check_id": "frozen_conditions",
+            "passed": false,
+            "detail": "Historic checkpoint, rules revision, and decision-time details are unavailable or span multiple revisions."
+          }
+        ],
+        "outcome_checks": [
+          {
+            "check_id": "historic_result_is_diagnostic",
+            "passed": false,
+            "detail": "Historic Arena outcomes cannot satisfy the current Promotion gate."
+          }
+        ],
+        "blocking_reasons": [
+          "Historic generated Arena is not a Micro Arena fixture required by the current Promotion gate.",
+          "Historic raw Arena shard and merged artifacts are incomplete or unavailable, so integrity cannot be established.",
+          "Historic checkpoint, rules revision, and decision-time details are unavailable or span multiple revisions."
+        ]
+      }
+    },
+    "measurements": [
+      {
+        "measurement_id": "arena-fast-2x2-2026-09-06",
+        "recorded_at": "2026-09-06T14:22:10-07:00",
+        "raw_metrics": {
+          "comparison": "fast 2x2 neural Challenger AI versus Handwritten evaluator",
+          "game_accounting": "not_recorded",
+          "availability": {
+            "outcome_accounting": "not_recorded",
+            "checkpoint_identity": "not_recorded",
+            "rules_revision": "not_recorded",
+            "decision_time_and_simulations": "not_recorded",
+            "raw_artifact": "unavailable"
+          },
+          "claims": [
+            {
+              "claim": "A fast 2x2 neural-versus-Handwritten Arena was configured with equal fast profiles and four deterministic shards.",
+              "source_reference": "git:83108c13308c5688c0bcf9bd6be95974214101c2",
+              "evidence_quality": "code_history_inference"
+            }
+          ],
+          "supporting_code_changes": [
+            "git:4d3d8a2 Compare evaluators at identical arena budget"
+          ]
+        }
+      },
+      {
+        "measurement_id": "arena-fast-4x4-2026-09-07",
+        "recorded_at": "2026-09-07T13:54:30-07:00",
+        "raw_metrics": {
+          "comparison": "frozen fast-set 4x4 neural Challenger AI versus Handwritten evaluator",
+          "game_accounting": {
+            "challenger_wins": 0,
+            "handwritten_wins": 12,
+            "terminal_draws": 0,
+            "unresolved_games": 4,
+            "resolved_games": 12
+          },
+          "availability": {
+            "checkpoint_identity": "not_recorded",
+            "rules_revision": "not_recorded",
+            "per-game_termination_reasons": "not_recorded",
+            "decision_time_and_simulations": "not_recorded",
+            "raw_artifact": "unavailable"
+          },
+          "claims": [
+            {
+              "claim": "The Handwritten evaluator won all 12 decisive games; the neural Challenger AI won none; four games were unresolved.",
+              "source_reference": "AI_ROADMAP.md#current-position",
+              "evidence_quality": "recorded_summary"
+            },
+            {
+              "claim": "Five mirrored pairs were clean Handwritten-evaluator pair wins, and three pairs included unresolved games rather than faction-tied outcomes.",
+              "source_reference": "AI_ROADMAP.md#current-position",
+              "evidence_quality": "recorded_summary"
+            },
+            {
+              "claim": "The workflow used frozen fast seeds, balanced 4x4 profiles, and a dense-ranked checkpoint artifact selected by ID.",
+              "source_reference": "git:5c0a68fbe0eb01a4d7e83265f930d4003bed2e26",
+              "evidence_quality": "code_history_inference"
+            }
+          ],
+          "supporting_code_changes": [
+            "git:5fd7f4e Run fast arena at 4x4 for candidate-recall diagnostic",
+            "git:5c0a68f Add dense-ranked 4x4 neural-versus-Handwritten Arena workflow"
+          ]
+        }
+      }
+    ],
+    "interpretation": "The available 4x4 diagnostic is an unsuccessful neural-evaluator trial: the Handwritten evaluator won every decisive game while four games remained unresolved. The initial 2x2 comparison is retained as a comparison event, but its outcome and raw artifacts are unavailable. These facts are useful diagnostics only and are not Promotion-eligible evidence.",
+    "strongest_result": "The strongest recorded historic result is the 4x4 diagnostic: 12 Handwritten-evaluator wins, 0 Challenger AI wins, and 4 unresolved games. Its limitation is that raw artifacts, checkpoint identity, timing, and complete fixture integrity are unavailable.",
+    "next_decision": "Next decision: use a fresh, reproducible Micro Arena comparison with frozen seeds, checkpoint, rules revision, source lineage, and raw merged artifact before evaluating Promotion eligibility.",
+    "amendments": []
+  }
+}

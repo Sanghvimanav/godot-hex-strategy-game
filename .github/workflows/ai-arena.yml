@@ -48,6 +48,11 @@ on:
         required: true
         default: ranked_value_model.pt
         type: string
+      experiment_id:
+        description: Planned Experiment record ID (leave empty for an untracked run)
+        required: false
+        default: ""
+        type: string
   pull_request:
     paths:
       - "hex-strategy-game/src/battle/ai/**"
@@ -77,10 +82,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     outputs:
-      checkpoint_source: ${{ steps.source.outputs.checkpoint_source }}
+      checkpoint_source: ${{ steps.source.outputs.checkpoint_source || steps.retrain.outputs.checkpoint_source }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Python
         if: github.event_name == 'pull_request' || inputs.champion_evaluator == 'neural' || inputs.challenger_evaluator == 'neural'
@@ -161,19 +169,20 @@ jobs:
           echo "checkpoint_source=$CHECKPOINT_SOURCE" >> "$GITHUB_OUTPUT"
           echo "Using $CHECKPOINT_SOURCE"
 
-      - name: Download frozen PR training artifact
+      - name: Set up Godot for historical self-play
         if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_ARTIFACT_ID: "9979426623"
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/source
-          gh api "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${SOURCE_ARTIFACT_ID}/zip" > /tmp/value-model-source.zip
-          unzip -q /tmp/value-model-source.zip -d artifacts/source
-          test -s artifacts/source/self_play/examples.jsonl
+        uses: chickensoft-games/setup-godot@v2.4.1
+        with:
+          version: 4.6.0
+          use-dotnet: false
+          include-templates: false
+
+      - name: Regenerate Experiment 73 PR training examples
+        if: github.event_name == 'pull_request'
+        run: python -m ml.value_model.regenerate_arena_training artifacts/source/self_play
 
       - name: Retrain frozen PR checkpoint
+        id: retrain
         if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
@@ -189,8 +198,8 @@ jobs:
             --split-key source.base_scenario_id \
             --seed 0 \
             --device cpu | tee artifacts/neural_checkpoint/training_metrics.json
-          echo 'legacy-pr-training:artifact:9979426623' > artifacts/neural_checkpoint/checkpoint_source.txt
-          echo 'checkpoint_source=legacy-pr-training:artifact:9979426623' >> "$GITHUB_OUTPUT"
+          cp artifacts/source/self_play/checkpoint_source.txt artifacts/neural_checkpoint/
+          echo "checkpoint_source=$(cat artifacts/neural_checkpoint/checkpoint_source.txt)" >> "$GITHUB_OUTPUT"
 
       - name: Verify checkpoint matches current encoder
         if: github.event_name == 'pull_request' || inputs.champion_evaluator == 'neural' || inputs.challenger_evaluator == 'neural'
@@ -283,6 +292,7 @@ jobs:
             --champion-evaluator="${CHAMPION_EVALUATOR}" \
             --challenger-evaluator="${CHALLENGER_EVALUATOR}" \
             --rules-version="${GITHUB_SHA}" \
+            --code-revision="git:${GITHUB_SHA}" \
             --out="${GITHUB_WORKSPACE}/artifacts/arena" \
             --shard-index="${{ matrix.shard }}" \
             --shard-count="${SHARD_COUNT}"
@@ -400,6 +410,7 @@ jobs:
             --champion-evaluator="${CHAMPION_EVALUATOR}" \
             --challenger-evaluator="${CHALLENGER_EVALUATOR}" \
             --rules-version="${GITHUB_SHA}" \
+            --code-revision="git:${GITHUB_SHA}" \
             --out="${GITHUB_WORKSPACE}/artifacts/arena" \
             --shard-index="${{ matrix.shard }}" \
             --shard-count="${SHARD_COUNT}"
@@ -433,10 +444,49 @@ jobs:
             --out artifacts/arena_merged \
             --checkpoint-source="${{ needs.prepare-neural-checkpoint.outputs.checkpoint_source }}"
           cat artifacts/arena_merged/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Write lifecycle receipt
+        env:
+          EXPERIMENT_ID: ${{ inputs.experiment_id }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GITHUB_SHA: ${{ github.sha }}
+          MERGED_ARTIFACT_NAME: ai-arena-${{ inputs.preset }}-${{ inputs.challenger_search_budget }}-${{ github.run_number }}
+          PRESET: ${{ inputs.preset }}
+          CHAMPION_EVALUATOR: ${{ inputs.champion_evaluator }}
+          CHALLENGER_EVALUATOR: ${{ inputs.challenger_evaluator }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          experiment_id = os.environ["EXPERIMENT_ID"].strip()
+          receipt = {
+              "receipt_schema_version": 1,
+              "experiment": {
+                  "tracking_state": "planned" if experiment_id else "untracked",
+                  "experiment_id": experiment_id or None,
+              },
+              "source_run_id": int(os.environ["GITHUB_RUN_ID"]),
+              "source_run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+              "commit_sha": os.environ["GITHUB_SHA"],
+              "merged_artifact_name": os.environ["MERGED_ARTIFACT_NAME"],
+              "arena_inputs": {
+                  "preset": os.environ["PRESET"],
+                  "champion_evaluator": os.environ["CHAMPION_EVALUATOR"],
+                  "challenger_evaluator": os.environ["CHALLENGER_EVALUATOR"],
+              },
+          }
+          receipt_path = Path("artifacts/lifecycle/receipt.json")
+          receipt_path.parent.mkdir(parents=True, exist_ok=True)
+          receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          PY
       - name: Upload merged Arena
         uses: actions/upload-artifact@v4
         with:
           name: ai-arena-${{ inputs.preset }}-${{ inputs.challenger_search_budget }}-${{ github.run_number }}
-          path: artifacts/arena_merged/
+          path: |
+            artifacts/arena_merged/
+            artifacts/lifecycle/receipt.json
           if-no-files-found: error
           retention-days: 14

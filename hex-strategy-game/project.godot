@@ -30,6 +30,7 @@ EventBus="*res://src/global/event_bus.gd"
 MultiplayerState="*res://src/global/multiplayer_state.gd"
 GameServer="*res://src/server/game_server.gd"
 HexUiTheme="*res://src/ui/hex_ui_theme.gd"
+PlanningTasks="*res://src/battle/ai/planning_tasks.gd"
 
 [display]
 

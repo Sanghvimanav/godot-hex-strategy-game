@@ -14,6 +14,10 @@ extends CanvasLayer
 @onready var llm_settings_btn: Button = $center/panel/margin/vbox/actions_row/llm_settings_btn
 @onready var ai_learnings_btn: Button = $center/panel/margin/vbox/actions_row/ai_learnings_btn
 @onready var eval_leaderboard_btn: Button = $center/panel/margin/vbox/actions_row/eval_leaderboard_btn
+const LocalOpponent = preload("res://src/battle/ai/local_opponent.gd")
+@onready var offline_variant: OptionButton = $center/panel/margin/vbox/actions_row/offline_variant
+@onready var offline_budget: OptionButton = $center/panel/margin/vbox/actions_row/offline_budget
+@onready var offline_opponent: CheckButton = $center/panel/margin/vbox/actions_row/offline_opponent
 @onready var start_btn: Button = $center/panel/margin/vbox/actions_row/start_btn
 @onready var post_game_status: Label = $center/panel/margin/vbox/post_game_status
 @onready var llm_http: HTTPRequest = $LlmHttpRequest
@@ -33,6 +37,15 @@ func _ready() -> void:
 		campaign_difficulty_option.custom_minimum_size.y = 36
 	if team_selection_option:
 		team_selection_option.custom_minimum_size.y = 36
+	offline_variant.add_item("Balanced")
+	offline_variant.add_item(LocalOpponent.PREVIEW_LABEL)
+	LocalOpponent.populate_budget(offline_budget)
+	offline_variant.item_selected.connect(func(index: int): Scenarios.offline_preview = index == 1)
+	offline_budget.item_selected.connect(func(index: int): Scenarios.offline_budget_ms = offline_budget.get_item_id(index))
+	offline_opponent.toggled.connect(func(enabled: bool):
+		Scenarios.offline_opponent = enabled
+		_refresh_team_selection_row()
+	)
 	_rebuild_buttons()
 	if start_btn:
 		start_btn.pressed.connect(_on_start_pressed)
@@ -191,6 +204,13 @@ func _on_campaign_difficulty_selected(idx: int) -> void:
 
 
 func _refresh_team_selection_row() -> void:
+	offline_opponent.disabled = Scenarios.selected_scenario_id != "default"
+	offline_opponent.text = "Offline AI (Default only)" if offline_opponent.disabled else "Offline AI"
+	offline_opponent.set_pressed_no_signal(Scenarios.offline_opponent)
+	offline_variant.visible = Scenarios.offline_opponent
+	offline_budget.visible = Scenarios.offline_opponent
+	offline_variant.select(int(Scenarios.offline_preview))
+	offline_budget.select(offline_budget.get_item_index(Scenarios.offline_budget_ms))
 	var group_names := Scenarios.get_group_names_for_scenario(Scenarios.selected_scenario_id)
 	var show_row := group_names.size() >= 2
 	if team_selection_row:

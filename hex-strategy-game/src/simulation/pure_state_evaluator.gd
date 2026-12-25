@@ -54,6 +54,7 @@ static func evaluate_breakdown(game_state: Dictionary, group_name: String) -> Di
 		"production": 0,
 	}
 	var enemy_group_count := 0
+	var enemies_known := true
 	for group_variant in game_state.get("groups", []):
 		if not (group_variant is Dictionary):
 			continue
@@ -61,6 +62,7 @@ static func evaluate_breakdown(game_state: Dictionary, group_name: String) -> Di
 		if str(group.get("name", "")) == group_name:
 			continue
 		enemy_group_count += 1
+		enemies_known = enemies_known and PureStateCommandHexRules.can_confirm_elimination(game_state, str(group.name))
 		var totals := _group_totals(group)
 		enemies["units"] = int(enemies["units"]) + int(totals["units"])
 		enemies["health"] = int(enemies["health"]) + int(totals["health"])
@@ -69,10 +71,14 @@ static func evaluate_breakdown(game_state: Dictionary, group_name: String) -> Di
 		enemies["production"] = int(enemies["production"]) + int(totals["production"])
 
 	var terminal_component := 0.0
-	if enemy_group_count > 0:
-		if int(own["units"]) > 0 and int(enemies["units"]) == 0:
+	var outcome: Dictionary = game_state.get("turn_outcome", {})
+	if not outcome.is_empty():
+		if outcome.winner != "":
+			terminal_component = TERMINAL_WEIGHT if outcome.winner == group_name else -TERMINAL_WEIGHT
+	elif enemy_group_count > 0:
+		if int(own["units"]) > 0 and int(enemies["units"]) == 0 and enemies_known:
 			terminal_component = TERMINAL_WEIGHT
-		elif int(own["units"]) == 0 and int(enemies["units"]) > 0:
+		elif int(own["units"]) == 0 and int(enemies["units"]) > 0 and PureStateCommandHexRules.can_confirm_elimination(game_state, group_name):
 			terminal_component = -TERMINAL_WEIGHT
 
 	var unit_component := _relative_advantage(float(own["units"]), float(enemies["units"])) * UNIT_COUNT_WEIGHT
@@ -94,7 +100,10 @@ static func evaluate_breakdown(game_state: Dictionary, group_name: String) -> Di
 
 	return {
 		"valid": true,
-		"total": total,
+		"total": 0.0 if outcome.get("draw", false) else total,
+		"termination_reason": outcome.get("termination_reason", ""),
+		"winner": outcome.get("winner", ""),
+		"draw": outcome.get("draw", false),
 		"terminal": terminal_component,
 		"unit_count": unit_component,
 		"health": health_component,

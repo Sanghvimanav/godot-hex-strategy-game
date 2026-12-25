@@ -344,25 +344,16 @@ func _compute_visible_cell_keys() -> Dictionary:
 		var u: Unit = child
 		if not u.is_active or not u.def:
 			continue
-		var range_limit: int = u.def.sight_range
-		if range_limit < 0:
-			# Full visibility for this unit type: skip (don't contribute to fog)
-			continue
-		if range_limit == 0:
-			continue
-		var cell := u.cell
-		var q := int(cell.x)
-		var r := int(cell.y)
-		var hexes := HexGrid.get_hexes_in_range(q, r, range_limit)
-		for h in hexes:
-			var key := HexGrid.get_cell_key(h.x, h.y)
-			if grid.has(key):
-				result[key] = true
-	# No observers with sight = no fog (show full map)
-	if result.is_empty():
-		for k in grid:
-			result[k] = true
-	return result
+		HexGrid.add_sight(result, int(u.cell.x), int(u.cell.y), u.def.sight_range)
+	return _visible_grid_keys(result)
+
+
+func _visible_grid_keys(sight: Dictionary) -> Dictionary:
+	var visible := {}
+	for key in grid:
+		if HexGrid.is_visible_cell(sight, key):
+			visible[key] = true
+	return visible
 
 
 ## Fog from **AI** groups' sight (spec §5.4). Used for LLM planning snapshots only.
@@ -384,23 +375,8 @@ func compute_visible_cell_keys_for_ai_groups(units_node: Node) -> Dictionary:
 			var u: Unit = child
 			if not u.is_active or not u.def:
 				continue
-			var range_limit: int = u.def.sight_range
-			if range_limit < 0:
-				continue
-			if range_limit == 0:
-				continue
-			var cell := u.cell
-			var q := int(cell.x)
-			var r := int(cell.y)
-			var hexes := HexGrid.get_hexes_in_range(q, r, range_limit)
-			for h in hexes:
-				var key := HexGrid.get_cell_key(h.x, h.y)
-				if grid.has(key):
-					result[key] = true
-	if result.is_empty():
-		for k in grid:
-			result[k] = true
-	return result
+			HexGrid.add_sight(result, int(u.cell.x), int(u.cell.y), u.def.sight_range)
+	return _visible_grid_keys(result)
 
 
 ## JSON-safe board size for LLM planning (reference; legal_options are engine-filtered). Coordinates match unit cell (q,r).

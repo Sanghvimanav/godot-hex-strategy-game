@@ -20,7 +20,86 @@ def parse_args() -> argparse.Namespace:
         default="",
         help="Reproducible checkpoint provenance such as artifact:123 or run:456/file.pt",
     )
+    parser.add_argument(
+        "--experiment-record-root",
+        default="",
+        help="Experiment-record root to update after the merged manifest is written",
+    )
+    parser.add_argument("--experiment-id", default="")
+    parser.add_argument("--recorded-at", default="")
+    parser.add_argument("--arena-started-at", default="")
+    parser.add_argument("--pipeline-ended-at", default="")
+    parser.add_argument("--candidate-pipeline-elapsed-seconds", type=float)
+    parser.add_argument("--final-evaluation-elapsed-seconds", type=float)
+    parser.add_argument("--total-experiment-elapsed-seconds", type=float)
+    parser.add_argument("--raw-artifact-reference", default="")
+    parser.add_argument(
+        "--complete-experiment",
+        action="store_true",
+        help="derive elapsed times from the Experiment record and close it after the Arena merge",
+    )
+    parser.add_argument("--runner-type", default="")
+    parser.add_argument("--hardware", default="")
+    parser.add_argument("--worker-count", type=int)
+    parser.add_argument("--champion-decision-time-budget-ms", type=float)
+    parser.add_argument("--challenger-decision-time-budget-ms", type=float)
+    parser.add_argument("--unit-time-limit-ms", type=float)
     return parser.parse_args()
+
+
+def _validate_experiment_record_args(args: argparse.Namespace) -> None:
+    context_values = (
+        args.experiment_id,
+        args.recorded_at,
+        args.arena_started_at,
+        args.pipeline_ended_at,
+        args.raw_artifact_reference,
+    )
+    elapsed_values = (
+        args.candidate_pipeline_elapsed_seconds,
+        args.final_evaluation_elapsed_seconds,
+        args.total_experiment_elapsed_seconds,
+    )
+    if not args.experiment_record_root and (
+        args.complete_experiment or any(value not in ("", None) for value in (*context_values, *elapsed_values))
+    ):
+        raise SystemExit("--experiment-record-root is required for Experiment record reporting")
+    if not args.experiment_record_root:
+        return
+    if any(value in ("", None) for value in context_values):
+        raise SystemExit("all Experiment record context arguments are required together")
+    if args.complete_experiment:
+        if any(value is not None for value in elapsed_values):
+            raise SystemExit("--complete-experiment derives elapsed times; do not provide elapsed-time arguments")
+    elif any(value is None for value in elapsed_values):
+        raise SystemExit("all Experiment record elapsed-time arguments are required together")
+
+
+def _execution_provenance(args: argparse.Namespace) -> dict | None:
+    values = (
+        args.runner_type,
+        args.hardware,
+        args.worker_count,
+        args.champion_decision_time_budget_ms,
+        args.challenger_decision_time_budget_ms,
+        args.unit_time_limit_ms,
+    )
+    if all(value in ("", None) for value in values):
+        return None
+    if any(value in ("", None) for value in values):
+        raise SystemExit("all Arena execution provenance arguments are required together")
+    if args.worker_count < 1:
+        raise SystemExit("--worker-count must be positive")
+    if any(value <= 0 for value in values[3:]):
+        raise SystemExit("Arena decision-time and unit-time limits must be positive")
+    return {
+        "runner_type": args.runner_type,
+        "hardware": args.hardware,
+        "worker_count": args.worker_count,
+        "champion_decision_time_budget_ms": args.champion_decision_time_budget_ms,
+        "challenger_decision_time_budget_ms": args.challenger_decision_time_budget_ms,
+        "unit_time_limit_ms": args.unit_time_limit_ms,
+    }
 
 
 def _new_action_counter() -> dict:
@@ -51,6 +130,8 @@ def _freeze_action_counter(counter: dict) -> dict:
 
 def main() -> int:
     args = parse_args()
+    _validate_experiment_record_args(args)
+    execution_provenance = _execution_provenance(args)
     root = Path(args.input_root)
     manifests = sorted(root.glob("**/manifest.json"))
     if not manifests:
@@ -64,6 +145,7 @@ def main() -> int:
         "preset",
         "seed_base",
         "rules_version",
+        "code_revision",
         "map_profile",
         "champion_profile",
         "challenger_profile",
@@ -268,6 +350,7 @@ def main() -> int:
         "preset": first["preset"],
         "seed_base": first["seed_base"],
         "rules_version": first["rules_version"],
+        "code_revision": first["code_revision"],
         "map_profile": first.get("map_profile", "legacy_v1"),
         "checkpoint_source": args.checkpoint_source,
         "champion_profile": first["champion_profile"],
@@ -300,10 +383,38 @@ def main() -> int:
         "champion_search": champion_search,
         "challenger_search": challenger_search,
     }
+    if execution_provenance is not None:
+        merged["execution_provenance"] = execution_provenance
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "manifest.json").write_text(json.dumps(merged, indent=2) + "\n")
+    if args.experiment_record_root:
+        from experiment_records import complete_arena, compile_merged_arena
+
+        if args.complete_experiment:
+            complete_arena(
+                Path(args.experiment_record_root),
+                args.experiment_id,
+                merged,
+                args.recorded_at,
+                args.arena_started_at,
+                args.pipeline_ended_at,
+                args.raw_artifact_reference,
+            )
+        else:
+            compile_merged_arena(
+                Path(args.experiment_record_root),
+                args.experiment_id,
+                merged,
+                args.recorded_at,
+                args.arena_started_at,
+                args.pipeline_ended_at,
+                args.candidate_pipeline_elapsed_seconds,
+                args.final_evaluation_elapsed_seconds,
+                args.total_experiment_elapsed_seconds,
+                args.raw_artifact_reference,
+            )
 
     unresolved_games = [
         game["game_id"] for game in games if game["winner_agent"] == "unresolved"

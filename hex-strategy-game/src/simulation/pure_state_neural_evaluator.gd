@@ -101,7 +101,7 @@ static func evaluate_many_breakdowns(
 			"perspective_group": group_name,
 			"opponent_group": opponent_group_name,
 			"turn_index": turn_index,
-			"terminal": not is_zero_approx(float(exact.get("terminal", 0.0))),
+			"terminal": exact.draw or not is_zero_approx(float(exact.get("terminal", 0.0))),
 		})
 
 	var runtime_timing: Dictionary = {}
@@ -128,13 +128,16 @@ static func evaluate_many_breakdowns(
 			results.append(_invalid("invalid_game_state" if key.is_empty() else "neural_value_missing"))
 			continue
 		var model_value := clampf(float(_value_cache[key]), -1.0, 1.0)
-		var model_component := model_value * MODEL_VALUE_SCALE
+		var model_component := 0.0 if exact.draw else model_value * MODEL_VALUE_SCALE
 		var terminal_component := float(exact.get("terminal", 0.0))
 		results.append({
 			"valid": true,
 			"evaluator": "neural",
 			"total": terminal_component + model_component,
 			"terminal": terminal_component,
+			"winner": exact.winner,
+			"draw": exact.draw,
+			"termination_reason": exact.termination_reason,
 			"model_value": model_value,
 			"model_component": model_component,
 			"checkpoint_path": checkpoint_path,

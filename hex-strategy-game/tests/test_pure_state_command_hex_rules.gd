@@ -8,6 +8,10 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 static func run_all(tests: Node) -> bool:
 	var ok := true
+	ok = _test_search_hold(tests) and ok
+	ok = _test_partial_elimination(tests) and ok
+	ok = _test_paired_outcomes(tests) and ok
+	ok = _test_elimination_on_capture(tests) and ok
 	ok = _test_command_hexes_use_opposite_back_edges(tests) and ok
 	ok = _test_command_hexes_follow_rotated_deployment(tests) and ok
 	ok = _test_capture_requires_one_complete_turn_and_same_unit(tests) and ok
@@ -253,3 +257,172 @@ static func _cell_from_variant(value: Variant) -> Vector2i:
 	if value is Array and value.size() >= 2:
 		return Vector2i(int(value[0]), int(value[1]))
 	return Vector2i.ZERO
+
+
+static func _test_search_hold(tests: Node) -> bool:
+	var state := {
+		"hex_radius": 5,
+		"command_hexes": {"terran": [5, 0], "zerg": [-5, 0]},
+		"groups": [
+			{"name": "terran", "resources": {}, "units": [_make_unit(1, Vector2i(-5, 0))]},
+			{"name": "zerg", "resources": {}, "units": [_make_unit(2, Vector2i(3, 0))]},
+		],
+		"tile_resources": {},
+	}
+	var result := PureStateOneTurnSearch.search(state, "terran", {}, 2, 3)
+	var best: Dictionary = result.best_evaluation_breakdown
+	if best.terminal <= 0 or best.get("termination_reason") != "command_hex_capture":
+		tests._fail("search should recognize a complete hold as a win: %s" % best)
+		return false
+	tests._pass("search recognizes a completed hold")
+	return true
+
+
+static func _test_elimination_on_capture(tests: Node) -> bool:
+	var marine := _make_unit(1, Vector2i(-5, 0), "res://src/unit/definitions/marine.tres")
+	marine.energy = 4
+	var victim := _make_unit(2, Vector2i(-4, 0))
+	victim.health = 1
+	victim.effects = [{"kind": "Stun", "duration": 1, "params": {}, "pending_first_tick": false}]
+	var state := {
+		"hex_radius": 5,
+		"command_hexes": {"terran": [5, 0], "zerg": [-5, 0]},
+		"groups": [
+			{"name": "terran", "resources": {}, "units": [marine]},
+			{"name": "zerg", "resources": {}, "units": [victim]},
+		],
+		"tile_resources": {},
+	}
+	var shot := {"unit_id": 1, "action_key": "attack_short", "path": [], "end_point": [-4, 0]}
+	if _compare_paths(tests, "elimination during hold", state, [shot], "terran", "elimination", false).is_empty():
+		return false
+	tests._pass("elimination takes precedence on the capture turn")
+	return true
+
+
+static func _test_paired_outcomes(tests: Node) -> bool:
+	var defender := _make_unit(2, Vector2i(3, 0))
+	defender.effects = [{"kind": "Stun", "duration": 1, "params": {}, "pending_first_tick": false}]
+	var state := {
+		"hex_radius": 5,
+		"command_hexes": {"terran": [5, 0], "zerg": [-5, 0]},
+		"groups": [
+			{"name": "terran", "resources": {}, "units": [_make_unit(1, Vector2i(-4, 0))]},
+			{"name": "zerg", "resources": {}, "units": [defender]},
+		],
+		"tile_resources": {},
+	}
+	var enter := {"unit_id": 1, "action_key": "fast_move", "path": [[-5, 0]], "end_point": [-5, 0]}
+	var entered := _compare_paths(tests, "entry", state, [enter], "", "", false)
+	if entered.is_empty() or entered.groups[0].units[0].cell != [-5, 0]:
+		tests._fail("entry must reach the command hex")
+		return false
+	entered.groups[1].units[0] = defender.duplicate(true)
+	if _compare_paths(tests, "hold", entered, [], "terran", "command_hex_capture", false).is_empty():
+		return false
+	entered.groups[0].units.append(_make_unit(3, Vector2i(-4, 0)))
+	var leave := {"unit_id": 1, "action_key": "fast_move", "path": [[-4, -1]], "end_point": [-4, -1]}
+	var replace := enter.duplicate(true)
+	replace.unit_id = 3
+	var relay := _compare_paths(tests, "replacement", entered, [leave, replace], "", "", false)
+	if relay.is_empty() or relay.groups[0].units[1].cell != [-5, 0]:
+		tests._fail("replacement must reach the original holder's hex")
+		return false
+	relay.groups[1].units[0] = defender.duplicate(true)
+	if _compare_paths(tests, "new holder", relay, [], "terran", "command_hex_capture", false).is_empty():
+		return false
+	relay.groups[1].units[0].cell = [5, 0]
+	if _compare_paths(tests, "both hold", relay, [], "", "simultaneous_command_hex_capture", true).is_empty():
+		return false
+	tests._pass("search, rollout and live adjudication agree across entry, hold, replacement and simultaneous capture")
+	return true
+
+
+# Supply the scene's committed input and keep session artifacts in memory.
+class SubmittedUnits extends UnitsContainer:
+	var actions: Array
+
+	func _build_player_actions_from_units(_state: Dictionary) -> Dictionary:
+		return {"terran": actions, "zerg": []}
+
+
+class LocalSession extends ArenaPlaytestController:
+	var artifacts := {}
+
+	func _publish_session(result: Dictionary) -> void:
+		artifacts = result
+
+
+static func _compare_paths(
+	tests: Node, label: String, state: Dictionary, actions: Array,
+	winner: String, reason: String, draw: bool
+) -> Dictionary:
+	# Freeze Terran's orders and stun the sole defender so search sees the same joint turn.
+	var search := PureStateOneTurnSearch.search(state, "zerg", {"terran": actions}, 1, 1)
+	var rollout: Dictionary = PureStateGameRollout.replay_turns(state, "terran", "zerg", [{"terran": actions, "zerg": []}])
+	var units := SubmittedUnits.new()
+	units.actions = actions
+	var session := LocalSession.new()
+	var scenario := {
+		"arena_playtest": {"enabled": true, "initial_state": state},
+		"groups": [{"name": "terran"}, {"name": "zerg", "ai": true}],
+	}
+	var commits := []
+	if session.setup(scenario, units, null):
+		session.turn_committed.connect(func(result, after): commits.append([result, after]))
+		EventBus.planning_started.emit()
+		EventBus.planning_complete.emit()
+		EventBus.turn_changed.emit(2)
+		EventBus.turn_changed.emit(2)
+	var artifacts := session.artifacts
+	session.free()
+	units.free()
+	if commits.size() != 1 or artifacts.is_empty() != reason.is_empty():
+		tests._fail("%s must commit once and publish only a finished session" % label)
+		return {}
+	var decision: Dictionary = commits[0][0]
+	var after: Dictionary = commits[0][1]
+	var scores: Dictionary = search.best_evaluation_breakdown
+	if rollout.get("turns_played") != 1 or rollout.get("final_state") != after:
+		tests._fail("%s rollout did not publish the resolved turn" % label)
+		return {}
+	var outcomes := [scores, rollout, decision]
+	if not artifacts.is_empty():
+		outcomes.append_array([artifacts.manifest, artifacts.trace])
+	for i in range(outcomes.size()):
+		var outcome: Dictionary = outcomes[i]
+		if outcome.get("winner") != winner or outcome.get("termination_reason") != reason or outcome.get("draw") != draw:
+			tests._fail("%s path %d disagreed: %s" % [label, i, outcome])
+			return {}
+	if draw and scores.total != 0.0:
+		tests._fail("a simultaneous hold must score zero despite material imbalance")
+		return {}
+	return after
+
+
+static func _test_partial_elimination(tests: Node) -> bool:
+	var before := {
+		"observer_group": "terran",
+		"command_hexes": {"terran": [5, 0], "zerg": [-5, 0]},
+		"groups": [
+			{"name": "terran", "units": [_make_unit(1, Vector2i.ZERO)]},
+			{"name": "zerg", "units": [_make_unit(2, Vector2i.RIGHT)]},
+		],
+	}
+	var after := before.duplicate(true)
+	after.groups[1].units.clear()
+	if not PureStateCommandHexRules.elimination_outcome(after, "terran", "zerg").is_empty():
+		tests._fail("An observer cannot confirm the last enemy died")
+		return false
+	after.groups[0].units.clear()
+	var observed: Dictionary = PureStateCommandHexRules.adjudicate_turn(before, after).outcome
+	if observed.draw or observed.winner != "" or observed.termination_reason != "":
+		tests._fail("An observer cannot infer a draw when unseen enemies could survive")
+		return false
+	before.erase("observer_group")
+	after.erase("observer_group")
+	if not PureStateCommandHexRules.adjudicate_turn(before, after).outcome.draw:
+		tests._fail("The authority must confirm mutual elimination")
+		return false
+	tests._pass("Only authority can confirm elimination of an unseen side")
+	return true

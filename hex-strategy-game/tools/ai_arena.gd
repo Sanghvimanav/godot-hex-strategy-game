@@ -15,6 +15,19 @@ const DeterministicShard = preload("res://tools/deterministic_shard.gd")
 const MANIFEST_SCHEMA_VERSION := 1
 
 
+var _definitions := []
+
+
+func _local_settings(profile: Dictionary) -> Dictionary:
+	var settings := GameplayAI.handwritten_settings(8, int(profile.own), 8, int(profile.replies))
+	for flag in profile.get("flags", {}):
+		if not settings.get(flag) is bool:
+			push_error("Unknown handwritten flag %s" % flag)
+			return {}
+		settings[flag] = profile.flags[flag]
+	return settings
+
+
 func _ready() -> void:
 	call_deferred("_run_arena")
 
@@ -32,6 +45,7 @@ func _run_arena() -> void:
 	var shard_count := int(args.get("shard-count", "1"))
 	var out_dir := str(args.get("out", "user://ai_arena"))
 	var rules_version := str(args.get("rules-version", "unknown"))
+	var code_revision := str(args.get("code-revision", "unknown"))
 
 	if shard_count <= 0 or shard_index < 0 or shard_index >= shard_count:
 		push_error("Invalid arena shard %d/%d" % [shard_index, shard_count])
@@ -43,6 +57,20 @@ func _run_arena() -> void:
 		return
 	var champion_settings := PureStateArenaSuite.agent_settings(champion_profile, champion_evaluator)
 	var challenger_settings := PureStateArenaSuite.agent_settings(challenger_profile, challenger_evaluator)
+	var local := args.has("local-plan")
+	var all_jobs := []
+	if local:
+		var plan: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(args["local-plan"]))
+		preset = "validation"
+		champion_profile = plan.champion.name
+		challenger_profile = plan.challenger.name
+		champion_settings = _local_settings(plan.champion)
+		challenger_settings = _local_settings(plan.challenger)
+		_definitions = preload("res://tools/arena_resources.gd").unit_definitions()
+		for opening in plan.seeds:
+			all_jobs.append_array(PureStateArenaSuite._make_pair_jobs(int(opening), preset, map_profile))
+	else:
+		all_jobs = PureStateArenaSuite.get_preset(preset, seed_base, map_profile)
 	if champion_settings.is_empty() or challenger_settings.is_empty():
 		push_error(
 			"Unknown arena agent config champion=%s/%s challenger=%s/%s" % [
@@ -55,7 +83,6 @@ func _run_arena() -> void:
 		get_tree().quit(1)
 		return
 
-	var all_jobs := PureStateArenaSuite.get_preset(preset, seed_base, map_profile)
 	if all_jobs.is_empty():
 		push_error("Unknown or empty arena preset '%s'. Available: %s" % [preset, str(PureStateArenaSuite.available_presets())])
 		get_tree().quit(1)
@@ -97,6 +124,7 @@ func _run_arena() -> void:
 		var champion_group := str(job.get("champion_group", ""))
 		var terran_settings := challenger_settings if challenger_group == "terran" else champion_settings
 		var zerg_settings := challenger_settings if challenger_group == "zerg" else champion_settings
+		var decision_times_ms := []
 		var result := PureStateGameRollout.play_game_with_settings(
 			job.get("state", {}) as Dictionary,
 			"terran",
@@ -104,7 +132,7 @@ func _run_arena() -> void:
 			terran_settings,
 			zerg_settings,
 			int(job.get("max_turns", 10)),
-			false
+			false, "", decision_times_ms if local else null
 		)
 
 		var valid := bool(result.get("valid", false))
@@ -160,6 +188,8 @@ func _run_arena() -> void:
 			"winner_agent": winner_agent,
 			"history": (result.get("history", []) as Array).duplicate(true),
 		})
+		if local:
+			traces.back()["decision_times_ms"] = decision_times_ms
 		print("[arena] %s family=%s radius=%d seed=%d challenger=%s result=%s/%s turns=%d search_ms=%.1f/%.1f sims=%d/%d" % [
 			str(job.get("game_id", "")),
 			str(job.get("base_scenario_id", "")),
@@ -184,6 +214,7 @@ func _run_arena() -> void:
 		"preset": preset,
 		"seed_base": seed_base,
 		"rules_version": rules_version,
+		"code_revision": code_revision,
 		"map_profile": map_profile,
 		"champion_profile": champion_profile,
 		"challenger_profile": challenger_profile,
