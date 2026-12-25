@@ -9,6 +9,9 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 static func run_all(tests: Node) -> bool:
 	var ok := true
+	ok = _test_selective_threat(tests) and ok
+	ok = _test_selective_capture(tests) and ok
+	ok = _test_depth_budget(tests) and ok
 	ok = _test_fog(tests) and ok
 	ok = _test_no_sight(tests) and ok
 	ok = _test_sighting_memory(tests) and ok
@@ -302,4 +305,63 @@ static func _test_no_sight(tests: Node) -> bool:
 		tests._fail("A seat without positive sight should see the full map")
 		return false
 	tests._pass("No positive sight disables fog for AI seats")
+	return true
+
+
+static func forced_threat() -> Dictionary:
+	var state := _one_hp_zergling_vs_marine_state()
+	var spire := "res://src/unit/definitions/spire.tres"
+	state.groups[0].units = [_make_unit(1, spire, Vector2i(-1, 0), 2)]
+	state.groups[1].units = [_make_unit(2, spire, Vector2i(1, 0))]
+	return state
+
+
+static func _test_selective_threat(tests: Node) -> bool:
+	var state := forced_threat()
+	var settings := GameplayAI.handwritten_settings(8, 4, 8, 4)
+	settings.selective_depth = true
+	var search: Dictionary = GameplayAI.new().plan_turn(state, "forced", 1, "zerg", "terran", settings).diagnostics
+	if search.best_worst_evaluation_breakdown.terminal >= 0 or search.best_worst_next_state.groups[0].units[0].health != 1:
+		tests._fail("Second volley must eliminate the immobile spire while the first-turn replay retains one HP")
+		return false
+	tests._pass("Selective continuation recognizes the second lethal volley")
+	return true
+
+
+static func capture_race() -> Dictionary:
+	var state := _one_hp_zergling_vs_marine_state()
+	var marine := "res://src/unit/definitions/marine.tres"
+	state.hex_radius = 2
+	state.command_hexes = {"zerg": [2, 0], "terran": [-2, 0]}
+	state.groups[0].units = [_make_unit(1, marine, Vector2i(-1, 0))]
+	state.groups[1].units = [_make_unit(2, marine, Vector2i(1, 0))]
+	return state
+
+
+static func _test_selective_capture(tests: Node) -> bool:
+	var settings := GameplayAI.handwritten_settings(8, 4, 8, 4)
+	settings.selective_depth = true
+	var search: Dictionary = GameplayAI.new().plan_turn(capture_race(), "race", 1, "zerg", "terran", settings).diagnostics
+	if not search.best_worst_evaluation_breakdown.draw or search.best_worst_next_state.has("turn_outcome"):
+		tests._fail("Both marines entering now and holding next turn should project a draw only after the hold")
+		return false
+	tests._pass("Selective continuation projects simultaneous command holds")
+	return true
+
+
+static func _test_depth_budget(tests: Node) -> bool:
+	var settings := GameplayAI.handwritten_settings(8, 4, 8, 8)
+	settings.selective_depth = true
+	var state := forced_threat()
+	var search: Dictionary = GameplayAI.choose_actions(state, "zerg", "terran", settings).diagnostics
+	if search.selective_depth.budget_skips == 0 or search.selective_depth.continued != 0 or search.simulations_run > 32:
+		tests._fail("A full-width matrix should record skipped lethal threats and stay inside the cap")
+		return false
+	settings.opponent_max_plans = 4
+	state.groups[0].units[0].health = 5
+	search = GameplayAI.choose_actions(state, "zerg", "terran", settings).diagnostics
+	if search.selective_depth.continued != 0:
+		tests._fail("Nonlethal volleys without an objective should stay at one turn")
+		return false
+	tests._pass("Depth respects quiet positions and exhausted budgets")
 	return true
