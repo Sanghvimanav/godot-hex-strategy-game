@@ -10,7 +10,69 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 
 static func run_all(tests: Node) -> bool:
-	return _test_marines_spread_two_tile_fire_across_likely_zergling_moves(tests)
+	return _test_distinct_threats(tests) and _test_frozen_proposals(tests) and _test_marines_spread_two_tile_fire_across_likely_zergling_moves(tests)
+
+
+static func _test_frozen_proposals(tests: Node) -> bool:
+	var state := _spread_fire_state()
+	var settings := GameplayAI.handwritten_settings(8, 4, 8, 4)
+	state.hex_radius = 1
+	state.groups[0].units.pop_back()
+	state.groups[1].units.append(_make_unit(5, "res://src/unit/definitions/zergling.tres", Vector2i(0, 1)))
+	var balanced := GameplayAI.choose_actions(state, "zerg", "terran", settings)
+	settings.distinct_threats = true
+	var revised := GameplayAI.choose_actions(state, "zerg", "terran", settings)
+	if balanced.diagnostics.distinct_threat_replaced or not revised.diagnostics.distinct_threat_replaced:
+		tests._fail("experimental GameplayAI should replace one redundant Marine reply")
+		return false
+	if balanced.diagnostics.counter_condition_cells != revised.diagnostics.counter_condition_cells:
+		tests._fail("distinct threats must preserve counter conditioning")
+		return false
+	var original: Array = balanced.diagnostics.ranked_results.map(func(plan): return plan.actions)
+	for plan in revised.diagnostics.ranked_results:
+		original.erase(plan.actions)
+	if not original.is_empty() or revised.diagnostics.simulations_run > 16:
+		tests._fail("distinct threats must preserve Balanced proposals and simulation cap")
+		return false
+	return true
+
+
+static func _legal(state: Dictionary, id: int, key: String, target: Array) -> Dictionary:
+	for action in PureStateLegalActions.get_legal_actions(state, id):
+		if action.action_key == key and action.end_point == target:
+			return action
+	return {}
+
+
+static func _test_distinct_threats(tests: Node) -> bool:
+	var state := _spread_fire_state()
+	var source := [
+		{"actions": [_legal(state, 1, "attack_short", [0, 0])], "proposal_score": 5},
+		{"actions": [_legal(state, 2, "attack_short", [0, 0])], "proposal_score": 4},
+		{"actions": [_legal(state, 1, "move_short", [2, 0])], "proposal_score": 3},
+		{"actions": [_legal(state, 2, "move_short", [0, -1])], "proposal_score": 2, "objective_progress": 1},
+		{"actions": [_legal(state, 2, "attack_short", [0, -1])], "proposal_score": 1},
+	]
+	var own := [{"actions": [_legal(state, 4, "fast_move", [0, -1])]}]
+	for plan in source + own:
+		if plan.actions[0].is_empty():
+			tests._fail("expected legal Marine spread fixture orders")
+			return false
+	var baseline := PureStatePlanIntents.select_opponent_candidates(state, "terran", source, 4)
+	var revised := preload("res://src/simulation/distinct_threats.gd").select(state, baseline, source, own)
+	var away := [{"actions": [_legal(state, 4, "fast_move", [-1, 0])]}]
+	if preload("res://src/simulation/distinct_threats.gd").select(state, baseline, source, away) != baseline:
+		tests._fail("a shot outside proposed destinations should leave the original replies intact")
+		return false
+	var actions := revised.map(func(plan): return plan.actions)
+	if baseline.size() != 4 or baseline[1].actions != source[1].actions or actions.size() != 4:
+		tests._fail("expected redundant attacks in the original four replies")
+		return false
+	for i in [0, 2, 3, 4]:
+		if source[i].actions not in actions:
+			tests._fail("second lane should replace redundant fire while preserving retreat and objective")
+			return false
+	return true
 
 
 static func _test_marines_spread_two_tile_fire_across_likely_zergling_moves(tests: Node) -> bool:

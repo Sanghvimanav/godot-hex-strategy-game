@@ -15,6 +15,7 @@ const EVALUATOR_HANDWRITTEN := "handwritten"
 const EVALUATOR_NEURAL := "neural"
 
 const DEFAULT_SETTINGS := {
+	"distinct_threats": false,
 	"policy": POLICY_OPPONENT_RESPONSE,
 	"evaluator": EVALUATOR_HANDWRITTEN,
 	"evaluator_settings": {},
@@ -141,7 +142,8 @@ static func choose_actions(
 		int(resolved.get("opponent_max_plans", 0)),
 		fixed_actions,
 		evaluator,
-		evaluator_settings
+		evaluator_settings,
+		resolved
 	)
 	if not bool(search.get("valid", false)):
 		var search_error := str(search.get("error", ""))

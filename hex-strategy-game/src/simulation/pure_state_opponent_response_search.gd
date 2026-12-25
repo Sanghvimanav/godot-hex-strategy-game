@@ -41,7 +41,8 @@ static func search(
 	opponent_max_plans: int = DEFAULT_OPPONENT_MAX_PLANS,
 	fixed_other_group_actions: Dictionary = {},
 	evaluator_mode: String = EVALUATOR_HANDWRITTEN,
-	evaluator_settings: Dictionary = {}
+	evaluator_settings: Dictionary = {},
+	tactical_settings: Dictionary = {}
 ) -> Dictionary:
 	var started_usec := Time.get_ticks_usec()
 	var invalid := _empty_result(group_name, opponent_group_name, evaluator_mode)
@@ -98,6 +99,15 @@ static func search(
 	)
 	if own_candidates.is_empty():
 		return invalid
+
+	# Keep the original conditioning cells and own rows fixed for this comparison.
+	var distinct_threat_replaced := false
+	if tactical_settings.get("distinct_threats", false) and opponent_max_plans == 4:
+		var revised := preload("res://src/simulation/distinct_threats.gd").select(
+			game_state, opponent_candidates, opponent_pool, own_candidates
+		)
+		distinct_threat_replaced = revised != opponent_candidates
+		opponent_candidates = revised
 
 	var own_intent_counts := PureStatePlanIntents.count_intents(own_candidates)
 	var opponent_intent_counts := PureStatePlanIntents.count_intents(opponent_candidates)
@@ -302,6 +312,7 @@ static func search(
 		"counter_injected_source_candidates": counter_injected_source_candidates,
 		"counter_condition_cells": counter_condition_cells.duplicate(true),
 		"opponent_source_candidates": opponent_pool.size(),
+		"distinct_threat_replaced": distinct_threat_replaced,
 		"own_candidates_considered": ranked.size(),
 		"opponent_candidates_considered": opponent_candidates.size(),
 		"own_candidate_intent_counts": own_intent_counts,
