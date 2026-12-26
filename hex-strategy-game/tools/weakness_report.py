@@ -1,13 +1,15 @@
 """Read-only, postgame triage for matched Arena screens."""
+from collections import Counter, defaultdict
 from fractions import Fraction
+from statistics import mean
 import json
 import math
 from pathlib import Path
 import re
 
 from arena_comparison import opening, signature
-from research_evidence import load_screen
-from handwritten_arena import TARGET_MS
+from research_evidence import load_controller, load_screen, policy
+from handwritten_arena import TARGET_MS, identity as arena_identity
 from specialist_report import retreats
 
 SIDES = ("terran", "zerg")
@@ -27,23 +29,16 @@ def read_run(ref, controller):
         record, manifest, traces = load_screen(Path(ref))
         games = manifest["games"]
     else:
-        run = controller.report(ref)
+        run, traces = load_controller(controller, ref)
         record, games = run["record"], run["games"]
-        if record["experiment_id"] != ref or record["status"] != "completed":
-            raise ValueError("Expected completed controller evidence")
-        traces = [controller.replay(ref, g["game_id"]) for g in games]
     exp = record["experiment_id"]
     if not re.fullmatch(r"exp-[a-z0-9-]+", exp) or not games or len(games) != len(traces):
         raise ValueError("Invalid experiment")
     for g, t in zip(games, traces):
         history = t["history"]
-        evidence = (record, g, t, *history)
         if (g["valid"] is not True or len(history) != g["turns_played"]
                 or len(t["decision_times_ms"]) != len(history)
                 or any(g[k] != t[k] for k in ("game_id", "pair_id", "winner_agent"))
-                or any(row.get("illegal_action") or row.get("hidden_information_leak")
-                       or row.get("legal_play", True) is not True
-                       or row.get("fair_information", True) is not True for row in evidence)
                 or any(turn["turn"] != i for i, turn in enumerate(history, 1))
                 or any(type(ms) not in (int, float) or not math.isfinite(ms) or ms < 0
                        for timing in t["decision_times_ms"] for ms in timing.values())):
@@ -54,7 +49,8 @@ def read_run(ref, controller):
 def matched(pairs, controller):
     expected = {}
     seen = set()
-    opponents = {}
+    starts = {}
+    opponents, aliases = {}, {}
     for pair in pairs:
         left, right = (read_run(ref, controller) for ref in pair)
         control, a, old, baseline = left
@@ -65,18 +61,29 @@ def matched(pairs, controller):
                 raise ValueError("Mixed tested policies or conditions")
         policies = [json.loads(f["challenger"]["configuration"]) for f in (a, b)]
         if (control == trial or any(policies[0][k] != policies[1][k] for k in ("own", "replies")) or len(old) != len(new)
-                or any(a[k] != b[k] for k in ("rules_version", "execution", "handwritten_evaluator"))):
+                or any(a[k] != b[k] for k in ("rules_version", "execution"))):
             raise ValueError("Unmatched runs")
-        opponent = json.loads(a["handwritten_evaluator"]["configuration"])
-        if opponents.setdefault(opponent["name"], opponent) != opponent:
-            raise ValueError("Mixed opponent policies")
+        profiles = []
+        for frozen in (a, b):
+            identity = frozen["handwritten_evaluator"]
+            profile = json.loads(identity["configuration"])
+            name = profile["name"]
+            settings = json.dumps(policy(profile), sort_keys=True)
+            if (identity != arena_identity(profile) or not re.fullmatch("[a-zA-Z0-9_-]+", name)
+                    or aliases.setdefault(name, settings) != settings):
+                raise ValueError("Mixed opponent policies")
+            profiles.append(opponents.setdefault(settings, profile))
+        if profiles[0] != profiles[1]:
+            raise ValueError("Unmatched opponents")
+        opponent = profiles[0]
         for g, h, x, y in zip(old, new, baseline, candidate):
-            policy = {k: v for k, v in opponent.items() if k != "name"}
-            key = (json.dumps(policy, sort_keys=True), g["game_id"])
-            if (key in seen or opening(g) != opening(h)
-                    or any(g[k] != h[k] for k in ("game_id", "challenger_group", "start_sha256"))):
+            refs = {(control, g["game_id"]), (trial, h["game_id"])}
+            start = (opening(g), g["start_sha256"])
+            if (seen.intersection(refs) or opening(g) != opening(h)
+                    or starts.setdefault(g["pair_id"], start) != start
+                    or any(g[k] != h[k] for k in ("pair_id", "game_id", "challenger_group", "start_sha256"))):
                 raise ValueError("Duplicate or unmatched replay")
-            seen.add(key)
+            seen.update(refs)
             yield control, trial, opponent, g, h, x, y
     if not seen:
         raise ValueError("Expected matched runs")
@@ -143,7 +150,7 @@ def hypotheses(opponent, game, left, right, difference):
             yield "focus_fire", 2
 
 
-def rank(losses):
+def rank(losses, attempts):
     groups = {}
     for i, loss in enumerate(losses, 1):
         for topic, effort in loss["hypotheses"].items():
@@ -151,16 +158,22 @@ def rank(losses):
             group["losses"].append(i)
     for group in groups.values():
         cases = [losses[i-1] for i in group["losses"]]
-        wins = sum(c["previous"] == "challenger" for c in cases)
-        draws = sum(c["previous"] == "draw" for c in cases)
+        by_seat = defaultdict(list)
+        for case in cases:
+            by_seat[case["opponent"], case["opening"], case["faction"]].append(case["previous"])
+        wins = sum(mean(value == "challenger" for value in results) for results in by_seat.values())
+        draws = sum(mean(value == "draw" for value in results) for results in by_seat.values())
         families = len({c["family"] for c in cases})
         opponents = len({c["opponent"] for c in cases})
         openings = len({c["opening"] for c in cases})
-        # Recurrence on distinct openings is a proxy. No independent reruns here.
-        priority = (2*wins + draws + len(cases)) * (families + opponents) * openings / group["effort"]
-        group.update(former_wins=wins, lost_points=wins + draws/2, frequency=len(cases),
+        repeats = sum(attempts[key] - 1 for key in by_seat)
+        reproduced = len(cases) - len(by_seat)
+        rate = reproduced / repeats if repeats else None
+        priority = (2*wins + draws + len(by_seat)) * (families + opponents) * openings / group["effort"]
+        group.update(former_wins=wins, lost_points=wins + draws/2, frequency=len(by_seat),
                      families=families, opponents=opponents, distinct_openings=openings,
-                     priority=priority, verified_repeats=None)
+                     priority=priority * (1 + (rate or 0)), verified_repeats=reproduced,
+                     repeat_attempts=repeats, reproduction_frequency=rate)
     return sorted(groups.values(), key=lambda r: (-r["priority"], r["hypothesis"]))
 
 
@@ -176,14 +189,14 @@ def report(pairs, controller=None, findings=()):
     result = dict(schema_version=1, diagnostic_only=True, new_losses=[], blocking_findings=[])
     blocks = set()
     rows = []
+    attempts = Counter()
     arms = dict(control=[], trial=[])
     for control, trial, opponent, a, b, x, y in matched(pairs, controller):
         arms["control"].append((a, x))
         arms["trial"].append((b, y))
         side = b["challenger_group"]
         name = opponent["name"]
-        if not re.fullmatch("[a-zA-Z0-9_-]+", name):
-            raise ValueError("Invalid opponent ID")
+        attempts[name, b["pair_id"], side] += 1
         rows.append(dict(faction=side, family=b["base_scenario_id"], opponent=name,
                          matchup=name+"/"+side, control=a["winner_agent"], trial=b["winner_agent"]))
         flags = reviews.pop((trial, b["game_id"]), set())
@@ -196,7 +209,7 @@ def report(pairs, controller=None, findings=()):
         if b["winner_agent"] == "champion" and a["winner_agent"] != "champion":
             diff = first_difference(x["history"], y["history"])
             result["new_losses"].append(dict(
-                family=b["base_scenario_id"], opponent=name, opening=b["pair_id"],
+                family=b["base_scenario_id"], opponent=name, opening=b["pair_id"], faction=side,
                 hypotheses=dict(hypotheses(opponent, b, x, y, diff)),
                 control=[control, a["game_id"]], trial=[trial, b["game_id"]],
                 first_difference=diff,
@@ -204,7 +217,7 @@ def report(pairs, controller=None, findings=()):
                 cause=None, findings=flags))
     if reviews:
         raise ValueError("Unmatched findings")
-    result["ranking"] = rank(result["new_losses"])
+    result["ranking"] = rank(result["new_losses"], attempts)
     result["overall"] = scores(rows)
     for field in ("family", "faction", "opponent", "matchup"):
         result[field] = {v: scores([r for r in rows if r[field] == v]) for v in sorted({r[field] for r in rows})}

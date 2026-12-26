@@ -10,31 +10,12 @@ import re
 import sys
 
 import arena_comparison
-import handwritten_arena as arena
 from research_controller import Controller
-from research_evidence import load_screen
+from research_evidence import load_controller, load_screen, policy, verify_conduct
 from research_execution import FAMILIES, SIDES, ROOT, digest, encode
 
 DOCS = ROOT / "docs/ai"
 WEIGHTS = dict(champion=30, strongest_research=20, specialists=25, historical=15, diverse=10)
-
-
-def policy(profile):
-    if not isinstance(profile["name"], str) or not profile["name"]:
-        raise ValueError("missing policy name")
-    if "specialist" in profile:
-        if set(profile) != {"name", "specialist"} or profile["specialist"] not in ("predictive", "rush", "retreat"):
-            raise ValueError("invalid specialist")
-    elif (set(profile) - {"name", "own", "replies", "flags"}
-          or any(type(profile[k]) is not int or not 1 <= profile[k] <= 8 for k in ("own", "replies"))
-          or not isinstance(profile.get("flags", {}), dict)
-          or set(profile.get("flags", {})) - arena.FLAGS
-          or any(type(v) is not bool for v in profile.get("flags", {}).values())):
-        raise ValueError("invalid policy")
-    settings = dict(profile)
-    settings.pop("name")
-    flags = settings.pop("flags", {})
-    return dict(settings, flags=sorted(key for key in flags if flags[key]))
 
 
 def validate_roster(roster):
@@ -148,24 +129,39 @@ def comparisons(rows, candidates):
 
     pairs = {}
     for key, groups in rows.items():
-        pairs[key] = defaultdict(list)
+        pairs[key] = defaultdict(lambda: defaultdict(list))
         for opponent, games in groups.items():
             for game in games:
-                pairs[key][opponent, game["scenario_seed"]].append(game)
+                pairs[key][opponent, game["scenario_seed"]][game["challenger_group"]].append(game)
     order = sorted(rows, key=lambda k: (len(candidates[k]["settings"]["flags"]), k))
     for left, right in combinations(order, 2):
         a, b = pairs[left], pairs[right]
         matched = a.keys() & b.keys()
         by_opponent = defaultdict(list)
         for pair in sorted(matched):
-            by_opponent[pair[0]].append((summary(a[pair]), summary(b[pair])))
+            by_opponent[pair[0]].append(pair)
         deltas = {}
-        for name, games in by_opponent.items():
-            resolved = [(x, y) for x, y in games if None not in (x["match_score"], y["match_score"])]
+        for name, openings in by_opponent.items():
+            resolved, sensitivity = [], []
+            joint = unmatched = 0
+            for pair in openings:
+                seats, caps = [], []
+                for side in SIDES:
+                    x, y = summary(a[pair][side]), summary(b[pair][side])
+                    caps.append(y["caps_as_losses"] - x["caps_as_losses"])
+                    if x["resolved"] and y["resolved"]:
+                        seats.append(y["match_score"] - x["match_score"])
+                    elif x["resolved"] or y["resolved"]:
+                        unmatched += 1
+                joint += len(seats)
+                if seats:
+                    resolved.append(mean(seats))
+                sensitivity.append(mean(caps))
             deltas[name] = dict(
-                openings=len(games), jointly_resolved_openings=len(resolved),
-                match_score_delta=mean(y["match_score"] - x["match_score"] for x, y in resolved) if resolved else None,
-                caps_as_losses_delta=mean(y["caps_as_losses"] - x["caps_as_losses"] for x, y in games))
+                openings=len(openings), jointly_resolved_openings=len(resolved),
+                jointly_resolved_seats=joint, unmatched_resolved_seats=unmatched,
+                match_score_delta=mean(resolved) if resolved else None,
+                caps_as_losses_delta=mean(sensitivity))
         yield dict(left=left, right=right, equal_work_limits=work(left) == work(right),
                    openings=len({seed for _, seed in matched}), unmatched_pairs=len(a.keys() ^ b.keys()),
                    opponents=deltas)
@@ -196,6 +192,7 @@ def leaderboard(roster, reports):
         key = digest(encode(candidate))
         candidates[key] = candidate
         games = report["games"]
+        verify_conduct(record, *games)
         if not games or len(games) % 2:
             raise ValueError("expected complete mirrored games")
         for a, b in zip(games[::2], games[1::2]):
@@ -231,11 +228,7 @@ def sources(args):
             raise ValueError("controller root required")
         controller = Controller(args.root)
         for exp in args.experiment:
-            report = controller.report(exp)
-            if report["record"]["status"] != "completed":
-                raise ValueError("incomplete experiment")
-            for game in report["games"]:
-                controller.replay(exp, game["game_id"])
+            report, _ = load_controller(controller, exp)
             yield report
 
 

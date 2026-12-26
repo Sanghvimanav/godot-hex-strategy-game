@@ -23,7 +23,11 @@ on registered validation openings use Arena record and trace consistency
 checks without a published digest. For [controller](research-controller.md)
 development results, repeat `--experiment` with explicit IDs in one private
 root and use a roster pinned to that control revision. The CLI verifies each
-completed report and replay. Keep pools and rules revisions separate. The
+completed report and replay. The league and weakness report reject conduct
+violations recorded on the experiment, game, trace or any turn. Validation
+screens require a nonempty starting state, consistent survivors and matching
+capture evidence and trace termination reasons where recorded. Historical
+T20 traces omit the reason on the trace itself. Keep pools and rules revisions separate. The
 Python function `leaderboard(roster, reports)` expects already verified
 reports. Use the CLI for files. Rebuilding reads canonical evidence directly,
 independent of the disposable controller index.
@@ -68,9 +72,11 @@ separate and unassessed.
   observed resolution pattern. Fewer than two contributing openings give
   no interval. Repeated selection on inspected openings can bias estimates.
 - Comparisons subtract left from right on shared opponent/opening pairs.
-  Repeats and both seats contribute to each arm's opening mean. Each shared
-  opening then contributes once. Resolved deltas require at least one
-  terminal game per arm on that opening. The caps-as-losses delta uses both
-  seats throughout. Check unequal work limits and unmatched pairs before
+  Average repeats per faction within each arm. A faction contributes a
+  resolved delta only when both arms resolved that seat at least once.
+  `unmatched_resolved_seats` counts seats resolved in just one arm on
+  shared openings. Average eligible faction deltas within each opening,
+  then average contributing openings equally. The caps-as-losses delta
+  includes both seats on every shared opening. Check unequal work limits and unmatched pairs before
   interpreting differences. T20's Selective arm allows extra continuation
   work. Its caps-as-losses delta against retreat punish is −0.1875.
