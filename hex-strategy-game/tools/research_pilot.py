@@ -92,6 +92,44 @@ def allocation(controller):
     return games, seconds
 
 
+def _audit_drill(events, receipts):
+    """The interrupted attempt was the final reservation in this specific pilot."""
+    attempt = "exp-p140-stop:1"
+    terran = "medic_hold-s152162-challenger-terran"
+    zerg = "medic_hold-s152162-challenger-zerg"
+    start = next(i for i, e in enumerate(events) if e["action"] == "reserve" and e["attempt"] == attempt)
+    if any(e["action"] in ("stop", "pause", "resume") for e in events[:start]):
+        raise ValueError("Unexpected earlier interruption")
+
+    def milestone(event):
+        action = event["action"]
+        if action == "recovery":
+            if event["attempt_id"] != attempt or event["retry"]:
+                raise ValueError("Unexpected drill recovery")
+            return event["data"]["kind"]
+        if action in ("stop", "resume"):
+            return action, event["mode"]
+        if action == "usage":
+            return action, event["games"]
+        if action == "iteration":
+            return action, event["experiment_id"], event["decision"]["blocks"]
+        return action
+
+    drill = events[start:]
+    if [milestone(e) for e in drill] != [
+        "reserve", "assigned", ("usage", 1), "artifact", "progress", ("usage", 2),
+        ("stop", "stopped"), "finish", ("iteration", "exp-p140-trial-joint-edits", ["stopped"]),
+        "interrupted", ("resume", "running"), "acknowledged_failure", ("stop", "stopped"),
+    ]:
+        raise ValueError("Unexpected interruption sequence")
+    assigned, artifact, progress, interrupted, acknowledged = [e["data"] for e in drill if e["action"] == "recovery"]
+    if (assigned["games"] != [terran, zerg] or artifact["class"] != "trace"
+            or receipts != {terran: artifact["sha256"]} or list(progress["results"]) != [terran]
+            or progress["results"][terran]["sha256"] != artifact["sha256"]
+            or interrupted["results"] or acknowledged["pending"] != [zerg]):
+        raise ValueError("Unexpected interruption evidence")
+
+
 def audit(controller):
     """Check the closed #140 journal and every replay, without dispatch."""
     from datetime import datetime
@@ -148,6 +186,7 @@ def audit(controller):
             digests.add(game["replay"])
         arms[attempt] = dict(manifest=run.get("sha256"), seconds=finish["seconds"], launches=finish["games"],
                              receipts={g["game_id"]: g["replay"] for g in run["games"]})
+    _audit_drill(events, arms["exp-p140-stop:1"]["receipts"])
     daily = budget_summary(events, datetime.fromisoformat(events[-1]["at"]))
     return dict(arms=arms, daily=daily, verified=len(digests), outcomes=[d["outcome"] for d in decisions])
 

@@ -43,6 +43,17 @@ def _summary(status, experiment_id):
     }
 
 
+def _needs_absence_check(status, attempt):
+    """An older interruption cannot certify absence after failed settlement."""
+    for event in reversed(status["events"]):
+        if event["action"] == "finish" and event["attempt"] == attempt:
+            return event["failed"]
+        if (event["action"] == "recovery" and event["attempt_id"] == attempt
+                and event["data"]["kind"] == "interrupted"):
+            return False
+    return False
+
+
 def _validate_receipt(item):
     if (not isinstance(item, dict) or set(item) != {"game_id", "outcome", "sha256"}
             or not isinstance(item["game_id"], str)
@@ -84,7 +95,7 @@ def validate_recovery_event(status, experiment_id, attempt_id, data, retry):
             if game != receipt["game_id"] or game not in pending:
                 raise ValueError("Unexpected game result")
             pending.remove(game)
-        if kind == "interrupted" and (abandoned or not pending):
+        if kind == "interrupted" and (not pending or (abandoned and not _needs_absence_check(status, attempt_id))):
             raise ValueError("No active pending work")
         if kind == "returned" and not abandoned:
             raise ValueError("Worker was not missing")
@@ -97,7 +108,7 @@ def validate_recovery_event(status, experiment_id, attempt_id, data, retry):
         if (not abandoned or not summary["pending"] or summary["acknowledged_failure"]
                 or data.get("pending") != summary["pending"] or plan["allow_retry"]
                 or reserved.get("experiment") != experiment_id or not settled.get("failed")
-                or settled["games"] < len(summary["results"])):
+                or _needs_absence_check(status, attempt_id) or settled["games"] < len(summary["results"])):
             raise ValueError("Require a reconciled failed attempt and exact missing IDs")
     elif kind == "retry":
         if not abandoned or not summary["pending"]:
@@ -157,7 +168,7 @@ class Recovery:
                     raise ValueError("Unknown or conflicting game")
             missing = summary["worker"] not in live_workers
             abandoned = attempt_id in summary["abandoned"]
-            if missing and pending and not abandoned:
+            if missing and pending and (not abandoned or _needs_absence_check(status, attempt_id)):
                 kind, reason = "interrupted", "Worker absent from inventory"
             elif not missing and abandoned:
                 kind, reason = "returned", "Worker present again in inventory"

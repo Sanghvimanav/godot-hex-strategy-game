@@ -54,7 +54,10 @@ The first hypothesis tested whether diverse replies could help after T20's
 retreat-punishment weakness. Its decision digest
 `0087d45860c7b2c46e9508e22f9b89ed4e7b33fdb8a50c2bd28b1422b4a184e7`
 is the predecessor of the second trial, which tested own-plan coordination
-on different development openings. Both remain Experimental. Next, inspect
+on different development openings. Both decisions were inconclusive and
+remain Experimental. The second decision was recorded after the failed drill
+settlement while the controller was stopped. Its operational block was
+`stopped`, so it issued no follow-up recommendation. Next, inspect
 whether eligible replacement slots were available and whether edited plans
 were selected. The replays establish submitted orders only. The two sets
 are different, so their Terran score difference cannot be attributed to a flag.
@@ -102,7 +105,10 @@ No synthetic observations enter the measured records. No schedule was enabled.
 ## Verification and owner decision
 
 Run from the repository root. The tests check the archived manifest bytes
-and receipt coverage. For the private audit, copy the stopped archive's
+and receipt coverage. The audit checks the drill sequence from the first
+receipt through the second launch, emergency stop, failed settlement,
+second decision, verified absence, resume, acknowledgment of the missing
+Zerg game and final stop. For the private audit, copy the stopped archive's
 queue outside Git. Keep the temporary copy private and never resume it.
 
 ```sh
