@@ -1,0 +1,311 @@
+"""Local research queue. No runner, workflow binding or scheduler access."""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import sys
+import tempfile
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from research_recovery import validate_recovery_event
+from experiment_records import COMMIT_SHA_PATTERN, validate_record
+
+
+DAILY_GAMES = 10_000
+EXPERIMENT_SECONDS = 3_600
+
+
+def _pinned_revision(revision):
+    return (isinstance(revision, str) and revision.startswith("git:")
+            and COMMIT_SHA_PATTERN.fullmatch(revision[4:]))
+
+
+def _pinned_opponent(identifier):
+    if not isinstance(identifier, str):
+        return False
+    name, _, revision = identifier.partition("@")
+    return re.fullmatch("[a-z0-9][a-z0-9_-]*", name) and _pinned_revision(revision)
+
+
+def _validate_plan(plan):
+    if not isinstance(plan, dict):
+        raise ValueError("Expected a research plan object")
+    try:
+        json.dumps(plan, allow_nan=False)
+        record = validate_record(plan.get("record"))
+    except TypeError as error:
+        raise ValueError("Malformed research record") from error
+    if record["status"] != "planned" or "backfill" in record or record["measurements"]:
+        raise ValueError("Expected a fresh planned Experiment record")
+    for field in ("observation", "metric", "success", "failure"):
+        if not isinstance(plan.get(field), str) or not plan[field].strip():
+            raise ValueError(f"Missing {field}")
+    if plan["success"].strip().casefold() == plan["failure"].strip().casefold():
+        raise ValueError("Conflicting success and failure criteria")
+    frozen = record["frozen_conditions"]
+    for revision in (frozen["code_revision"], plan.get("control_revision")):
+        if not _pinned_revision(revision):
+            raise ValueError("Challenger and control require git:<full SHA>")
+    if frozen["execution"]["runner_type"] != "local":
+        raise ValueError("Only local plans allowed")
+    opponents = plan.get("opponents")
+    if (not isinstance(opponents, list) or not opponents
+            or not all(map(_pinned_opponent, opponents)) or len(set(opponents)) != len(opponents)):
+        raise ValueError("Expected distinct name@git:<full SHA> opponents")
+    roles = {"development": "familiar_evaluation", "validation": "unfamiliar_evaluation"}
+    pool = plan.get("pool")
+    sources = record["data_sources"]
+    if (not isinstance(pool, str) or pool not in roles or len(sources) != 1
+            or sources[0]["role"] != roles[pool]
+            or sources[0]["source_id"] != frozen["fixture_or_seed_source"]
+            or record["pipeline"].get("training_source_ids") != []):
+        raise ValueError("Expected one matching development or validation source without training")
+    if type(plan.get("allow_retry")) is not bool:
+        raise ValueError("Declare allow_retry explicitly")
+
+    budget = plan.get("budget")
+    if not isinstance(budget, dict):
+        raise ValueError("Missing budget")
+    games = budget.get("games")
+    seconds = budget.get("compute_seconds")
+    rate = plan.get("seconds_per_game")
+    if (type(games) is not int or not 0 < games <= DAILY_GAMES
+            or type(seconds) is not int or not 0 < seconds <= EXPERIMENT_SECONDS
+            or type(rate) not in (int, float) or not 0 < rate <= seconds / games
+            or type(budget.get("usd")) not in (int, float) or budget["usd"] != 0):
+        raise ValueError("Invalid or infeasible game, time or cost budget")
+    stops = plan.get("stop_points")
+    if (not isinstance(stops, list) or not stops or stops[-1] != games
+            or any(type(n) is not int or n <= 0 or n % 2 for n in stops)
+            or stops != sorted(set(stops))):
+        raise ValueError("Increasing paired-game stop points must end at game budget")
+    return record["experiment_id"]
+
+
+def _checksum(events):
+    payload = json.dumps(events, sort_keys=True, allow_nan=False).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+class _Transaction(dict):
+    def __init__(self, events):
+        super().__init__(mode="idle", experiments={}, events=[])
+        self.previous = "idle"
+        for event in events:
+            self._apply(event)
+
+    def _validate_recovery(self, experiment_id, attempt_id, data, retry):
+        item = self["experiments"].get(experiment_id)
+        if not item or item["attempt_id"] != attempt_id:
+            raise ValueError("Unknown or stale attempt")
+        if retry and (self["mode"] != "running" or item["plan"]["allow_retry"] is not True):
+            raise ValueError("Retry blocked by controller or plan")
+        validate_recovery_event(self, experiment_id, attempt_id, data, retry)
+
+    def _apply(self, event):
+        if event["action"] == "queue":
+            self["experiments"][event["experiment_id"]] = {
+                "plan": event["plan"], "attempt_id": event["attempt_id"], "evidence": []
+            }
+        elif event["action"] in {"pause", "stop", "resume", "start"}:
+            if self["mode"] in {"running", "idle"}:
+                self.previous = self["mode"]
+            self["mode"] = event["mode"]
+        elif event["action"] == "evidence":
+            self["experiments"][event["experiment_id"]]["evidence"].append(event["reference"])
+        elif event["action"] == "recovery":
+            # Replay with the same prerequisites as new events. An older writer
+            # may have recorded a release before its evidence was linked.
+            self._validate_recovery(event["experiment_id"], event["attempt_id"], event["data"], event["retry"])
+            if event["retry"]:
+                item = self["experiments"][event["experiment_id"]]
+                identity, number = item["attempt_id"].split(":")
+                item["attempt_id"] = f"{identity}:{int(number) + 1}"
+        elif event["action"] not in {"reserve", "usage", "finish"}:
+            raise ValueError("Unknown queue event")
+        self["events"].append(event)
+
+    def append(self, action, reason, **details):
+        """Resource accounting extension. Finishing remains legal during a stop."""
+        if action not in {"reserve", "usage", "finish"}:
+            raise ValueError("Expected a resource event")
+        if action == "reserve" and self["mode"] in {"paused", "stopped"}:
+            raise ValueError("Admission blocked by controller")
+        self._append(action, reason, **details)
+
+    def _append(self, action, reason, **details):
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("reason required")
+        self._apply(dict(action=action, reason=reason, at=datetime.now(timezone.utc).isoformat(), **details))
+
+    def pause(self, reason):
+        if self["mode"] in {"idle", "running"}:
+            self._append("pause", reason, mode="paused")
+
+    def record_recovery(self, experiment_id, attempt_id, reason, data, *, retry=False):
+        """Extension for recovery, which verifies worker loss and reconciles evidence."""
+        self._append("recovery", reason, experiment_id=experiment_id, attempt_id=attempt_id,
+                    data=data, retry=retry)
+
+
+class Controller:
+    def __init__(self, root: Path):
+        self.root = Path(root)
+        self.history = self.root / "queue.json"
+
+    @contextmanager
+    def locked_status(self):
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (self.root / "queue.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock.seek(0, os.SEEK_END)
+            try:
+                journal = json.loads(self.history.read_text())
+            except FileNotFoundError:
+                if lock.tell() or (self.root / "queue.sqlite").exists():
+                    raise ValueError("Missing research journal, restore from backup")
+                self._commit([])
+                events = []
+            else:
+                events = journal.get("events") if isinstance(journal, dict) else None
+                if (not isinstance(events, list) or journal.get("version") != 1
+                        or journal.get("sha256") != _checksum(events)):
+                    raise ValueError("Invalid research journal, restore from backup")
+            if not lock.tell():
+                lock.write("initialized")
+                lock.flush()
+                os.fsync(lock.fileno())
+            state = _Transaction(events)
+            yield state
+            if len(state["events"]) != len(events):
+                self._commit(state["events"])
+
+    def _commit(self, events):
+        # A crash leaves either the entire prior journal or the entire new journal.
+        with tempfile.NamedTemporaryFile(dir=self.root, mode="w", delete=False) as stream:
+            pending = Path(stream.name)
+            try:
+                json.dump({"version": 1, "events": events, "sha256": _checksum(events)}, stream, allow_nan=False)
+                stream.flush()
+                os.fsync(stream.fileno())
+                os.replace(pending, self.history)
+                directory = os.open(self.root, os.O_RDONLY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+            finally:
+                pending.unlink(missing_ok=True)
+
+    def status(self):
+        with self.locked_status() as state:
+            return dict(state)
+
+    def queue(self, plan, reason):
+        identity = _validate_plan(plan)
+        with self.locked_status() as state:
+            if identity in state["experiments"]:
+                if state["experiments"][identity]["plan"] != plan:
+                    raise ValueError("Frozen plan conflict for " + identity)
+            else:
+                state._append("queue", reason, experiment_id=identity, attempt_id=identity + ":1", plan=plan)
+            return dict(state)
+
+    def start(self, reason):
+        with self.locked_status() as state:
+            if state["mode"] == "idle":
+                state._append("start", reason, mode="running")
+            elif state["mode"] != "running":
+                raise ValueError("Explicit resume required")
+            return dict(state)
+
+    def pause(self, reason):
+        with self.locked_status() as state:
+            state.pause(reason)
+            return dict(state)
+
+    def stop(self, reason):
+        with self.locked_status() as state:
+            if state["mode"] != "stopped":
+                state._append("stop", reason, mode="stopped")
+            return dict(state)
+
+    def resume(self, reason):
+        with self.locked_status() as state:
+            if state["mode"] in {"paused", "stopped"}:
+                state._append("resume", reason, mode=state.previous)
+            return dict(state)
+
+    def link_evidence(self, experiment_id, attempt_id, reference, reason):
+        with self.locked_status() as state:
+            item = state["experiments"].get(experiment_id)
+            if not item or attempt_id != item["attempt_id"]:
+                raise ValueError("Unknown or stale attempt")
+            if not isinstance(reference, str) or not reference.strip():
+                raise ValueError("Evidence reference required")
+            if reference not in item["evidence"]:
+                state._append("evidence", reason, experiment_id=experiment_id,
+                             attempt_id=attempt_id, reference=reference)
+            return dict(state)
+
+    def rebuild(self):
+        """Publish a disposable read-only snapshot for analysis."""
+        with self.locked_status() as state, tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            snapshot = Path(tmp) / "queue.sqlite"
+            with closing(sqlite3.connect(snapshot)) as db, db:
+                db.execute("CREATE TABLE experiments (experiment_id TEXT PRIMARY KEY, attempt_id TEXT, plan TEXT, evidence TEXT)")
+                db.executemany("INSERT INTO experiments VALUES (?, ?, ?, ?)", (
+                    (key, item["attempt_id"], json.dumps(item["plan"]), json.dumps(item["evidence"]))
+                    for key, item in state["experiments"].items()
+                ))
+                db.execute("CREATE TABLE events (sequence INTEGER PRIMARY KEY, action TEXT, event TEXT)")
+                db.executemany("INSERT INTO events(action, event) VALUES (?, ?)", (
+                    (event["action"], json.dumps(event)) for event in state["events"]
+                ))
+            os.replace(snapshot, self.root / snapshot.name)
+            return dict(state)
+
+    def dry_run(self, plan):
+        identity = _validate_plan(plan)
+        games = plan["budget"]["games"]
+        return {"experiment_id": identity, "games": games, "usd": 0,
+                "estimated_compute_seconds": games * plan["seconds_per_game"], "games_launched": 0}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True, help="Private local controller directory")
+    commands = parser.add_subparsers(dest="action", required=True)
+    for action in ("dry-run", "queue", "status", "start", "pause", "resume", "stop", "rebuild"):
+        command = commands.add_parser(action)
+        if action in ("dry-run", "queue"):
+            command.add_argument("plan", type=Path)
+        if action not in ("dry-run", "status", "rebuild"):
+            command.add_argument("--reason", required=True)
+    args = parser.parse_args()
+    controller = Controller(args.root)
+    try:
+        if args.action in ("dry-run", "queue"):
+            plan = json.loads(args.plan.read_text())
+            result = controller.dry_run(plan) if args.action == "dry-run" else controller.queue(plan, args.reason)
+        elif args.action in ("status", "rebuild"):
+            result = getattr(controller, args.action)()
+        else:
+            result = getattr(controller, args.action)(args.reason)
+    except (OSError, ValueError, sqlite3.Error) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
