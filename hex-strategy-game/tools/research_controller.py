@@ -87,6 +87,9 @@ def _validate_plan(plan):
             or any(type(n) is not int or n <= 0 or n % 2 for n in stops)
             or stops != sorted(set(stops))):
         raise ValueError("Increasing paired-game stop points must end at game budget")
+    if "iteration" in plan:
+        import research_iteration
+        research_iteration.validate(plan)
     return record["experiment_id"]
 
 
@@ -143,7 +146,7 @@ class _Transaction(dict):
                 item = self["experiments"][event["experiment_id"]]
                 identity, number = item["attempt_id"].split(":")
                 item["attempt_id"] = f"{identity}:{int(number) + 1}"
-        elif event["action"] not in {"reserve", "usage", "finish"}:
+        elif event["action"] not in {"reserve", "usage", "finish", "iteration"}:
             raise ValueError("Unknown queue event")
         self["events"].append(event)
 
@@ -230,6 +233,9 @@ class Controller:
                 if state["experiments"][identity]["plan"] != plan:
                     raise ValueError("Frozen plan conflict for " + identity)
             else:
+                if "iteration" in plan:
+                    import research_iteration
+                    research_iteration.freeze(state, plan)
                 state._append("queue", reason, experiment_id=identity, attempt_id=identity + ":1", plan=plan)
             return dict(state)
 
@@ -285,6 +291,10 @@ class Controller:
     def replay(self, experiment_id, game_id):
         import research_execution
         return research_execution.replay(self, experiment_id, game_id)
+
+    def iterate(self, review):
+        import research_iteration
+        return research_iteration.iterate(self, review)
 
     def rebuild(self):
         """Publish a disposable read-only snapshot for analysis."""
@@ -356,12 +366,15 @@ def main():
             command.add_argument("--godot", default="godot")
         if action == "replay":
             command.add_argument("game_id")
+    commands.add_parser("iterate").add_argument("review", type=Path)
     args = parser.parse_args()
     controller = Controller(args.root)
     try:
         if args.action in ("dry-run", "queue"):
             plan = json.loads(args.plan.read_text())
             result = controller.dry_run(plan) if args.action == "dry-run" else controller.queue(plan, args.reason)
+        elif args.action == "iterate":
+            result = controller.iterate(json.loads(args.review.read_text()))
         elif args.action == "execute":
             result = controller.execute(args.experiment_id, godot=args.godot)
         elif args.action == "report":

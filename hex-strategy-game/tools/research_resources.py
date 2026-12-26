@@ -254,3 +254,8 @@ class Admission:
                 state.append("reserve", "simulated local worker", day=ledger.day,
                              since=ledger.now.isoformat(), **asdict(request))
             return reason
+
+
+def budget_summary(events, now):
+    """Summarize a consistent controller snapshot without reacquiring its lock."""
+    return _Ledger(events, now).report()
