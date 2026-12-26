@@ -122,8 +122,8 @@ class Dashboard:
 
     def summary(self):
         data = dict(mode="unavailable", index="unavailable", resources=None, experiments=[],
-                    league=None, weaknesses=None, pool="development" if self.root else "validation")
-        runs = []
+                    archive=not self.root, league=None, weaknesses=None, pool="development" if self.root else "validation")
+        runs = {}
         if self.root:
             try:
                 controller = Snapshot(self.root)
@@ -141,6 +141,11 @@ class Dashboard:
             row = dict(id=exp if re.fullmatch("exp-[a-z0-9-]+", exp) else "Unknown", status="unavailable")
             data["experiments"].append(row)
             try:
+                pool = item["plan"]["pool"] if self.root else "validation"
+                if pool not in ("development", "validation"):
+                    raise ValueError("Unsupported evidence pool")
+                row["pool"] = pool
+                runs.setdefault(pool, [])
                 if self.root:
                     attempt = item["attempt_id"]
                     row.update(limit=item["plan"]["budget"]["games"])
@@ -160,20 +165,29 @@ class Dashboard:
                     run, _ = screen_run(item)
                 row.update(experiment(run))
                 if row["status"] == "completed":
-                    runs.append(run)
+                    runs[pool].append(run)
             except BAD_INPUT:
                 continue
-        try:
-            board = leaderboard(self.roster, runs)
-            for row in board["leaderboard"]:
-                del row["categories"]  # The viewer uses per-opponent splits only.
-            data["league"] = {key: board[key] for key in ("leaderboard", "experiments", "comparisons")}
-            data["league"]["reference"] = self.roster["opponents"]["strongest_research"][0]["name"]
-        except BAD_INPUT:
-            pass
+        if not runs:
+            runs[data["pool"]] = []
+        leagues = {}
+        for pool, reports in runs.items():
+            try:
+                board = leaderboard(self.roster, reports)
+                for row in board["leaderboard"]:
+                    del row["categories"]  # The viewer uses per-opponent splits only.
+                league = {key: board[key] for key in ("leaderboard", "experiments", "comparisons")}
+                league["reference"] = self.roster["opponents"]["strongest_research"][0]["name"]
+                leagues[pool] = league
+            except BAD_INPUT:
+                leagues[pool] = None
+        if len(leagues) == 1:
+            data["pool"], data["league"] = next(iter(leagues.items()))
+        else:
+            data.update(pool="mixed", leagues=leagues)
         if self.pairs:
             try:
-                verified = {r["record"]["experiment_id"]: r for r in runs}
+                verified = {r["record"]["experiment_id"]: r for reports in runs.values() for r in reports}
                 if any(exp not in verified for pair in self.pairs for exp in pair):
                     raise ValueError("Missing pair")
                 if self.root:

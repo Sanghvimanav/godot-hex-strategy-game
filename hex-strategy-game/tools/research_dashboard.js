@@ -17,23 +17,25 @@ const table = (headers,rows) => rows.length ? `<div class="scroll" tabindex="0">
   <tbody>${rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : empty;
 const options = (items,selected) => items.map(([id,label]) =>
   `<option value="${id}" ${id===selected?'selected':''}>${label}</option>`).join('');
-let data, rows, done, board, weak, version=0;
+let data, rows, done, boards, weak, version=0;
 
 function overview(){
-  if(data.pool==='development' && data.mode==='unavailable') return note('Controller unavailable. Check the private root and journal.');
+  if(!data.archive && data.mode==='unavailable') return note('Controller unavailable. Check the private root and journal.');
   const games = done.flatMap(r=>r.games);
   const pending = rows.filter(r=>['planned','in_progress'].includes(r.status));
   const overall = weak?.overall;
   const labels = data.arms?.map(id=>title(done.find(r=>r.id===id)?.candidate));
-  const leader = board?.leaderboard[0];
   const head = `<section>${metric('Completed',done.length)}${metric('Verified games',games.length)}
-    ${metric('Pending',data.pool==='validation'?'—':pending.length)}
+    ${metric('Pending',data.archive?'—':pending.length)}
     ${metric('New losses',overall?weak.new_losses.length:'—')}</section>`;
-  const coverage = panel('Research league',
-    note(leader?.research_score!=null ? `Highest score · ${variant(leader.id)} (${pct(leader.research_score)})` :
-      'No weighted leader. Complete coverage is required.')+
-    note(`Strongest research slot · ${title(board?.reference)} (provisional)`)+
-    '<a href="#league">Inspect opponents →</a>');
+  const coverage = boards.map(([pool,board])=>{
+    const leader = board?.leaderboard[0];
+    return panel(title(pool)+' league', board ?
+      note(leader?.research_score!=null ? `Highest score · ${variant(board,leader.id)} (${pct(leader.research_score)})` :
+        'No weighted leader. Complete coverage is required.')+
+      note(`Strongest research slot · ${title(board?.reference)} (provisional)`)+
+      '<a href="#league">Inspect opponents →</a>' : note('League unavailable.'));
+  }).join('');
   const comparisons = overall ? panel('Match scores by opponent',
     `<p><i></i> ${labels?.[0]||"Control"}　<i class="trial"></i> Trial · ${labels?.[1]||"—"}　<span>Δ in pp</span></p>`+
     Object.entries({...weak.opponent,overall}).map(([name,s])=>
@@ -50,14 +52,14 @@ function overview(){
 }
 
 function work(items){
-  return table(['Experiment','Status','Verified games','Limit'],items.map(r=>[
-    r.games?.length ? link(r.id,'',1,r.id) : r.id,title(r.status),r.games?.length??'—',r.limit??'—']));
+  return table(['Experiment','Pool','Status','Verified games','Limit'],items.map(r=>[
+    r.games?.length ? link(r.id,'',1,r.id) : r.id,title(r.pool),title(r.status),r.games?.length??'—',r.limit??'—']));
 }
 
 function historyTable(items){
   return panel('Results over time',note('In measurement order. Opponents and work limits may differ. Elo ranges reflect uncertainty across openings.')+
-    table(['Measured · UTC','Challenger vs opponent','Score','W / D / L','Caps','Caps as losses','Elo Δ','95% range'],
-      items.map(r=>[new Date(r.at).toISOString().slice(5,19).replace('T',' '),link(r.id,'',1,versus(r)),
+    table(['Measured · UTC','Pool','Challenger vs opponent','Score','W / D / L','Caps','Caps as losses','Elo Δ','95% range'],
+      items.map(r=>[new Date(r.at).toISOString().slice(5,19).replace('T',' '),title(r.pool),link(r.id,'',1,versus(r)),
       pct(r.stats.match_score),outcome(r.stats),r.stats.unresolved,pct(r.stats.caps_as_losses),
       r.stats.elo_difference==null?'—':Math.round(r.stats.elo_difference),interval(r.stats)])));
 }
@@ -66,21 +68,25 @@ function experiments(){
   return panel('Experiment register',work(rows))+historyTable(done);
 }
 
-function variant(id){
+function variant(board,id){
   const r=done.find(r=>board.experiments[r.id]?.candidate===id);
   return title(r?.candidate)+' · '+id.slice(0,6);
 }
 
 function league(){
+  return boards.map(([pool,board])=>`<h2>${title(pool)}</h2>`+standings(board)).join('');
+}
+
+function standings(board){
   if(!board) return note('League unavailable. Check that completed reports match the roster revision and opponents.');
   if(!board.leaderboard.length) return empty;
   return note('Weighted research scores require resolved results in every opponent, faction and map cell. Champion qualification remains unassessed.')+
-    board.leaderboard.map(r=>panel(variant(r.id),note(`Weighted score ${pct(r.research_score)} · Elo 95% range ${interval(r)} · ${r.missing_cells.length} missing cells · ${r.unresolved_cells.length} unresolved cells`)+
+    board.leaderboard.map(r=>panel(variant(board,r.id),note(`Weighted score ${pct(r.research_score)} · Elo 95% range ${interval(r)} · ${r.missing_cells.length} missing cells · ${r.unresolved_cells.length} unresolved cells`)+
       table(['Opponent','Games','Score','W / D / L','Caps','Terran','Zerg','Elo 95% range'],Object.entries(r.opponents).map(([name,s])=>[
         title(name),s.games,pct(s.match_score),outcome(s),s.unresolved,pct(s.factions.terran.match_score),pct(s.factions.zerg.match_score),interval(s)]))+
       Object.entries(r.opponents).filter(([,s])=>s.games).map(([name,s])=>`<details><summary>${title(name)} by map</summary>`+
         table(['Map','Score','Caps as losses','Games'],Object.entries(s.families).map(([family,m])=>[title(family),pct(m.match_score),pct(m.caps_as_losses),m.games]))+'</details>').join(''))).join('')+
-    board.comparisons.map(c=>panel(variant(c.right)+' minus '+variant(c.left),
+    board.comparisons.map(c=>panel(variant(board,c.right)+' minus '+variant(board,c.left),
       note(`${c.equal_work_limits?'Equal':'Unequal'} work limits · ${c.openings} matched openings · ${c.unmatched_pairs} unmatched pairs`)+
       table(['Opponent','Matched change','Caps as losses','Unmatched resolved seats'],Object.entries(c.opponents).map(([k,v])=>
       [title(k),delta(v.match_score_delta==null?null:v.match_score_delta*100),delta(v.caps_as_losses_delta*100),v.unmatched_resolved_seats])))).join('');
@@ -172,7 +178,7 @@ async function play(r,g,turn){
 function arena(exp,id,turn){
   const active=rows.filter(r=>r.status==='in_progress');
   const list=[...active,...rows.filter(r=>r.status==='invalidated'),...done].filter(r=>r.games?.length);
-  const status=data.pool==='validation'?'Archived validation games. Live controller unavailable.':
+  const status=data.archive?'Archived validation games. Live controller unavailable.':
     `Controller ${data.mode} · ${active.length} in progress. Refresh to check for new receipts.`;
   if(!list.length) return note(status)+work(rows);
   const r=list.find(r=>r.id===exp)||list[0];
@@ -184,7 +190,7 @@ function arena(exp,id,turn){
     $('#game').onchange=e=>location.hash='arena/'+r.id+'/'+e.target.value;
     play(r,g,turn);
   },0);
-  return note(status)+`<div class="filters"><label>Experiment<select id="experiment">${options(list.map((a,i)=>[a.id,(i+1)+'. '+versus(a)]),r.id)}</select></label>
+  return note(status)+`<div class="filters"><label>Experiment<select id="experiment">${options(list.map((a,i)=>[a.id,(i+1)+'. '+title(a.pool)+' · '+versus(a)]),r.id)}</select></label>
     <label>Game<select id="game">${options(r.games.map((a,i)=>[a.id,`${i+1}. ${title(a.family)} · ${title(a.side)} · ${title(a.result)}`]),g.id)}</select></label></div>`+
     panel(`${title(g.result)} · ${title(g.reason)}`,note(r.id+' · '+g.id)+ '<div id="player">Loading replay…</div>');
 }
@@ -219,9 +225,9 @@ async function refresh(){
     data=clean(await response.json());
     rows=data.experiments;
     done=rows.filter(r=>r.status==='completed').sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
-    board=data.league;
+    boards=Object.entries(data.leagues ?? {[data.pool]:data.league});
     weak=data.weaknesses;
-    const state=data.pool==='validation'?'Validation archive':`Controller ${data.mode} · Index ${data.index}`;
+    const state=data.archive?'Validation archive':`Controller ${data.mode} · Index ${data.index}`;
     $('#source').textContent=`${state}　/　Read only　/　Checked ${new Date().toLocaleTimeString()}`;
     render();
   }catch{
