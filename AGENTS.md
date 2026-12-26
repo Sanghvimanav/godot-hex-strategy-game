@@ -8,6 +8,7 @@ This is a **Godot 4.6 hex strategy game** (`hex-strategy-game/`).
 
 ### AI Work: Start Here
 
+- Follow the [AI checks guide](docs/ai/checks.md) for setup, local tests and the private pilot audit.
 - For parallel AI work, follow the [wave procedure](docs/agents/ai-wave.md).
 - For milestones and ticket dependencies, see the [implementation plan](docs/ai/implementation-plan.md). Read the [glossary](CONTEXT.md) and relevant [decisions](docs/adr/) before changing a domain contract.
 - For research automation, read the [V1.4A design](docs/ai/v14a-spec.md), [operating limits](docs/experiments/agent-operations.md), [controller guide](docs/ai/research-controller.md) and [pilot findings](docs/ai/pilot-trace.md). The [campaign protocol](docs/ai/research-campaign.md) requires separate activation. Keep human traces and sealed evidence private.
