@@ -63,6 +63,16 @@ def table(rows, field):
 
 
 def report(pairs):
+    # Each matchup may vary the opponent and openings, never the policies being tested.
+    expected = {}
+    for pair in pairs:
+        for role, folder in zip(("control", "trial"), pair):
+            manifest = json.loads((folder / "manifest.json").read_text())
+            identity = {key: manifest[key] for key in (
+                "code_revision", "rules_version", "arena_suite_version", "map_profile", "preset",
+                "challenger_profile", "challenger_settings")}
+            if expected.setdefault(role, identity) != identity:
+                raise ValueError(f"incompatible screening revision or {role} policy in {folder.name}")
     rows = []
     for a, b in pairs:
         rows.extend(matchup(a, b))
