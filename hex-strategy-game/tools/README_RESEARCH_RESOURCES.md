@@ -28,3 +28,51 @@ dispatch, billing, power management or game execution.
   Requests must fit before Pacific midnight. Split work at the boundary and
   reconcile outstanding prior-day reservations before new work. A late
   settlement charges the original day and assumes work stopped by its deadline.
+
+## Checking safety
+
+Supply a fresh `Conditions` sample via `probe` for every check, reservation and
+worker poll. A missing or non-boolean reading, storage warning or failed usage
+verification pauses the controller. Three consecutive infrastructure failures
+(`failed=True`, unrelated to game losses) also pause it. Explicit resume clears
+the failure streak. Sleep and battery temporarily block compute. During active
+use, only the oldest open worker can proceed. The caller is responsible for
+sampling storage headroom and machine state. The tests supply simulated samples.
+
+Before each game and during work call `poll(attempt, games=attempts_so_far)`.
+Yield on any reason or exception. Workers must enforce their own hard timeout
+from reservation, including time asleep. A poll grants no extension, even after
+explicit resume. Expired reservations block new work until reconciled. The
+controller's stop command prevents new reservations and blocks existing workers
+on their next poll. Accounting remains available while stopped or paused. Only
+an explicit controller resume lifts either restriction. Check and poll may
+persist safety pauses even when they do not reserve capacity.
+
+## No-game example
+
+Run from the repository root with Python 3.9+ and the system time zone database.
+
+```sh
+PYTHONPATH=hex-strategy-game/tools python3 -B - <<'PY'
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from research_resources import Admission, Conditions, Request
+
+with TemporaryDirectory() as root:
+    book = Admission(Path(root), probe=lambda: Conditions(
+        awake=True, on_battery=False, idle=True, storage_safe=True),
+        clock=lambda: datetime(2026, 12, 25, 20, tzinfo=timezone.utc))
+    request = Request("demo", "worker-1", seconds=120, games=16, incremental_usd=0)
+    assert book.check(request) is None
+    book.reserve(request)
+    print(book.report())
+    assert book.poll("worker-1", games=0) is None
+    book.finish("worker-1", seconds=40, games=6)
+    print(book.report())
+PY
+```
+
+This independent simulation does not require a queued plan or running controller.
+A future dispatcher must additionally check plan identity, tighter budgets and
+stopping points, provide trustworthy readings and interrupt real processes.
