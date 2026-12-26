@@ -9,6 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "hex-strategy-game/tools"))
+from handwritten_arena import identity
 from research_pilot import plan
 
 
@@ -47,6 +48,19 @@ class PreflightTests(unittest.TestCase):
                 result = self.validate(item)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(problem, result.stderr)
+
+    def test_rejects_unmatched_search_width_or_unregistered_seed(self):
+        item = example()
+        item["record"]["frozen_conditions"]["handwritten_evaluator"] = identity(
+            dict(name="fixed", own=3, replies=4))
+        result = self.validate(item)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("equal work", result.stderr)
+        item = example()
+        item["record"]["frozen_conditions"]["seeds"][0] = 999999999
+        result = self.validate(item)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("registered", result.stderr)
 
     def test_reports_inert_openings_without_submitting_games(self):
         result = self.validate(example("distinct_threats"))
