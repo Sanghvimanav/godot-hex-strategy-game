@@ -94,11 +94,15 @@ def verified_metrics(record, manifest, traces):
             or frozen["challenger"] != identity(plan["challenger"])
             or frozen["handwritten_evaluator"] != identity(plan["champion"])):
         raise ValueError("frozen identity mismatch")
-    if (manifest["code_revision"] != revision or manifest["rules_version"] != revision
+    expected = [(seed, side) for seed in plan["seeds"] for side in ("terran", "zerg")]
+    return verified_run(plan, manifest, traces, revision, revision, expected)
+
+
+def verified_run(plan, manifest, traces, revision, rules, expected):
+    if (manifest["code_revision"] != revision or manifest["rules_version"] != rules
             or manifest["arena_suite_version"] != 4 or manifest["map_profile"] != "compact_v1"):
         raise ValueError("arena lineage mismatch")
     games = manifest["games"]
-    expected = [(seed, side) for seed in plan["seeds"] for side in ("terran", "zerg")]
     if len(traces) != len(games) or [(g["scenario_seed"], g["challenger_group"]) for g in games] != expected:
         raise ValueError("missing mirrored games or traces")
     outcomes = Counter(game["winner_agent"] for game in games)

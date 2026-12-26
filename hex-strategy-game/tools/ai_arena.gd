@@ -60,6 +60,7 @@ func _run_arena() -> void:
 	var local := args.has("local-plan")
 	var all_jobs := []
 	var record_states := false
+	var research := local and args.has("research-side")
 	if local:
 		var plan: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(args["local-plan"]))
 		preset = "validation"
@@ -74,6 +75,12 @@ func _run_arena() -> void:
 		_definitions = preload("res://tools/arena_resources.gd").unit_definitions()
 		for opening in plan.seeds:
 			all_jobs.append_array(PureStateArenaSuite._make_pair_jobs(int(opening), preset, map_profile))
+		if research:
+			var side := str(args["research-side"])
+			if all_jobs.size() != 2 or side not in ["terran", "zerg"]:
+				get_tree().quit(1)
+				return
+			all_jobs = [all_jobs[0 if side == "terran" else 1]]
 	else:
 		all_jobs = PureStateArenaSuite.get_preset(preset, seed_base, map_profile)
 	if champion_settings.is_empty() or challenger_settings.is_empty():
@@ -133,6 +140,10 @@ func _run_arena() -> void:
 		var planners := {}
 		if local and champion_settings.has("specialist"):
 			planners[champion_group] = preload("res://tools/screen_specialist.gd").new()
+		var start_hash := ""
+		if research:
+			start_hash = PureStateHash.hash_state(job.state)
+			planners[challenger_group] = load("res://trial/gameplay_ai.gd").new()
 		var result := PureStateGameRollout.play_game_with_settings(
 			job.get("state", {}) as Dictionary,
 			"terran",
@@ -189,6 +200,16 @@ func _run_arena() -> void:
 			"final_alive_counts": (result.get("final_alive_counts", {}) as Dictionary).duplicate(true),
 			"command_hexes": (result.get("command_hexes", {}) as Dictionary).duplicate(true),
 		}
+		if research:
+			var orders := []
+			for turn in result.history:
+				orders.append({"terran": turn.terran_actions, "zerg": turn.zerg_actions})
+			var replay := PureStateGameRollout.replay_turns(job.state, "terran", "zerg", orders)
+			if not replay_matches_result(replay, result, summary.max_turns):
+				get_tree().quit(1)
+				return
+			summary["start_sha256"] = start_hash
+			summary["final_sha256"] = PureStateHash.hash_state(result.final_state)
 		game_summaries.append(summary)
 		traces.append({
 			"game_id": str(job.get("game_id", "")),
@@ -196,6 +217,8 @@ func _run_arena() -> void:
 			"winner_agent": winner_agent,
 			"history": (result.get("history", []) as Array).duplicate(true),
 		})
+		if research:
+			traces.back()["termination_reason"] = termination_reason
 		if local:
 			traces.back()["decision_times_ms"] = decision_times_ms
 		print("[arena] %s family=%s radius=%d seed=%d challenger=%s result=%s/%s turns=%d search_ms=%.1f/%.1f sims=%d/%d" % [
@@ -326,3 +349,15 @@ func _parse_cmdline_kv() -> Dictionary:
 			result[arg] = next_value
 		i += 1
 	return result
+
+
+static func replay_matches_result(replay: Dictionary, result: Dictionary, max_turns: int) -> bool:
+	if not replay.valid or replay.winner != result.winner or replay.turns_played != result.turns_played \
+			or PureStateHash.hash_state(replay.final_state) != PureStateHash.hash_state(result.final_state):
+		return false
+	# Replaying a nonterminal prefix has no knowledge of the external Arena cap.
+	if result.status == "turn_limit":
+		return result.turns_played == max_turns and result.termination_reason == "turn_limit" \
+				and replay.status == "playing" and replay.termination_reason == "" and replay.winner == ""
+	return result.status == "terminal" and replay.status == "terminal" \
+			and replay.termination_reason == result.termination_reason

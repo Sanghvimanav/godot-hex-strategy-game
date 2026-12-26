@@ -100,8 +100,8 @@ static func _run(
 
 	# Each seat owns its sightings for this game only. Resolve the two
 	# independently chosen plans together on the authoritative state.
-	var seat_a: GameplayAI = planners.get(group_a, GameplayAI.new())
-	var seat_b: GameplayAI = planners.get(group_b, GameplayAI.new())
+	var seat_a: RefCounted = planners.get(group_a, GameplayAI.new())
+	var seat_b: RefCounted = planners.get(group_b, GameplayAI.new())
 	for turn_index in range(max_turns):
 		var decision_a: Dictionary
 		var decision_b: Dictionary

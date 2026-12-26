@@ -14,6 +14,7 @@ static func run_all(tests: Node) -> bool:
 	ok = _test_generated_jobs_receive_turn_allowance(tests) and ok
 	ok = _test_arena_pairs_swap_agent_factions_on_identical_state(tests) and ok
 	ok = _test_asymmetric_rollout_records_per_side_search_cost(tests) and ok
+	ok = _test_capped_replay(tests) and ok
 	return ok
 
 
@@ -175,4 +176,20 @@ static func _test_screen_specialists(tests: Node) -> bool:
 			tests._fail("%s should %s on the open approach, got %s" % [policy, key, choice.actions])
 			return false
 	tests._pass("Local specialists cover an advance, a rush and a retreat")
+	return true
+
+
+static func _test_capped_replay(tests: Node) -> bool:
+	var arena = load("res://tools/ai_arena.gd")
+	var state := PureStateArenaSuite.build_generated_state(17539, "validation")
+	var result := PureStateGameRollout.play_game(state, "terran", "zerg", 1, 8, 1, 1)
+	var turn: Dictionary = result.history[0]
+	var orders := [{"terran": turn.terran_actions, "zerg": turn.zerg_actions}]
+	var replay := PureStateGameRollout.replay_turns(state, "terran", "zerg", orders)
+	if result.status != "turn_limit" or replay.status != "playing" \
+			or not arena.replay_matches_result(replay, result, 1) \
+			or arena.replay_matches_result(replay, result, 2):
+		tests._fail("a nonterminal replay must reach the exact Arena cap")
+		return false
+	tests._pass("Arena accepts unresolved replay only at the turn cap")
 	return true
