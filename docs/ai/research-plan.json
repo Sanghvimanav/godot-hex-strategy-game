@@ -66,7 +66,7 @@
   "failure": "Same or more losses",
   "control_revision": "git:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "opponents": [
-    "balanced-v1"
+    "balanced-v1@git:cccccccccccccccccccccccccccccccccccccccc"
   ],
   "pool": "development",
   "budget": {

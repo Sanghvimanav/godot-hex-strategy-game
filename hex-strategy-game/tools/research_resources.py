@@ -7,7 +7,7 @@ from threading import Lock, Thread
 from time import monotonic
 from zoneinfo import ZoneInfo
 
-from research_controller import Controller
+from research_controller import DAILY_GAMES, EXPERIMENT_SECONDS, Controller
 
 PROBE_TIMEOUT_SECONDS = 1
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -88,7 +88,7 @@ class _Ledger:
 
     def report(self):
         rows = [r for r in self.rows.values() if r["day"] == self.day or "failed" not in r]
-        return dict(day=self.day, games=_capacity(rows, "games", 10000),
+        return dict(day=self.day, games=_capacity(rows, "games", DAILY_GAMES),
                     seconds=_capacity(rows, "seconds", 21600),
                     incremental_usd=_capacity(rows, "incremental_usd", 0))
 
@@ -106,7 +106,7 @@ class _Ledger:
         if len({r["experiment"] for r in self.open} | {request.experiment}) > 2:
             return "concurrency"
         total = sum(r["seconds"] for r in self.rows.values() if r["experiment"] == request.experiment)
-        if total + request.seconds > 3600:
+        if total + request.seconds > EXPERIMENT_SECONDS:
             return "experiment_seconds"
         end = self.now + timedelta(seconds=request.seconds)
         if end.astimezone(PACIFIC).date().isoformat() != self.day:

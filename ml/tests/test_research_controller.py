@@ -94,6 +94,16 @@ class ResearchControllerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             restarted.start("Recover")
 
+    def test_only_unmeasured_plans_with_pinned_opponents_can_queue(self):
+        record = dict(self.plan["record"], measurements=[{
+            "measurement_id": "prior", "recorded_at": "2026-09-23T13:00:00Z",
+            "raw_metrics": {"wins": 2},
+        }])
+        for update in ({"opponents": ["latest"]}, {"opponents": ["balanced@main"]},
+                       {"opponents": ["git:abc"]}, {"record": record}):
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                self.controller.dry_run(dict(self.plan, **update))
+
     def test_invalid_plans_cannot_enter_queue(self):
         for field in self.plan:
             with self.subTest(missing=field), self.assertRaises(ValueError):

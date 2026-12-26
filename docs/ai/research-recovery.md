@@ -28,7 +28,8 @@ python3 -m unittest discover -s ml/tests -p test_research_recovery.py
 3. Inspect `abandoned`, `results` and `pending`. Identical completions and stale
    attempts leave the journal unchanged. A conflicting receipt rejects the batch.
    Reconcile late evidence before deciding to retry. Missing files never convert
-   a completed game back to pending.
+   a completed game back to pending. A returning worker clears its abandoned
+   status across restarts. A retry requires a new confirmed absence.
 4. Only `recovery.retry(experiment_id, attempt_id, reason)` advances a lost
    attempt. It requires a running controller, pending games and a plan allowing
    retries. Assign exactly the returned pending list under the new attempt ID.
