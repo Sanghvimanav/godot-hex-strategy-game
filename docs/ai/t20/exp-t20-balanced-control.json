@@ -1,0 +1,31 @@
+{
+  "experiment_id": "exp-t20-balanced-control",
+  "hypothesis": "Selective continuation may improve command races without new losses to specialists or Balanced.",
+  "seeds": [
+    620000,
+    620001,
+    620002,
+    620003,
+    620004,
+    620005,
+    620006,
+    620007
+  ],
+  "game_cap": 16,
+  "seconds_cap": 180,
+  "incremental_usd": 0,
+  "record_states": true,
+  "champion": {
+    "name": "balanced",
+    "own": 4,
+    "replies": 4
+  },
+  "challenger": {
+    "name": "control",
+    "own": 4,
+    "replies": 4,
+    "flags": {
+      "selective_depth": false
+    }
+  }
+}

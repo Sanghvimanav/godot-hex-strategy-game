@@ -1,0 +1,98 @@
+{
+  "digests_sha256": {
+    "exp-t20-predictive-control/godot.log": "220f500a1e89b6ff0fd48d7e3950c847d0ea0b2c8876b1eb7a2bde75737e30df",
+    "exp-t20-predictive-control/manifest.json": "05f134eb3b9211b193a7046686ca8084ad1633bc0885bac51d40330c8b59b07a",
+    "exp-t20-predictive-control/plan.json": "e880a1acc905dccd2b95f0b4655b23729c0e6fbd4517ad8115dada7c6ec64638",
+    "exp-t20-predictive-control/traces.jsonl": "cf68e1dc112513ee57df80e7c5c1558f3bc2c46d38055e9af037a09b5e7d27a6",
+    "records/exp-t20-predictive-control.json": "7a66a7189d047f26c92ebaaac5fdee34e5665d64dde3156ab30b9feb0057fc81"
+  },
+  "evidence_manifest_schema_version": 1,
+  "experiment_id": "exp-t20-predictive-control",
+  "frozen_provenance": {
+    "challenger": {
+      "configuration": "{\"flags\": {\"selective_depth\": false}, \"name\": \"control\", \"own\": 4, \"replies\": 4}",
+      "identifier": "control",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "code_revision": "git:b9ae67babf21d17fb972e85756b4ddc46a83e15c",
+    "execution": {
+      "decision_time_budget_ms": 5000,
+      "hardware": "macOS-26.7.3-arm64-arm-64bit",
+      "runner_type": "local CPU",
+      "timing": "observed target only, fixed work",
+      "worker_count": 1
+    },
+    "fixture_or_seed_source": "compact-v4-630000-630001-630002-630003-630004-630005-630006-630007",
+    "handwritten_evaluator": {
+      "configuration": "{\"name\": \"predictive\", \"specialist\": \"predictive\"}",
+      "identifier": "predictive",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "plan": {
+      "challenger": {
+        "flags": {
+          "selective_depth": false
+        },
+        "name": "control",
+        "own": 4,
+        "replies": 4
+      },
+      "champion": {
+        "name": "predictive",
+        "specialist": "predictive"
+      },
+      "experiment_id": "exp-t20-predictive-control",
+      "game_cap": 16,
+      "hypothesis": "Selective continuation may improve command races without new losses to specialists or Balanced.",
+      "incremental_usd": 0,
+      "record_states": true,
+      "seconds_cap": 180,
+      "seeds": [
+        630000,
+        630001,
+        630002,
+        630003,
+        630004,
+        630005,
+        630006,
+        630007
+      ]
+    },
+    "rules_version": "b9ae67babf21d17fb972e85756b4ddc46a83e15c"
+  },
+  "immutable": true,
+  "normalized_metrics": {
+    "challenger": {
+      "decisions": 95,
+      "identifier": "control",
+      "p50_ms": 30.305,
+      "p95_ms": 72.692,
+      "simulations": 1032,
+      "target_misses": 0
+    },
+    "champion": {
+      "decisions": 95,
+      "identifier": "predictive",
+      "p50_ms": 1.481,
+      "p95_ms": 2.3,
+      "simulations": 0,
+      "target_misses": 0
+    },
+    "counts": {
+      "challenger": 2,
+      "champion": 10,
+      "draw": 2,
+      "failed": 0,
+      "unresolved": 2
+    },
+    "incremental_usd": 0,
+    "usd_per_game": 0
+  },
+  "source_run": {
+    "engine": "Godot Engine v4.6.stable.official.89cea1439 - https://godotengine.org",
+    "local_catalog": "arena-evidence/v1.4/screen",
+    "record": "records/exp-t20-predictive-control.json"
+  }
+}
