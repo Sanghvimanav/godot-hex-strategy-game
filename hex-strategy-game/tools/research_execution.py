@@ -11,7 +11,7 @@ import shutil
 import statistics
 import subprocess
 import tempfile
-from threading import Timer
+import sys
 import time
 import uuid
 
@@ -141,14 +141,15 @@ def run(command, work, poll, deadline, launch=None):
     log = work / "output.log"
     env = {"HOME": str(work), "PATH": os.defpath, "XDG_DATA_HOME": str(work / "data"),
            "XDG_CONFIG_HOME": str(work / "config"), "XDG_CACHE_HOME": str(work / "cache")}
-    remaining(deadline)
-    with log.open("w") as out, subprocess.Popen(command, cwd=work, env=env,
-                                               stdout=out, stderr=subprocess.STDOUT) as process:
-        # A slow queue lock must never extend a live simulation.
-        watchdog = Timer(max(0, deadline - time.monotonic()), process.kill)
+    # CLOCK_MONOTONIC has the same epoch across processes on macOS and Linux.
+    cutoff = time.clock_gettime(time.CLOCK_MONOTONIC) + remaining(deadline)
+    supervisor = Path(__file__).with_name("research_supervisor.py")
+    with log.open("w") as out, subprocess.Popen(
+            [sys.executable, "-I", "-S", supervisor, str(cutoff), *command],
+            cwd=work, env=env, start_new_session=True, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=out) as process:
         try:
-            watchdog.start()
-            if launch:
+            if process.stdout.readline() == b"started\n" and launch:
                 launch()
             while process.poll() is None:
                 try:
@@ -156,10 +157,7 @@ def run(command, work, poll, deadline, launch=None):
                 except subprocess.TimeoutExpired:
                     poll()
         finally:
-            watchdog.cancel()
-            if process.poll() is None:
-                process.kill()
-                process.wait()
+            process.stdin.close()
     remaining(deadline)
     if process.returncode or "SCRIPT ERROR" in log.read_text():
         raise ValueError("Godot execution failed")

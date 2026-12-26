@@ -1,6 +1,8 @@
 """Opt in with GODOT for the two isolated, local-only mirrored fixtures."""
 import json
 import os
+import signal
+import time
 from pathlib import Path
 import subprocess
 import sys
@@ -289,3 +291,47 @@ class ResearchExecutionTests(unittest.TestCase):
         allowance = constant("ARENA_TURN_ALLOWANCE")
         self.assertEqual(list(FAMILIES), families)
         self.assertEqual(list(CAPS), [limits[name] + allowance for name in families])
+
+    def test_import_cannot_outlive_controller_or_deadline(self):
+        for interruption in (signal.SIGTERM, signal.SIGKILL, signal.SIGSTOP):
+            with self.subTest(interruption=interruption):
+                plan = fixture()
+                plan.update(seconds_per_game=1)
+                plan["budget"]["compute_seconds"] = 8
+                controller = self.queue(plan)
+                worker = controller.root / "fixture"
+                worker.write_text("#!/bin/sh\necho $$ > ../worker.pid\nexec sleep 20\n")
+                worker.chmod(0o700)
+                parent = subprocess.Popen([sys.executable, "-c", """
+import sys
+from pathlib import Path
+from research_controller import Controller
+from research_resources import Conditions
+Controller(Path(sys.argv[1])).execute(sys.argv[2], godot=sys.argv[3],
+                                      probe=lambda: Conditions(True, False, False, True))
+""", controller.root, plan["record"]["experiment_id"], worker], cwd=TOOLS)
+                pid = None
+                try:
+                    marker = controller.root / "worker.pid"
+                    until = time.monotonic() + 5
+                    while not marker.exists() and time.monotonic() < until:
+                        time.sleep(0.05)
+                    pid = int(marker.read_text())
+                    parent.send_signal(interruption)
+                    until = time.monotonic() + (8 if interruption == signal.SIGSTOP else 2)
+                    while time.monotonic() < until:
+                        try:
+                            os.kill(pid, 0)
+                        except ProcessLookupError:
+                            pid = None
+                            break
+                        time.sleep(0.05)
+                    self.assertIsNone(pid, "Godot worker survived parent exit or deadline")
+                finally:
+                    parent.kill()
+                    parent.wait()
+                    if pid:
+                        try:
+                            os.kill(pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
