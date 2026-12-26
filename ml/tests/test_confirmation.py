@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -137,6 +138,33 @@ class ConfirmationTest(unittest.TestCase):
                     self.run_once()
                 self.assertFalse(list(self.root.glob("*/report.json")))
 
+    def test_missing_or_changed_opening_never_reaches_review(self):
+        for field, value, repeat in [
+            ("state_before", None, 0), ("base_scenario_id", "", 0),
+            ("start_sha256", None, 0), ("start_sha256", "a"*64, 0),
+            ("state_before", {"turn": 9}, 0), ("base_scenario_id", "another", 0),
+            ("max_turns", 2, 0), ("state_before", {"turn": 9}, 1),
+            ("base_scenario_id", "another", 1),
+        ]:
+            def corrupt(*args):
+                manifest, traces = synthetic_pair(*args)
+                if args[1].name == str(repeat):
+                    for i in range(2 if repeat else 1):
+                        game = manifest["games"][i]
+                        if field == "state_before":
+                            traces[i]["history"][0][field] = value
+                            game["start_sha256"] = hashlib.sha256(json.dumps(value).encode()).hexdigest()
+                        else:
+                            game[field] = value
+                return manifest, traces
+
+            with self.subTest(field=field, repeat=repeat), tempfile.TemporaryDirectory() as temp:
+                self.root = Path(temp)
+                self.suite.play = corrupt
+                with self.assertRaisesRegex(ValueError, "opening"):
+                    self.run_once()
+                self.assertFalse(list(self.root.glob("*/report.json")))
+
     def test_timeout_consumes_every_opening_even_with_renamed_pool(self):
         with patch.object(self.suite, "play", side_effect=subprocess.TimeoutExpired("fixture", 1)) as run:
             report = self.run_once()
@@ -214,14 +242,16 @@ def synthetic_pair(path, folder, godot, revision, timeout, log):
         trace = dict(pair_id=pair, game_id=pair + "-challenger-" + side,
                      winner_agent="challenger" if win else "unresolved")
         search = dict(decisions=1, simulations=1)
-        manifest["games"].append(dict(trace, valid=True, scenario_seed=seed, turns_played=1, max_turns=1,
+        state = dict(seed=seed)
+        manifest["games"].append(dict(trace, valid=True, base_scenario_id="fixture",
+                 start_sha256=hashlib.sha256(json.dumps(state).encode()).hexdigest(), scenario_seed=seed, turns_played=1, max_turns=1,
                  challenger_group=side, champion_group=other, champion_search=search, challenger_search=search,
                  winner_group=side if win else "", status="terminal" if win else "turn_limit",
                  termination_reason="elimination" if win else "turn_limit"))
         alive = dict(terran=1, zerg=0 if win else 1)
         manifest["games"][-1]["final_alive_counts"] = alive.copy()
         traces.append(dict(trace, decision_times_ms=[dict(terran=15, zerg=45)],
-                           history=[dict(alive_after=alive, command_hex_capture_completed=dict(terran=win, zerg=False),
+                           history=[dict(state_before=state, alive_after=alive, command_hex_capture_completed=dict(terran=win, zerg=False),
                                          terran_search_simulations=1, zerg_search_simulations=1,
                                          terran_actions=[], zerg_actions=[])]))
     return manifest, traces

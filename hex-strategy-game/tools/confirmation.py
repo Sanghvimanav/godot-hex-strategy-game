@@ -1,6 +1,7 @@
 """Private one-use local confirmation. Trust evaluator inputs, never candidate claims."""
 from contextlib import closing
 from copy import deepcopy
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -92,6 +93,7 @@ def _measure(record, registry, root, owner, audit, suite, approval):
     out = root.resolve() / owner["conditions_sha256"]
     out.mkdir(mode=0o700)
     (out / "freeze.json").write_text(json.dumps(dict(record=record, registry=registry, owner=owner)))
+    starts = {}
     rows = []
     times = {role: [] for role in arena.ROLES}
     start = time.monotonic()
@@ -115,7 +117,7 @@ def _measure(record, registry, root, owner, audit, suite, approval):
                 observed = local_conditions(plan, arena.clean_revision(), frozen["fixture_or_seed_source"])
                 if observed != frozen or suite.inspect() != owner["suite"]:
                     raise ValueError("execution or suite changed during confirmation")
-                rows.extend(_pair(seed, repeat, manifest, traces, observed, owner["suite"]))
+                rows.extend(_pair(seed, repeat, manifest, traces, observed, owner["suite"], starts))
                 for game, trace in zip(manifest["games"], traces):
                     for role, samples in times.items():
                         samples.extend(turn[game[role + "_group"]] for turn in trace["decision_times_ms"])
@@ -167,7 +169,7 @@ def _verify_termination(game, history):
     raise ValueError("premature termination")
 
 
-def _pair(seed, repeat, manifest, traces, observed, benchmark):
+def _pair(seed, repeat, manifest, traces, observed, benchmark, starts):
     if (manifest["code_revision"] != observed["rules_version"]
             or manifest["rules_version"] != observed["rules_version"]
             or any(manifest.get(k) != v for k, v in benchmark.items())):
@@ -189,6 +191,16 @@ def _pair(seed, repeat, manifest, traces, observed, benchmark):
         if (not pair.endswith(f"-s{seed}") or pair != game["pair_id"] or pair != trace["pair_id"]
                 or game["game_id"] != f"{pair}-challenger-{side}"):
             raise ValueError("unexpected opening")
+        state = trace["history"][0].get("state_before")
+        scenario = game.get("base_scenario_id")
+        if not isinstance(state, dict) or not state or not isinstance(scenario, str) or not scenario.strip():
+            raise ValueError("missing opening evidence")
+        start = hashlib.sha256(json.dumps(state, sort_keys=True, allow_nan=False).encode()).hexdigest()
+        opening = (scenario, game.get("max_turns"), start)
+        if (game.get("start_sha256") != start or type(game.get("max_turns")) is not int
+                or any(k in trace and trace[k] != game[k] for k in ("base_scenario_id", "max_turns", "start_sha256"))
+                or starts.setdefault(seed, opening) != opening):
+            raise ValueError("inconsistent opening evidence")
         _verify_termination(game, trace["history"])
         if game["status"] == "turn_limit":
             agent, outcome = "unresolved", "turn_cap"
