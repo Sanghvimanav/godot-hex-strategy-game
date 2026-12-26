@@ -70,3 +70,26 @@ Verification on Godot 4.6 stable repeated the full replay after edits and
 reproduced the table. The scene holds the same unit definitions as Arena
 throughout the replay, so no separate resource warmup is needed. An empty
 artifact directory failed with exit code 1 before reporting any counts.
+
+## Inspect a decision locally
+
+Set `trace_replacements = true` in settings for `GameplayAI.plan_turn` or
+`GameplayAI.choose_actions`. Successful decisions include
+`diagnostics.replacement_trace` even on a control with neither flag set.
+Keep the raw trace private because it contains orders. Publish only aggregate
+counts. Tracing uses existing search results and runs no extra simulations.
+
+- `generated.own` counts the own source pool including counter plans.
+  `generated.opponent` counts the reply pool. `considered` gives the two
+  bounded widths after selection. `simulations_run` reports actual work.
+- Each enabled flag has an event with `eligible`, `slot` (zero-based,
+  -1 if unavailable), `replaced` and `reason`. A replacement also records
+  `removed` and `added` orders. The slot precedes ranking. For joint edits,
+  `selected` means the added plan was chosen. For distinct threats,
+  `worst_ranks` lists rows where the new reply was worst among those
+  examined and `worst_for_selected` tests the final choice.
+- `ranked` lists own actions in search order with proposal, worst-case and
+  average scores and worst reply actions. For `pruned` rows these evaluations
+  cover only examined responses. `selected_rank` is the zero-based row
+  chosen after exploration, `selected_actions` its orders and `selected_score`
+  its worst-case evaluation.

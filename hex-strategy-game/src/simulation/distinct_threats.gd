@@ -41,6 +41,8 @@ static func select(state: Dictionary, selected: Array, source: Array, own: Array
 			var threats := _threats(state, candidate, destinations)
 			if threats.any(func(cell): return not counts.has(cell)):
 				if not trace.is_empty():
+					trace.added = candidate.actions.duplicate(true)
+					trace.removed = selected[i].actions.duplicate(true)
 					trace.replaced = true
 					trace.reason = "replaced"
 				var revised := selected.duplicate()

@@ -361,9 +361,24 @@ static func _test_joint_trace(tests: Node) -> bool:
 	var plain := GameplayAI.choose_actions(state, "terran", "zerg", settings)
 	settings.trace_replacements = true
 	var traced := GameplayAI.choose_actions(state, "terran", "zerg", settings)
-	var info: Dictionary = traced.diagnostics.get("replacement_trace", {}).get("joint_edits", {})
+	var trace: Dictionary = traced.diagnostics.replacement_trace
+	var info: Dictionary = trace.get("joint_edits", {})
+	if trace.get("generated") != {"own": plain.diagnostics.own_source_candidates, "opponent": plain.diagnostics.opponent_source_candidates}:
+		tests._fail("trace should count generated plans before width limits")
+		return false
+	if trace.ranked.size() != 2 or trace.selected_rank != 0 or trace.selected_actions != plain.actions or trace.selected_score != plain.diagnostics.best_worst_case_score:
+		tests._fail("expected the winning edit to lead the two ranked rows")
+		return false
+	for i in trace.ranked.size():
+		for key in ["actions", "proposal_score", "worst_case_score", "average_score", "pruned", "worst_response_actions"]:
+			if trace.ranked[i].get(key) != plain.diagnostics.ranked_results[i][key]:
+				tests._fail("trace omitted or changed %s at rank %d" % [key, i])
+				return false
 	if not info.get("eligible") or info.slot != 1 or not info.replaced or not info.selected:
 		tests._fail("expected second own slot replaced and selected: %s" % [info])
+		return false
+	if info.get("added") != traced.actions or info.get("removed") != plain.diagnostics.joint_edit.removed:
+		tests._fail("expected both sides of the winning edit")
 		return false
 	if traced.actions != plain.diagnostics.joint_edit.added or plain.diagnostics.has("replacement_trace"):
 		tests._fail("expected opt-in trace of the actual selected edit")
@@ -380,11 +395,23 @@ static func _test_joint_trace(tests: Node) -> bool:
 static func _test_unchanged_orders(tests: Node) -> bool:
 	var settings := GameplayAI.handwritten_settings(8, 2, 8, 4)
 	var state := _one_hp_zergling_vs_marine_state()
-	var control := GameplayAI.choose_actions(state, "terran", "zerg", settings)
-	settings.trace_replacements = true
+	var control := GameplayAI.new().plan_turn(state, "inert", 1, "terran", "zerg", settings)
 	for flag in ["joint_edits", "distinct_threats"]:
-		var trial := GameplayAI.choose_actions(state, "terran", "zerg", settings.merged({flag: true}, true))
-		var info: Dictionary = trial.diagnostics.replacement_trace[flag]
+		var options := settings.merged({flag: true}, true)
+		var plain := GameplayAI.new().plan_turn(state, "inert", 1, "terran", "zerg", options)
+		options.trace_replacements = true
+		var trial := GameplayAI.new().plan_turn(state, "inert", 1, "terran", "zerg", options)
+		var trace: Dictionary = trial.diagnostics.replacement_trace
+		var info: Dictionary = trace[flag]
+		if trace.get("considered") != {"own": 2, "opponent": 4} or trace.simulations_run != plain.diagnostics.simulations_run:
+			tests._fail("expected bounded candidates and actual search work for %s" % flag)
+			return false
+		trial.diagnostics.erase("replacement_trace")
+		for decision in [plain, trial]:
+			decision.diagnostics.erase("elapsed_ms")
+		if trial.diagnostics != plain.diagnostics or trace.selected_actions != plain.actions:
+			tests._fail("tracing changed an inert decision for %s" % flag)
+			return false
 		if trial.actions != control.actions or info.replaced:
 			tests._fail("expected unchanged orders for a lone Marine with %s" % flag)
 			return false
