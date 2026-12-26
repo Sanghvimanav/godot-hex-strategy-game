@@ -41,6 +41,27 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(dashboard.summary()["mode"], "unavailable")
             self.assertFalse((root / "queue.json").exists())
 
+    def test_unplayed_arm_is_closed_after_failed_comparison(self):
+        from datetime import datetime, timezone
+        from ml.tests.test_research_iteration import pair
+        from ml.tests.test_research_resources import idle
+        from research_resources import Admission, Request
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            controller = Controller(root)
+            for plan in pair():
+                controller.queue(plan, "fixture")
+            admission = Admission(root, probe=idle, clock=lambda: datetime(2026, 12, 25, 22, tzinfo=timezone.utc))
+            admission.reserve(Request("exp-control-a", "exp-control-a:1", 30, 16, 0))
+            admission.finish("exp-control-a:1", seconds=15, games=1, failed=True)
+            dashboard = Dashboard(root=root)
+            self.assertEqual(dashboard.summary()["experiments"][1]["status"], "planned")
+            controller.iterate(dict(trial="exp-trial-a", finalize_failed=True))
+            rows = dashboard.summary()["experiments"]
+            self.assertEqual({r["id"]: r["status"] for r in rows},
+                             {"exp-control-a": "invalidated", "exp-trial-a": "closed"})
+
     def test_weaknesses_include_only_the_verified_pairs_review_flags(self):
         from datetime import datetime, timezone
         from unittest.mock import patch
