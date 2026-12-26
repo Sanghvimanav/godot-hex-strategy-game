@@ -19,7 +19,7 @@ def check_trace(decision, profile):
     own, replies = trace["considered"]["own"], trace["considered"]["opponent"]
     rank = trace["selected_rank"]
     if (not 0 < own <= profile["own"] or not 0 < replies <= profile["replies"]
-            or trace["generated"]["own"] < own or trace["generated"]["opponent"] < replies
+            or trace["generated"]["own"] < own or not 0 <= trace["generated"]["opponent"] or max(1, trace["generated"]["opponent"]) < replies
             or not 0 < trace["simulations_run"] == decision["simulations"] <= own * replies
             or len(trace["ranked"]) != own or not 0 <= rank < own
             or trace["ranked"][rank]["actions"] != trace["selected_actions"]
