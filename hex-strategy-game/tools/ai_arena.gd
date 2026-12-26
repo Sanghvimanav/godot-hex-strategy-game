@@ -59,12 +59,17 @@ func _run_arena() -> void:
 	var challenger_settings := PureStateArenaSuite.agent_settings(challenger_profile, challenger_evaluator)
 	var local := args.has("local-plan")
 	var all_jobs := []
+	var record_states := false
 	if local:
 		var plan: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(args["local-plan"]))
 		preset = "validation"
 		champion_profile = plan.champion.name
 		challenger_profile = plan.challenger.name
-		champion_settings = _local_settings(plan.champion)
+		record_states = plan.get("record_states", false)
+		if plan.champion.has("specialist"):
+			champion_settings = {"specialist": plan.champion.specialist}
+		else:
+			champion_settings = _local_settings(plan.champion)
 		challenger_settings = _local_settings(plan.challenger)
 		_definitions = preload("res://tools/arena_resources.gd").unit_definitions()
 		for opening in plan.seeds:
@@ -125,6 +130,9 @@ func _run_arena() -> void:
 		var terran_settings := challenger_settings if challenger_group == "terran" else champion_settings
 		var zerg_settings := challenger_settings if challenger_group == "zerg" else champion_settings
 		var decision_times_ms := []
+		var planners := {}
+		if local and champion_settings.has("specialist"):
+			planners[champion_group] = preload("res://tools/screen_specialist.gd").new()
 		var result := PureStateGameRollout.play_game_with_settings(
 			job.get("state", {}) as Dictionary,
 			"terran",
@@ -132,7 +140,7 @@ func _run_arena() -> void:
 			terran_settings,
 			zerg_settings,
 			int(job.get("max_turns", 10)),
-			false, "", decision_times_ms if local else null
+			record_states, "", decision_times_ms if local else null, planners
 		)
 
 		var valid := bool(result.get("valid", false))

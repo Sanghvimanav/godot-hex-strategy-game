@@ -1,0 +1,30 @@
+{
+  "experiment_id": "exp-t20-retreat-control",
+  "hypothesis": "Selective continuation may improve command races without new losses to specialists or Balanced.",
+  "seeds": [
+    630000,
+    630001,
+    630002,
+    630003,
+    630004,
+    630005,
+    630006,
+    630007
+  ],
+  "game_cap": 16,
+  "seconds_cap": 180,
+  "incremental_usd": 0,
+  "record_states": true,
+  "champion": {
+    "name": "retreat",
+    "specialist": "retreat"
+  },
+  "challenger": {
+    "name": "control",
+    "own": 4,
+    "replies": 4,
+    "flags": {
+      "selective_depth": false
+    }
+  }
+}

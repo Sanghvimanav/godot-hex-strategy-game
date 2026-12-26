@@ -1,0 +1,194 @@
+{
+  "amendments": [],
+  "authorship": {
+    "hypothesis": "agent",
+    "interpretation": "agent",
+    "next_decision": "agent"
+  },
+  "controlled_change": "Swap named handwritten search settings across both factions.",
+  "created_at": "2026-12-25T21:29:04.305941+00:00",
+  "data_sources": [
+    {
+      "role": "familiar_evaluation",
+      "source_id": "compact-v4-630000-630001-630002-630003-630004-630005-630006-630007"
+    }
+  ],
+  "evidence_quality": "reproducible_raw_output",
+  "experiment_id": "exp-t20-rush-selective",
+  "frozen_conditions": {
+    "challenger": {
+      "configuration": "{\"flags\": {\"selective_depth\": true}, \"name\": \"selective\", \"own\": 4, \"replies\": 4}",
+      "identifier": "selective",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "code_revision": "git:b9ae67babf21d17fb972e85756b4ddc46a83e15c",
+    "execution": {
+      "decision_time_budget_ms": 5000,
+      "hardware": "macOS-26.7.3-arm64-arm-64bit",
+      "runner_type": "local CPU",
+      "timing": "observed target only, fixed work",
+      "worker_count": 1
+    },
+    "fixture_or_seed_source": "compact-v4-630000-630001-630002-630003-630004-630005-630006-630007",
+    "handwritten_evaluator": {
+      "configuration": "{\"name\": \"rush\", \"specialist\": \"rush\"}",
+      "identifier": "rush",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "plan": {
+      "challenger": {
+        "flags": {
+          "selective_depth": true
+        },
+        "name": "selective",
+        "own": 4,
+        "replies": 4
+      },
+      "champion": {
+        "name": "rush",
+        "specialist": "rush"
+      },
+      "experiment_id": "exp-t20-rush-selective",
+      "game_cap": 16,
+      "hypothesis": "Selective continuation may improve command races without new losses to specialists or Balanced.",
+      "incremental_usd": 0,
+      "record_states": true,
+      "seconds_cap": 180,
+      "seeds": [
+        630000,
+        630001,
+        630002,
+        630003,
+        630004,
+        630005,
+        630006,
+        630007
+      ]
+    },
+    "rules_version": "b9ae67babf21d17fb972e85756b4ddc46a83e15c"
+  },
+  "hypothesis": "Selective continuation may improve command races without new losses to specialists or Balanced.",
+  "interpretation": "Challenger used +1296 simulations relative to champion. Match strength remains inconclusive.",
+  "measurements": [
+    {
+      "measurement_id": "validation",
+      "raw_metrics": {
+        "challenger": {
+          "decisions": 82,
+          "identifier": "selective",
+          "p50_ms": 67.666,
+          "p95_ms": 136.516,
+          "simulations": 1296,
+          "target_misses": 0
+        },
+        "champion": {
+          "decisions": 82,
+          "identifier": "rush",
+          "p50_ms": 1.569,
+          "p95_ms": 2.366,
+          "simulations": 0,
+          "target_misses": 0
+        },
+        "counts": {
+          "challenger": 7,
+          "champion": 7,
+          "draw": 2,
+          "failed": 0,
+          "unresolved": 0
+        },
+        "incremental_usd": 0,
+        "usd_per_game": 0
+      },
+      "recorded_at": "2026-12-25T21:29:11.686686+00:00"
+    }
+  ],
+  "next_decision": "Review paired outcomes and timing before selecting another comparison. Keep defaults.",
+  "pipeline": {
+    "candidate_pipeline_elapsed_seconds": 0,
+    "cycles": [
+      {
+        "cycle_id": "local",
+        "data_volume": {
+          "games": 16
+        },
+        "diagnostics": {
+          "challenger": {
+            "decisions": 82,
+            "identifier": "selective",
+            "p50_ms": 67.666,
+            "p95_ms": 136.516,
+            "simulations": 1296,
+            "target_misses": 0
+          },
+          "champion": {
+            "decisions": 82,
+            "identifier": "rush",
+            "p50_ms": 1.569,
+            "p95_ms": 2.366,
+            "simulations": 0,
+            "target_misses": 0
+          },
+          "counts": {
+            "challenger": 7,
+            "champion": 7,
+            "draw": 2,
+            "failed": 0,
+            "unresolved": 0
+          },
+          "incremental_usd": 0,
+          "usd_per_game": 0
+        },
+        "elapsed_seconds": 7.380745,
+        "ended_at": "2026-12-25T21:29:11.686686+00:00",
+        "interim_result": "Validation only",
+        "started_at": "2026-12-25T21:29:04.305941+00:00"
+      }
+    ],
+    "ended_at": "2026-12-25T21:29:11.686686+00:00",
+    "final_evaluation_elapsed_seconds": 7.380745,
+    "started_at": "2026-12-25T21:29:04.305941+00:00",
+    "total_experiment_elapsed_seconds": 7.380745,
+    "training_source_ids": []
+  },
+  "promotion_gate": {
+    "eligibility_assessment": {
+      "blocking_reasons": [
+        "Validation openings cannot confirm promotion."
+      ],
+      "checks": [
+        {
+          "check_id": "purpose",
+          "detail": "Validation openings cannot confirm promotion.",
+          "passed": false
+        }
+      ],
+      "eligible": false,
+      "outcome_checks": [
+        {
+          "check_id": "matched",
+          "detail": "Both seats completed.",
+          "passed": true
+        }
+      ]
+    },
+    "gate_version": "validation-only-v1",
+    "snapshot": {
+      "purpose": "selection"
+    },
+    "state": "diagnostic_only"
+  },
+  "raw_evidence": [
+    {
+      "description": "Per-game outcomes and settings",
+      "reference": "exp-t20-rush-selective/manifest.json"
+    },
+    {
+      "description": "Joint orders and per-turn search metrics",
+      "reference": "exp-t20-rush-selective/traces.jsonl"
+    }
+  ],
+  "record_schema_version": 1,
+  "status": "completed"
+}
