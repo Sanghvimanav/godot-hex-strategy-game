@@ -10,31 +10,12 @@ import re
 import sys
 
 import arena_comparison
-import handwritten_arena as arena
 from research_controller import Controller
-from research_evidence import load_controller, load_screen, verify_conduct
+from research_evidence import load_controller, load_screen, policy, verify_conduct
 from research_execution import FAMILIES, SIDES, ROOT, digest, encode
 
 DOCS = ROOT / "docs/ai"
 WEIGHTS = dict(champion=30, strongest_research=20, specialists=25, historical=15, diverse=10)
-
-
-def policy(profile):
-    if not isinstance(profile["name"], str) or not profile["name"]:
-        raise ValueError("missing policy name")
-    if "specialist" in profile:
-        if set(profile) != {"name", "specialist"} or profile["specialist"] not in ("predictive", "rush", "retreat"):
-            raise ValueError("invalid specialist")
-    elif (set(profile) - {"name", "own", "replies", "flags"}
-          or any(type(profile[k]) is not int or not 1 <= profile[k] <= 8 for k in ("own", "replies"))
-          or not isinstance(profile.get("flags", {}), dict)
-          or set(profile.get("flags", {})) - arena.FLAGS
-          or any(type(v) is not bool for v in profile.get("flags", {}).values())):
-        raise ValueError("invalid policy")
-    settings = dict(profile)
-    settings.pop("name")
-    flags = settings.pop("flags", {})
-    return dict(settings, flags=sorted(key for key in flags if flags[key]))
 
 
 def validate_roster(roster):

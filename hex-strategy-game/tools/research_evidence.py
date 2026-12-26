@@ -7,6 +7,24 @@ import handwritten_arena as arena
 from research_execution import FAMILIES, CAPS, ROOT, digest, encode, verify_outcome
 
 
+def policy(profile):
+    if not isinstance(profile["name"], str) or not profile["name"]:
+        raise ValueError("missing policy name")
+    if "specialist" in profile:
+        if set(profile) != {"name", "specialist"} or profile["specialist"] not in ("predictive", "rush", "retreat"):
+            raise ValueError("invalid specialist")
+    elif (set(profile) - {"name", "own", "replies", "flags"}
+          or any(type(profile[k]) is not int or not 1 <= profile[k] <= 8 for k in ("own", "replies"))
+          or not isinstance(profile.get("flags", {}), dict)
+          or set(profile.get("flags", {})) - arena.FLAGS
+          or any(type(v) is not bool for v in profile.get("flags", {}).values())):
+        raise ValueError("invalid policy")
+    settings = dict(profile)
+    settings.pop("name")
+    flags = settings.pop("flags", {})
+    return dict(settings, flags=sorted(key for key in flags if flags[key]))
+
+
 def verify_conduct(*rows):
     if any(row.get("illegal_action") or row.get("hidden_information_leak")
            or row.get("legal_play", True) is not True

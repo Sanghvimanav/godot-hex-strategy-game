@@ -1,4 +1,5 @@
 """Recorded T20 orders through the public report/replay interface."""
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -87,6 +88,47 @@ class WeaknessReportTests(unittest.TestCase):
                 row.update(before)
         with self.assertRaises(ValueError):
             report(self.pairs * 2, controller=self.source)
+
+    def test_opponent_aliases_match_only_when_effective_settings_agree(self):
+        from handwritten_arena import identity
+        control, trial = (run["record"]["frozen_conditions"] for run in self.source.runs.values())
+        control["handwritten_evaluator"] = identity(dict(name="balanced", own=4, replies=4))
+        alias = dict(name="other", own=4, replies=4, flags=dict(joint_edits=False))
+        trial["handwritten_evaluator"] = identity(alias)
+        result = report(self.pairs, self.source)
+        self.assertEqual(list(result["opponent"]), ["balanced"])
+        trial["handwritten_evaluator"] = identity(dict(alias, flags=dict(joint_edits=True)))
+        with self.assertRaises(ValueError):
+            report(self.pairs, self.source)
+
+    def test_repeat_frequency_counts_distinct_matched_attempts_without_broadening_aliases(self):
+        from handwritten_arena import identity
+        control, trial = "exp-control-repeat", "exp-trial-repeat"
+        for old, new in [(self.control, control), (self.trial, trial)]:
+            run = deepcopy(self.source.runs[old])
+            run["record"]["experiment_id"] = new
+            run["record"]["frozen_conditions"]["handwritten_evaluator"] = identity(
+                dict(name="renamed", specialist="retreat"))
+            self.source.runs[new] = run
+            for game in run["games"]:
+                gid = game["game_id"]
+                self.source.traces[new, gid] = self.source.traces[old, gid]
+        self.source.runs[trial]["games"][1] = self.source.runs[control]["games"][1]
+        self.source.traces[trial, self.worker] = self.source.traces[control, self.worker]
+        pairs = self.pairs + [(control, trial)]
+        data = report(pairs, self.source)
+        self.assertEqual(len(data["new_losses"]), 5)
+        self.assertEqual(list(data["opponent"]), ["retreat"])
+        top = data["ranking"][0]
+        self.assertEqual((top["frequency"], top["opponents"], top["former_wins"]), (3, 1, 3))
+        self.assertEqual((top["verified_repeats"], top["repeat_attempts"]), (2, 3))
+        self.assertAlmostEqual(top["reproduction_frequency"], 2/3)
+        with self.assertRaises(ValueError):
+            report(self.pairs + [(control, self.trial)], self.source)
+        for exp in (control, trial):
+            self.source.runs[exp]["games"][0]["start_sha256"] = "c"*64
+        with self.assertRaises(ValueError):
+            report(pairs, self.source)
 
     def test_separates_critical_review_findings_from_hypotheses(self):
         trace = self.source.traces[self.trial, self.worker]

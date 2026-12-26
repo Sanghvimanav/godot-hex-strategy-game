@@ -22,6 +22,10 @@ report. Never supply sealed or human data. No planner consumes this output.
 The two arms need identical openings, starts, seats, opponent, rules, execution
 conditions and first-turn widths. Each arm must use a consistent revision
 and tested policy throughout. Replay references are [experiment ID, game ID].
+Reusing either replay reference invalidates a comparison. Distinct experiment
+pairs may repeat the same opening with identical starts. The first display
+name for an effective opponent labels all its aliases. The league and
+weakness reader both ignore disabled flags when matching policies.
 Inspect both IDs at the first turn with a different revealed joint order,
 ignoring list order. Divergence identifies the first observed change and
 leaves the cause unknown. Changed losses with identical orders fail the report.
@@ -58,9 +62,21 @@ postgame distance measure when states exist. Capture totals include
 simultaneous holds. No claim of preventability, coordination or forecast
 accuracy follows from these proxies.
 
+Each loss retains its own replay links. Frequency counts distinct opponent,
+opening and faction combinations for the hypothesis. Average former wins
+and points lost over the matching losses within each combination before
+summing. Match results, timings and other measures still include all games.
+
+Reserve one observation of the hypothesis per affected combination.
+`repeat_attempts` counts all other matched attempts on those combinations,
+including unchanged outcomes. `verified_repeats` counts those showing the
+same hypothesis on another new loss. Their ratio is
+`reproduction_frequency`, null without reruns. This describes recurrence
+conditional on observing a loss and cannot confirm its cause.
+
 Priority is (frequency + twice the points lost) × (families + opponents)
-× distinct openings / estimated effort. Recurrence across openings is a
-reproducibility proxy. Verified repeats remain unknown. Effort assumes one
+× distinct openings × (1 + reproduction frequency) / estimated effort.
+No reruns give no reproduction bonus. Effort assumes one
 unit for a targeted command or retreat check, two for positioning or focus
 fire and three for a wider forecast experiment. This heuristic orders
 research questions only. Never sum overlapping groups or infer strength.
