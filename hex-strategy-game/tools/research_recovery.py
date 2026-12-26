@@ -1,7 +1,10 @@
 """Reconcile local worker fixtures through the research controller journal."""
 from __future__ import annotations
 
+import hashlib
 import re
+import stat
+from datetime import datetime, timedelta, timezone
 
 
 def _identifier(value):
@@ -91,3 +94,94 @@ class Recovery:
                 raise ValueError("No interrupted work")
             status.record_recovery(experiment_id, attempt_id, reason, {"kind": "retry"}, retry=True)
             return _summary(status, experiment_id)
+
+    def register(self, experiment_id, attempt_id, digest, kind):
+        """Register a local artifact by expected digest, without journaling its contents."""
+        if kind not in ("trace", "important", "retained_checkpoint"):
+            raise ValueError("Unknown retention class")
+        if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
+            raise ValueError("Expected SHA-256 digest")
+        with self.controller.locked_status() as status:
+            artifacts, _, _ = _inventory(status, experiment_id)
+            previous = artifacts.get((attempt_id, digest))
+            if previous:
+                if previous["data"]["class"] != kind:
+                    raise ValueError("Conflicting retention class")
+                return
+            data = {"kind": "artifact", "class": kind, "sha256": digest}
+            status.record_recovery(experiment_id, attempt_id, "Registered local artifact", data)
+
+    def release(self, experiment_id, source_attempt, digest, reference):
+        """Attest that the named manifest covers this ordinary trace."""
+        with self.controller.locked_status() as status:
+            summary = _summary(status, experiment_id)
+            artifacts, _, released = _inventory(status, experiment_id)
+            item = status["experiments"][experiment_id]
+            key = (source_attempt, digest)
+            if (key not in artifacts or artifacts[key]["data"]["class"] != "trace"
+                    or item["plan"]["pool"] != "development" or reference not in item["evidence"]
+                    or summary["pending"] or not summary["results"]):
+                raise ValueError("Trace protected or outstanding")
+            if key not in released:
+                data = {"kind": "released", "source": source_attempt, "sha256": digest, "manifest": reference}
+                status.record_recovery(experiment_id, summary["attempt_id"], "Trace consolidated", data)
+
+    def expire(self, experiment_id, now=None):
+        """Only expire consolidated development traces, never the compact evidence."""
+        now = now or datetime.now(timezone.utc)
+        with self.controller.locked_status() as status:
+            summary = _summary(status, experiment_id)
+            artifacts, expired, released = _inventory(status, experiment_id)
+            plan = status["experiments"][experiment_id]["plan"]
+            report = {}
+            for (attempt, digest), event in artifacts.items():
+                group = report.setdefault(attempt, {})
+                if (attempt, digest) in expired:
+                    group[digest] = "expired"
+                    continue
+                path = self.controller.root / "artifacts" / attempt / digest
+                group[digest] = _verify(path, digest)
+                if group[digest] != "available":
+                    continue
+                if (plan["pool"] == "development" and event["data"]["class"] == "trace"
+                        and (attempt, digest) in released and summary["results"] and not summary["pending"]
+                        and now - datetime.fromisoformat(event["at"]) >= timedelta(days=30)):
+                    path.unlink()
+                    data = {"kind": "expired", "source": attempt, "sha256": digest}
+                    status.record_recovery(experiment_id, summary["attempt_id"], "30 day retention elapsed", data)
+                    group[digest] = "expired"
+            return report
+
+
+def _inventory(status, experiment_id):
+    artifacts, expired, released = {}, set(), set()
+    for event in status["events"]:
+        if event.get("experiment_id") != experiment_id:
+            continue
+        if event["action"] == "recovery":
+            data = event["data"]
+            if data["kind"] == "artifact":
+                artifacts[event["attempt_id"], data["sha256"]] = event
+            elif data["kind"] == "expired":
+                expired.add((data["source"], data["sha256"]))
+            elif data["kind"] == "released":
+                released.add((data["source"], data["sha256"]))
+    return artifacts, expired, released
+
+
+def _verify(path, digest):
+    try:
+        for directory in (path.parent.parent, path.parent):
+            if not stat.S_ISDIR(directory.lstat().st_mode):
+                return "unsafe"
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return "unsafe"
+        checksum = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                checksum.update(chunk)
+        return "available" if checksum.hexdigest() == digest else "corrupt"
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "unreadable"

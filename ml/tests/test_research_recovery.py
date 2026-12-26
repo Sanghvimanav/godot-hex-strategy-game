@@ -1,8 +1,10 @@
 """Interrupted local worker fixtures. No Arena process, scheduler or network."""
+import hashlib
 import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -117,3 +119,61 @@ class InterruptedWorker(unittest.TestCase):
         controller.stop("emergency")
         with self.assertRaises(ValueError):
             self.restart().retry(self.experiment, first, "Otherwise allowed")
+
+    def test_expiry_preserves_outstanding_evidence_important_traces_and_retained_checkpoints(self):
+        first = self.interrupt()
+        now = datetime.now(timezone.utc)
+        folder = self.root / "artifacts" / first
+        folder.mkdir(parents=True)
+        files = {}
+        for kind in ["trace", "important", "retained_checkpoint"]:
+            digest = hashlib.sha256(kind.encode()).hexdigest()
+            files[kind] = folder / digest
+            files[kind].write_text(kind)
+            self.restart().register(self.experiment, first, digest, kind)
+        later = now + timedelta(days=31)
+        self.restart().reconcile(self.experiment, first, set(), [])
+        self.restart().expire(self.experiment, later)
+        self.assertTrue(files["trace"].exists())
+        games = [{"game_id": game, "outcome": "draw", "sha256": "a" * 64} for game in ("g1", "g2")]
+        self.restart().reconcile(self.experiment, first, set(), games)
+        self.restart().expire(self.experiment, later)
+        self.assertTrue(files["trace"].exists())
+        Controller(self.root).link_evidence(self.experiment, first, "manifest.json", "Consolidated")
+        self.restart().expire(self.experiment, later)
+        self.assertTrue(files["trace"].exists())
+        for kind in ["important", "retained_checkpoint"]:
+            with self.assertRaises(ValueError):
+                self.restart().release(self.experiment, first, files[kind].name, "manifest.json")
+        with self.assertRaises(ValueError):
+            self.restart().release(self.experiment, first, files["trace"].name, "unlinked.json")
+        self.restart().release(self.experiment, first, files["trace"].name, "manifest.json")
+        self.restart().expire(self.experiment, now + timedelta(days=29))
+        self.assertTrue(files["trace"].exists())
+        report = self.restart().expire(self.experiment, later)
+        self.assertFalse(files["trace"].exists())
+        self.assertEqual(report[first][files["trace"].name], "expired")
+        for kind in ["important", "retained_checkpoint"]:
+            self.assertEqual(files[kind].read_text(), kind)
+        history = Controller(self.root).status()
+        self.assertEqual(self.restart().expire(self.experiment, later), report)
+        self.assertEqual(Controller(self.root).rebuild(), history)
+
+    def test_report_missing_corrupt_and_unsafe_artifacts_without_erasing_them(self):
+        first = self.interrupt()
+        folder = self.root / "artifacts" / first
+        folder.mkdir(parents=True)
+        missing, corrupt, alias = ["a" * 64, "b" * 64, "c" * 64]
+        (folder / corrupt).write_text("changed")
+        (folder / alias).symlink_to(folder / corrupt)
+        for digest in [missing, corrupt, alias]:
+            self.restart().register(self.experiment, first, digest, "trace")
+        games = [{"game_id": game, "outcome": "draw", "sha256": "a" * 64} for game in ("g1", "g2")]
+        self.restart().reconcile(self.experiment, first, set(), games)
+        Controller(self.root).link_evidence(self.experiment, first, "manifest.json", "Consolidated")
+        later = datetime.now(timezone.utc) + timedelta(days=31)
+        self.assertEqual(self.restart().expire(self.experiment, later)[first], {
+            missing: "missing", corrupt: "corrupt", alias: "unsafe",
+        })
+        self.assertEqual((folder / corrupt).read_text(), "changed")
+        self.assertTrue((folder / alias).is_symlink())
