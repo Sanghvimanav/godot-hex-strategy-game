@@ -24,7 +24,8 @@ def check_mechanism(trace, flag):
     allowed_slots = range(1 if joint else 0, width) if event.get("eligible") else (-1,)
     if (not event.get("reason")
             or any(type(event.get(key)) is not bool for key in ("eligible", "replaced", selection))
-            or (not joint and event["eligible"] and width != 4)
+            or (not joint and event["eligible"]
+                and (width != 4 or trace["generated"]["opponent"] <= width))
             or type(slot) is not int or slot not in allowed_slots
             or event["replaced"] != (event["reason"] == "replaced")):
         raise ValueError("Missing or inconsistent mechanism trace")

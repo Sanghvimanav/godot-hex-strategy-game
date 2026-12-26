@@ -70,6 +70,17 @@ class TraceTests(unittest.TestCase):
             dict(slot=-1), dict(slot=0), dict(slot=2), dict(selected=False),
             dict(added=[2]), dict(added=[9, 8], selected=False)])
 
+    def test_distinct_threat_requires_an_unused_reply_for_eligibility(self):
+        self.profile["flags"] = {"distinct_threats": True}
+        event = self.trace["distinct_threats"] = dict(
+            eligible=True, slot=3, reason="no_new_coverage", replaced=False, worst_for_selected=False)
+        check_trace(self.decision, self.profile)
+        self.trace["generated"]["opponent"] = 4
+        with self.assertRaises(ValueError):
+            check_trace(self.decision, self.profile)
+        event.update(eligible=False, slot=-1, reason="source_exhausted")
+        check_trace(self.decision, self.profile)
+
     def test_distinct_threat_requires_matching_worst_ranks(self):
         event = dict(reason="replaced", eligible=True, replaced=True, added=[3], removed=[9],
                      slot=3, worst_ranks=[0], worst_for_selected=True)
