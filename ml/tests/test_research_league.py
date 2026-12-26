@@ -140,11 +140,24 @@ class ResearchLeagueTest(unittest.TestCase):
         self.assertEqual(comparison["openings"], 1)
         self.assertEqual(comparison["unmatched_pairs"], 1)
         self.assertEqual(comparison["opponents"]["balanced"]["caps_as_losses_delta"], .25)
-        self.assertEqual(comparison["opponents"]["balanced"]["match_score_delta"], .75)
+        self.assertEqual(comparison["opponents"]["balanced"]["match_score_delta"], .5)
         self.assertTrue(comparison["equal_work_limits"])
         reports[-1]["games"][1]["start_sha256"] = "e"*64
         with self.assertRaisesRegex(ValueError, "Unmatched starts"):
             leaderboard(roster, reports)
+
+    def test_opposite_resolved_seats_have_no_joint_score(self):
+        from research_league import leaderboard
+        roster = json.loads((DOCS / "research-league.json").read_text())
+        opponent = roster["opponents"]["champion"][0]
+        reports = [self.report(roster, opponent, "WU", 8, trial="control"),
+                   self.report(roster, opponent, "UL", 8)]
+        comparison, = leaderboard(roster, reports)["comparisons"]
+        result = comparison["opponents"]["balanced"]
+        self.assertIsNone(result["match_score_delta"])
+        self.assertEqual(result["jointly_resolved_openings"], 0)
+        self.assertEqual(result["unmatched_resolved_seats"], 2)
+        self.assertEqual(result["caps_as_losses_delta"], -.5)
 
     def test_original_alias_only_matches_at_the_frozen_revision(self):
         from research_league import leaderboard
