@@ -1,0 +1,3 @@
+# Trigger Experiment analysis from measured run completion
+
+The Experiment agent is notified immediately when a measured GitHub Actions run finishes so it can collect, analyze, and finalize evidence promptly. Every measured run receives its planned Experiment record ID when it starts, and the completion event carries that ID rather than inferring membership afterward. A workflow does not fail merely because that ID is missing: it is allowed to complete and is flagged as an untracked measured run. Periodic batch scans remain a recovery path for missed notifications and evidence that was temporarily unavailable. This combines timely automation with eventual completeness without needing a live dashboard.

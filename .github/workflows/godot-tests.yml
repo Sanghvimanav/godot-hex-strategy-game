@@ -23,6 +23,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Set up Python for research fixture
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
       - name: Set up Godot 4.6
         uses: chickensoft-games/setup-godot@v2.4.1
@@ -44,6 +51,28 @@ jobs:
         run: |
           set -o pipefail
           godot --headless --path . res://tests/test_runner.tscn 2>&1 | tee test-output.log
+
+      - name: Check reproducibility of the tiny mirrored research fixture
+        shell: bash
+        env:
+          PUSH_BASE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          # PR checkout is the merge commit. Compare to its base parent.
+          base="$PUSH_BASE"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then base=HEAD^1; fi
+          # Manual runs and missing history (e.g. multi-commit pushes) run the fixture.
+          if [[ -n "$base" ]] && git rev-parse --verify --quiet "$base^{commit}" >/dev/null &&
+             git diff --quiet "$base" HEAD -- hex-strategy-game/src hex-strategy-game/tools \
+               hex-strategy-game/project.godot ml/tests/test_research_execution.py ml/tests/test_research_preflight.py \
+               docs/ai/research-plan.json scripts/ai .github/workflows/godot-tests.yml; then
+            echo "::notice::Skipped mirrored fixture because its inputs did not change."
+            exit 0
+          fi
+          export GODOT="$(command -v godot)"
+          test -x "$GODOT"
+          timeout 420s python -m unittest -v ml.tests.test_research_preflight \
+            ml.tests.test_research_execution.ResearchExecutionTests.test_mirrored_orders_and_results_reproduce
 
       - name: Smoke-test search-decision export
         shell: bash

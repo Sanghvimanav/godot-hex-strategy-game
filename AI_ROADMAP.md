@@ -1,17 +1,89 @@
 # AI Roadmap
 
+[Competitive AI specification](docs/ai/competitive-ai-spec.md) · [Implementation plan and ticket review](docs/ai/implementation-plan.md)
+
+## Status after supervised pilot #140
+
+The handwritten champion remains the default. Both [smoke comparisons](docs/ai/research-pilot.md) were inconclusive. The [diagnostic replay](docs/ai/pilot-trace.md) found zero replacements across 186 decisions, so these comparisons could not test ranking changes. The [seven-day campaign](docs/ai/research-campaign.md) remains inactive pending separate owner approval. The [scheduler](docs/ai/research-schedule.md) is a simulation.
+
+Use the [implementation plan](docs/ai/implementation-plan.md) for delivery order. The September baseline and A–D milestones below preserve earlier technical priorities.
+
+## Delivery decisions
+
+Work toward Tactical, Strategic, Learning, Adaptive and Discovery capabilities. Start with roughly 70% of engineering effort on playing strength and 30% on research infrastructure. The first playable milestone keeps the handwritten evaluator. Test improved reply coverage, coordinated orders, objective resolution and selective continuations. Integrate proven changes into interruptible local single-player and preserve the original opponent with explicit rules compatibility.
+
+Capture player-reported failures locally for development only. After reveal, expose recorded options, scores, uncertainty and outcomes in replays. Start with a small local dashboard built from experiment records. Review at milestones and reserve changes to scope, architecture outside the design, rules, standards, spending, promotion and releases for the owner. Track implementation in the linked GitHub backlog.
+
+### Research and training sequence
+
+Begin bounded autonomous experimentation in V1.4. The Experiment agent may diagnose replay failures, test isolated changes to the handwritten Challenger, compare them against fixed opponents and retain promising research branches. Link each follow-up to measured evidence. Pause at the [approved limits](docs/adr/0018-bound-autonomous-research.md) or when a decision belongs to the owner. Spending, major architecture changes and promotion require owner approval.
+
+Prepare training data and measure simulation throughput during V2. Begin continuous self-play training in V3, with multiple training generations, controlled epoch comparisons, checkpoint selection and an opponent league. Keep evaluation games out of training. See the [milestone plan](docs/ai/implementation-plan.md#later-milestones).
+
 ## Goal
 
-Build a fair AI that coordinates simultaneous actions, avoids obvious blunders, discovers useful strategies, offers distinct play styles, and responds within the player's turn-time budget.
+The first milestone for the **Competitive opponent** is parity with experienced players, including the game creator. The long-term ambition is to discover strategies beyond known human play and approach optimal play. Optimize for winning under fair rules, even when a legal tactic exposes a balance problem. Evaluate enjoyment, personalities and easier difficulty variants separately.
 
-The roadmap improves two things together:
+Start with simulation-based search and learned guidance. Keep game rules authoritative and let evidence displace handcrafted strategy over time. Use Micro Arena for early training and tactical diagnostics. Require transfer to larger games under the [full-game promotion gate](#promotion-gates).
 
-1. **AI decision quality** — generate strong candidate plans, rank them correctly, model opponent responses well, and spend search compute efficiently.
-2. **Game-backend support for strategy** — keep simulation deterministic and fast while making objectives, economy, positioning, replay/debugging, and future information mechanics easy to extend.
+Gameplay runs entirely locally without a key or internet connection. Cloud training is allowed. Begin planning when the player starts and return the best available plan if the player finishes early. Target thinking budgets are 100 ms for Easy, 500 ms for Normal, 2 seconds for Hard and up to 5 seconds for Expert. Offline budgets are experiment-specific.
 
-Do not assume a larger neural network is the answer to every AI weakness. First classify the failure as candidate generation, ranking/evaluation, opponent-response modeling, state representation, continuation/search cost, or game-rule/backend limitations.
+Keep human demonstrations, diagnostic games and untouched evaluation games separate. The seven previously inspected Arena games remain evaluation-only for regression checks and cannot provide fresh confirmation. See [the replay study](docs/ai/human-competition-assessment.md).
 
-## Current position — September 8, 2026
+The roadmap should improve two things together:
+
+1. **AI decision quality** — generate strong candidate plans, evaluate them correctly, model opponent responses well, and spend search compute efficiently.
+2. **Game-backend support for strategy** — keep simulation deterministic and fast while making it easy to add objectives, information, economy, positioning, and other mechanics that create interesting decisions.
+
+Do not treat a stronger value network as the default answer to every AI weakness. Before changing the model, determine whether the failure came from candidate generation, candidate ranking, opponent-response modeling, state representation, or backend/game-rule limitations.
+
+## Competitive planning and training decisions
+
+These are design targets. The implementation and historical evidence follow below.
+
+- Use strategic goals to guide coordinated team plans. Resolve individual orders through the authoritative simulator. Let tactical evidence overturn a strategic preference.
+- Prioritize learned proposals for our own plans and prediction of enemy replies. Continue learning state values. Measure the benefit of each component separately against the handwritten approach.
+- Combine likely outcomes with deliberate searches for punishing replies. Adapt the opponent model only from observable play in this match. Reset it between games. Never use hidden orders.
+- Test selective continuations first, then compare Monte Carlo tree search adapted for simultaneous orders under the same compute budget. Both players commit without seeing the other side's current choice.
+- Allow strategically justified [mixed strategies](docs/adr/0017-replayable-mixed-strategies.md). Preserve reproducible comparisons and keep training exploration separate.
+- Train and evaluate against an opponent league. Include historical opponents, specialists, agents trained to exploit the strongest opponent and agents trained on human demonstrations. Keep independent evaluation opponents separate from training.
+- Treat suspected dominant strategies as balance findings. Surface the replay, starting conditions and attempted counters for human review. The research loop cannot change the game rules or unit balance.
+- Run continuing, evidence-driven research within [explicit resource limits](docs/adr/0018-bound-autonomous-research.md). A human retains the promotion decision.
+
+## Architecture decisions
+
+### Representing a position
+
+Start with one player-relative model shared across factions. Combine a hex-aware spatial encoder with attention over individual units, objectives and resources. Encode unit identity alongside movement, range, health, damage, ability effects and timing. The simulator decides legality and outcomes. Benchmark against the existing CNN and test graph alternatives before replacing it. Require measured gains before specializing by faction.
+
+Keep an explicit observation history for the match and start learned reasoning with a short sequence of recent turns. Use last sightings and movement constraints to construct plausible hidden positions, then test learned probabilities and representative samples. Memory and belief updates may use only information the player could have observed. Reset both at match start.
+
+### Choosing simultaneous orders
+
+Use objectives to identify contested locations, propose coordinated groups and assemble orders. Revisit earlier choices when another unit's order creates a better combination. Build a payoff matrix by simulating plausible plans against common opposing replies from the same pre-turn information. Compare expected outcomes and dangerous counters before selecting a plan or mixed strategy. Complete any rows needed by a matrix solver. Preserve simultaneous commitments at deeper search nodes.
+
+### Delivering a decision
+
+Route ordinary single-player, Arena, automated evaluation, self-play, multiplayer bots and debug scenarios through [one decision engine](docs/adr/0021-shared-local-planning.md). Keep explicitly scripted tutorials separate. Start with a legal fallback, improve the plan without blocking input and publish only fully evaluated alternatives. Stop at early submission or the difficulty deadline. Profile fallback, tactical search, reply refinement, continuation and final selection on target hardware before fixing internal time slices.
+
+Train in Python and PyTorch. Benchmark exported models using ONNX Runtime and native alternatives inside Godot. Require CPU inference and allow optional acceleration. Ordinary play can fall back to handwritten planning. Official neural evaluations must report failure if the requested model cannot run.
+
+## Training curriculum and evaluation design
+
+The following decisions guide future work. They do not enable training jobs or alter the evaluation software.
+
+1. Teach movement, range and timing in individual encounters, then use Micro Arena for prediction and survival.
+2. Mix in small armies, coordinated fire, sacrifices and command-hex races. Add production and economy decisions, randomized full games and situations designed to exploit known weaknesses.
+3. Retain earlier exercises throughout training and sample full games early. Combine constructed cases, procedural variants, natural self-play and mistakes from training-eligible games. Preserve the separation of training, diagnostics and fresh evaluation.
+4. Optimize final outcomes. Test intermediate learning signals separately, and reduce or remove them when they encourage losing play. A winning sacrifice must remain preferable to saving material.
+5. Allow a [privileged training teacher](docs/adr/0019-training-only-privileged-information.md). Test for hidden information leaks before accepting results.
+6. Profile the Godot simulator before moving measured bottlenecks to native extensions. Keep a single implementation of the rules and check simulation parity.
+
+Track retained opponents with ratings, uncertainty, fixed reference opponents and faction and scenario breakdowns. Keep head-to-head results visible so a favorable overall rating cannot hide a repeatable counter. Report [human strength milestones](CONTEXT.md) separately from difficulty settings. Start with the creator, then test independent players on unfamiliar positions and repeated encounters to expose predictable behavior.
+
+See [experiment operations](docs/experiments/agent-operations.md) for budget, cadence, authority and reports.
+
+## Historical baseline — September 8, 2026
 
 The main architecture foundation is in place:
 
@@ -63,12 +135,13 @@ The remaining engineering bottleneck is **counterfactual continuation cost**. Se
 
 Other useful evidence remains:
 
+- a prior 64-game 2×2 versus 4×4 Arena comparison showed no aggregate strength gain despite roughly triple the simulations. The separate frozen 4×4 fast Arena diagnostic averaged about 5.35 seconds per handwritten decision.
 - the September 2026 frozen fast-arena 4x4 diagnostic showed candidate recall was a major confound in earlier 2x2 evaluator comparisons; handwritten won all 12 decisive games and neural won 0;
 - 4x4 is materially more expensive than 2x2 and remains a diagnostic/search-quality budget rather than an automatic gameplay default;
 - Value Model Experiment #73 produced roughly **75.4% held-out nonterminal winner-prediction accuracy** versus roughly **71.2%** for the handwritten evaluator, but counterfactual tactical ranking still exposed neural weaknesses;
 - the neural evaluator therefore remains experimental evidence, not the gameplay champion.
 
-## Current sequencing
+## September sequencing
 
 Completed foundation:
 
@@ -111,7 +184,7 @@ The handwritten evaluator path remains unchanged. Batching reduces inference/IPC
 
 Future performance work should measure simulation, serialization/IPC, encoding, inference, and continuation time separately before making the network larger.
 
-### 3. Improve candidate generation with portfolio seeds and local refinement — next primary AI experiment
+### 3. Improve candidate generation with portfolio seeds and local refinement
 
 The oracle baseline supports investing here, but not through brute-force width alone.
 
@@ -138,7 +211,7 @@ The oracle baseline supports investing here, but not through brute-force width a
 
 **Promotion target:** beat 4x4's candidate-quality gains at lower or comparable compute rather than simply making the beam wider.
 
-### 4. Strengthen sibling-ranking supervision — next quality task after/alongside refinement
+### 4. Strengthen sibling-ranking supervision
 
 The broad baseline shows ranking is increasingly important once good candidates are present.
 
@@ -323,7 +396,7 @@ Use Arena strength, candidate recall/value gap, self-play outcomes, sibling rank
 
 ## Self-play exploration policy
 
-Exploration is a training-data tool, not evaluation noise. Search remains deterministic; training may choose from a bounded near-best prefix with reproducible seeds/provenance.
+Training exploration stays off during evaluation. A competitive mixed strategy may sample from a calculated distribution during both play and evaluation. Record the decision seed and completed search work for replay. Compare variants across multiple predeclared seeds. Training may occasionally select a non-best plan only from a small near-best prefix and only within a bounded worst-case score gap. Every exploration choice must be reproducible from recorded state/profile/seed provenance.
 
 Export exploration supervision only after the trajectory actually diverges from its greedy reference. Do not use unconstrained random legal actions.
 
@@ -343,6 +416,16 @@ Report overall and family-specific ranking accuracy. Do not let the dataset beco
 
 ## Promotion gates
 
+A Challenger must earn at least **55% match score against the current champion** with statistical evidence of improvement, improve on unfamiliar maps, retain earlier tactical skills without material regression, and avoid major new weaknesses in the opponent league. Require fair information, legal play and compliance with the relevant turn budget. A human makes the promotion decision. Use cheap screening before independent confirmation. Freeze the Challenger before opening the sealed evaluation pool. Score wins as one, draws as half and losses as zero. Require the lower bound of the 95% confidence interval to exceed 50%. Estimate uncertainty across independent openings, keeping faction swaps and repeat seeds together. Report turn caps separately and show sensitivity to scoring them as losses. Require at least 80% resolution on decisive full-game benchmarks. If competent opponents cannot reach that level, review the fixture design and turn limit before using it. Allow no new critical tactical failures. Investigate family declines exceeding five percentage points and material regressions for either faction before promotion. These investigation thresholds do not automatically determine the outcome.
+
+Predeclare each hypothesis's compute limit and confirmation sample size or valid sequential procedure. Stop at the limit and record inconclusive results when evidence is insufficient. Do not repeatedly retest the same claim until it passes. The interval method is proposed in the implementation plan.
+
+Keep four pools separate under the [evaluation policy](docs/adr/0022-sealed-promotion-evaluation.md). Use development cases for debugging, validation for selection, sealed openings for promotion and independent human games for human-strength claims. Never train on the seven inspected human games.
+
+[Micro Arena is diagnostic](docs/adr/0020-full-game-promotion-evidence.md). Preserve historical verdicts under their original criteria. A pass from the earlier automated gate alone cannot qualify a new Challenger. Component checks below complement full-game evidence.
+
+See the [full-game review contract](docs/ai/full-game-gate.md) for implementation and required owner approval. The [readiness report](docs/ai/full-game-readiness.md) tracks blockers to confirmation.
+
 ### Candidate-generator promotion gate
 
 A candidate generator must improve near-oracle recall and/or reduce oracle-value gaps/severe misses without unacceptable decision-time cost. It must preserve deterministic behavior, objective/intent coverage, and same-budget full-game strength.
@@ -361,7 +444,7 @@ Interpret evaluator failures only where candidate recall is adequate.
 
 A learned prior must improve candidate recall and/or full-game strength **per unit of search compute** before replacing handcrafted proposal/pruning as default.
 
-## Revised milestones
+## Historical technical milestones
 
 ### Milestone A — Search quality and speed foundation
 
@@ -445,7 +528,3 @@ A learned prior must improve candidate recall and/or full-game strength **per un
 - Turn-time budget is met.
 - Objective/fog/loop cases pass.
 - Human preference improves in blind playtests.
-
-## Immediate next step
-
-**Build and benchmark the feature-flagged portfolio/refinement candidate generator, using the Candidate Oracle baseline as the comparison point. In parallel, profile and reduce the expensive counterfactual-continuation path. Then rerun only the missing baseline cells and residual 4x4 generation misses, and feed oracle/refined plans plus mined mistakes into stronger sibling-ranking supervision.**

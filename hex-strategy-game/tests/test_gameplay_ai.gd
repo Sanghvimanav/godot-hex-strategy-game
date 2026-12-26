@@ -16,6 +16,7 @@ static func run_all(tests: Node) -> bool:
 	ok = _test_no_sight(tests) and ok
 	ok = _test_sighting_memory(tests) and ok
 	ok = _test_handwritten_entry_point_matches_existing_search(tests) and ok
+	ok = _test_explored_choice_trace(tests) and ok
 	ok = _test_policy_exploration_is_seeded_and_near_best_only(tests) and ok
 	ok = _test_neural_evaluator_requires_explicit_checkpoint(tests) and ok
 	ok = _test_unsupported_evaluator_fails_closed(tests) and ok
@@ -65,6 +66,29 @@ static func _test_handwritten_entry_point_matches_existing_search(tests: Node) -
 		return false
 
 	tests._pass("one entry point preserves current actions and diagnostics")
+	return true
+
+
+static func _test_explored_choice_trace(tests: Node) -> bool:
+	var state := _one_hp_zergling_vs_marine_state()
+	state.groups[0].units[0].cell = [-4, 0]
+	state.command_hexes = {"zerg": [-5, 0], "terran": [4, 0]}
+	var settings := GameplayAI.handwritten_settings(4, 2, 4, 2)
+	settings.trace_replacements = true
+	settings.distinct_threats = true
+	settings.exploration_profile = PureStatePolicyExploration.PROFILE_EXPLORE
+	settings.exploration_seed = 2
+	var decision := GameplayAI.choose_actions(state, "zerg", "terran", settings)
+	var trace: Dictionary = decision.diagnostics.replacement_trace
+	if trace.selected_rank != 1 or trace.selected_rank != decision.diagnostics.exploration.selected_rank:
+		tests._fail("seeded exploration should select the second plan")
+		return false
+	var row: Dictionary = trace.ranked[trace.selected_rank]
+	if trace.selected_actions != decision.actions or trace.selected_actions != row.actions \
+			or trace.selected_score != row.worst_case_score or trace.selected_score == trace.ranked[0].worst_case_score:
+		tests._fail("trace must report the explored plan and its score")
+		return false
+	tests._pass("exploration trace follows the non-greedy decision")
 	return true
 
 

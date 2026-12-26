@@ -3,6 +3,7 @@ extends RefCounted
 ## plausible simultaneous Zergling destinations instead of stacking every shot
 ## on the Zergling's planning-time cell.
 
+const TraceParity = preload("res://tests/trace_parity.gd")
 const PureStateOpponentResponseSearch = preload("res://src/simulation/pure_state_opponent_response_search.gd")
 const PureStatePlans = preload("res://src/simulation/pure_state_plans.gd")
 const PureStateSimulator = preload("res://src/simulation/pure_state_simulator.gd")
@@ -22,6 +23,17 @@ static func _test_frozen_proposals(tests: Node) -> bool:
 	var balanced := GameplayAI.choose_actions(state, "zerg", "terran", settings)
 	settings.distinct_threats = true
 	var revised := GameplayAI.choose_actions(state, "zerg", "terran", settings)
+	settings.trace_replacements = true
+	var traced := GameplayAI.choose_actions(state, "zerg", "terran", settings)
+	var info: Dictionary = traced.diagnostics.get("replacement_trace", {}).get("distinct_threats", {})
+	if not info.get("eligible") or not info.replaced or info.slot != 0 or info.worst_for_selected or info.worst_ranks != [2]:
+		tests._fail("expected trace of a redundant reply replaced before ranking: %s" % [info])
+		return false
+	if info.get("added") != revised.diagnostics.ranked_results[2].worst_response_actions or info.get("removed", []).is_empty() or info.added == info.removed:
+		tests._fail("expected the added reply to be worst for rank two")
+		return false
+	if not TraceParity.check(tests, revised, traced, "distinct_threats"):
+		return false
 	if balanced.diagnostics.distinct_threat_replaced or not revised.diagnostics.distinct_threat_replaced:
 		tests._fail("experimental GameplayAI should replace one redundant Marine reply")
 		return false

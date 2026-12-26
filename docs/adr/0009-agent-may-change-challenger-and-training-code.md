@@ -1,0 +1,3 @@
+# Allow evidence-driven Challenger and training-code changes
+
+The Experiment agent may change Challenger AI and training code when its evidence identifies that as the justified next step. It commits that work to an isolated experiment branch and starts a new Experiment with its own planned record and comparison, leaving main untouched. It opens a review request only when the evidence makes the code worth retaining or considering for promotion. The agent is not authorized to change game rules or the evaluation implementation under this authority. This enables autonomous research while keeping the benchmark and game environment stable without requiring review for every tentative hypothesis.

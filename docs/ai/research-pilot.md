@@ -108,16 +108,11 @@ Run from the repository root. The tests check the archived manifest bytes
 and receipt coverage. The audit checks the drill sequence from the first
 receipt through the second launch, emergency stop, failed settlement,
 second decision, verified absence, resume, acknowledgment of the missing
-Zerg game and final stop. For the private audit, copy the stopped archive's
-queue outside Git. Keep the temporary copy private and never resume it.
+Zerg game and final stop. The [AI commands](checks.md) audit a temporary private
+copy of the stopped archive and check it against the published index.
 
 ```sh
-python3 -m unittest ml.tests.test_research_pilot ml.tests.test_research_resources ml.tests.test_research_recovery ml.tests.test_research_schedule
-umask 077
-copy=$(mktemp -d)
-cp -R "$(git rev-parse --git-common-dir)/arena-evidence/v1.4a/pilot140/queue" "$copy/queue"
-python3 hex-strategy-game/tools/research_pilot.py "$copy/queue" > "$copy/audit.json"
-diff docs/ai/pilot140/audit.json "$copy/audit.json"
+scripts/ai experiment audit
 ```
 
 Keep completed traces protected with the private journal and plans. The four

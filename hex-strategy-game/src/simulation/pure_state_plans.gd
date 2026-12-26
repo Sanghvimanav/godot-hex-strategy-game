@@ -442,13 +442,22 @@ static func _plan_signature(actions: Array) -> String:
 
 ## Replace at most one selected row. Reuse legal, scored orders from the
 ## original beam, so no extra action generation or simulations are required.
-static func try_joint_edit(state: Dictionary, side: String, selected: Array, choices: Dictionary) -> Dictionary:
+static func try_joint_edit(state: Dictionary, side: String, selected: Array, choices: Dictionary, trace: Dictionary = {}) -> Dictionary:
 	var stats := {"pairs": 0, "combinations": 0}
+	# Structural eligibility precedes generation. A novel edit must also match intent.
+	if not trace.is_empty():
+		var slot := _replacement_slot(selected)
+		if slot >= 0:
+			trace.eligible = true
+			trace.slot = slot
+			trace.reason = "insufficient_units" if choices.size() < 2 else "conditioned_base"
 	if selected.size() < 2 or choices.size() < 2:
 		return stats
 	var base: Dictionary = selected[0]
 	if base.get("counter_conditioned", false):
 		return stats
+	if trace.get("eligible", false):
+		trace.reason = "no_adjacent_pair"
 	var units := {}
 	for unit in _find_group(state, side).units:
 		units[unit.unit_id] = unit
@@ -465,6 +474,8 @@ static func try_joint_edit(state: Dictionary, side: String, selected: Array, cho
 			if stats.pairs >= 4:
 				return stats
 			stats.pairs += 1
+			if trace.get("reason") == "no_adjacent_pair":
+				trace.reason = "no_novel_edit"
 			var left := _local_options(state, side, a, orders[i], choices[a.unit_id])
 			var right := _local_options(state, side, b, orders[j], choices[b.unit_id])
 			for x in left:
@@ -481,7 +492,13 @@ static func try_joint_edit(state: Dictionary, side: String, selected: Array, cho
 					var intent := PureStatePlanIntents.classify_plan(state, side, edited)
 					var slot := _replacement_slot(selected, intent)
 					if slot < 0:
+						if trace.get("eligible", false):
+							trace.reason = "intent_mismatch"
 						continue
+					if not trace.is_empty():
+						trace.slot = slot
+						trace.replaced = true
+						trace.reason = "replaced"
 					var old: Dictionary = selected[slot]
 					selected[slot] = {
 						"actions": edited, "intent": intent,
@@ -502,10 +519,10 @@ static func _pair_kind(x: Dictionary, y: Dictionary) -> String:
 	return "" if x.lethal or y.lethal else "focus"
 
 
-static func _replacement_slot(selected: Array, intent: String) -> int:
+static func _replacement_slot(selected: Array, intent: Variant = null) -> int:
 	for slot in range(selected.size() - 1, 0, -1):
 		var old: Dictionary = selected[slot]
-		if old.intent == intent and old.get("objective_progress", 0) <= 0 and not old.get("counter_conditioned", false):
+		if (intent == null or old.intent == intent) and old.get("objective_progress", 0) <= 0 and not old.get("counter_conditioned", false):
 			return slot
 	return -1
 

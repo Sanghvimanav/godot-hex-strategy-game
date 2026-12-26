@@ -1,6 +1,7 @@
 extends RefCounted
 ## End-to-end tests for bounded simultaneous opponent-response search.
 
+const TraceParity = preload("res://tests/trace_parity.gd")
 const PureStateOpponentResponseSearch = preload("res://src/simulation/pure_state_opponent_response_search.gd")
 const PureStateOneTurnSearch = preload("res://src/simulation/pure_state_one_turn_search.gd")
 const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
@@ -8,6 +9,8 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 static func run_all(tests: Node) -> bool:
 	var ok := _test_joint_focus(tests)
+	ok = _test_joint_trace(tests) and ok
+	ok = _test_unchanged_orders(tests) and ok
 	ok = _test_split(tests) and ok
 	ok = _test_escape(tests) and ok
 	ok = _test_search_is_bounded_deterministic_and_pure(tests) and ok
@@ -350,3 +353,63 @@ static func _test_escape(tests: Node) -> bool:
 			tests._fail("each order should increase distance to the marine")
 			return false
 	return _check_edit(tests, state, original, edited)
+
+
+static func _test_joint_trace(tests: Node) -> bool:
+	var settings := GameplayAI.handwritten_settings(8, 2, 8, 4)
+	settings.joint_edits = true
+	var state := _focus_state()
+	var plain := GameplayAI.choose_actions(state, "terran", "zerg", settings)
+	settings.trace_replacements = true
+	var traced := GameplayAI.choose_actions(state, "terran", "zerg", settings)
+	var trace: Dictionary = traced.diagnostics.replacement_trace
+	var info: Dictionary = trace.get("joint_edits", {})
+	if trace.get("generated") != {"own": plain.diagnostics.own_source_candidates, "opponent": plain.diagnostics.opponent_source_candidates}:
+		tests._fail("trace should count generated plans before width limits")
+		return false
+	if trace.ranked.size() != 2 or trace.selected_rank != 0 or trace.selected_actions != plain.actions or trace.selected_score != plain.diagnostics.best_worst_case_score:
+		tests._fail("expected the winning edit to lead the two ranked rows")
+		return false
+	for i in trace.ranked.size():
+		for key in ["actions", "proposal_score", "worst_case_score", "average_score", "pruned", "worst_response_actions"]:
+			if trace.ranked[i].get(key) != plain.diagnostics.ranked_results[i][key]:
+				tests._fail("trace omitted or changed %s at rank %d" % [key, i])
+				return false
+	if not info.get("eligible") or info.slot != 1 or not info.replaced or not info.selected:
+		tests._fail("expected second own slot replaced and selected: %s" % [info])
+		return false
+	if info.get("added") != traced.actions or info.get("removed") != plain.diagnostics.joint_edit.removed:
+		tests._fail("expected both sides of the winning edit")
+		return false
+	if traced.actions != plain.diagnostics.joint_edit.added or plain.diagnostics.has("replacement_trace"):
+		tests._fail("expected opt-in trace of the actual selected edit")
+		return false
+	return TraceParity.check(tests, plain, traced, "joint_edits")
+
+
+static func _test_unchanged_orders(tests: Node) -> bool:
+	var settings := GameplayAI.handwritten_settings(8, 2, 8, 4)
+	var state := _one_hp_zergling_vs_marine_state()
+	var control := GameplayAI.new().plan_turn(state, "inert", 1, "terran", "zerg", settings)
+	for flag in ["joint_edits", "distinct_threats"]:
+		var options := settings.merged({flag: true}, true)
+		var plain := GameplayAI.new().plan_turn(state, "inert", 1, "terran", "zerg", options)
+		options.trace_replacements = true
+		var trial := GameplayAI.new().plan_turn(state, "inert", 1, "terran", "zerg", options)
+		var trace: Dictionary = trial.diagnostics.replacement_trace
+		var info: Dictionary = trace[flag]
+		if trace.get("considered") != {"own": 2, "opponent": 4} or trace.simulations_run != plain.diagnostics.simulations_run:
+			tests._fail("expected bounded candidates and actual search work for %s" % flag)
+			return false
+		if not TraceParity.check(tests, plain, trial, flag):
+			return false
+		if trial.actions != control.actions or info.replaced:
+			tests._fail("expected unchanged orders for a lone Marine with %s" % flag)
+			return false
+		if flag == "joint_edits" and (not info.eligible or info.selected or info.reason != "insufficient_units"):
+			tests._fail("an available own slot still requires two units to edit")
+			return false
+		if flag == "distinct_threats" and (info.eligible or info.reason != "no_redundant_attack"):
+			tests._fail("expected no redundant attack to replace")
+			return false
+	return true

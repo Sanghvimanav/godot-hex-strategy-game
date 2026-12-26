@@ -171,6 +171,8 @@ static func choose_actions(
 	var actions: Array = (selection.get("actions", []) as Array).duplicate(true)
 	var diagnostics := search.duplicate(true)
 	diagnostics["selected_actions"] = actions.duplicate(true)
+	if diagnostics.has("replacement_trace"):
+		_finish_replacement_trace(diagnostics, selection)
 	diagnostics["exploration"] = selection.duplicate(true)
 
 	return {
@@ -182,6 +184,37 @@ static func choose_actions(
 		"settings": resolved.duplicate(true),
 		"diagnostics": diagnostics,
 	}
+
+
+## Project only completed work, including the policy's actual (possibly non-greedy) choice.
+static func _finish_replacement_trace(diagnostics: Dictionary, selection: Dictionary) -> void:
+	var trace: Dictionary = diagnostics.replacement_trace
+	trace.generated = {
+		"own": diagnostics.own_source_candidates,
+		"opponent": diagnostics.opponent_source_candidates,
+	}
+	trace.considered = {
+		"own": diagnostics.own_candidates_considered,
+		"opponent": diagnostics.opponent_candidates_considered,
+	}
+	trace.simulations_run = diagnostics.simulations_run
+	trace.ranked = []
+	for row in diagnostics.ranked_results:
+		trace.ranked.append({
+			"actions": row.actions.duplicate(true),
+			"proposal_score": row.proposal_score,
+			"worst_case_score": row.worst_case_score,
+			"average_score": row.average_score,
+			"pruned": row.pruned,
+			"worst_response_actions": row.worst_response_actions.duplicate(true),
+		})
+	trace.selected_rank = selection.selected_rank
+	trace.selected_actions = selection.actions.duplicate(true)
+	trace.selected_score = selection.selected_worst_case_score
+	if trace.has("distinct_threats"):
+		trace.distinct_threats.worst_for_selected = selection.selected_rank in trace.distinct_threats.get("worst_ranks", [])
+	if trace.has("joint_edits"):
+		trace.joint_edits.selected = trace.joint_edits.replaced and diagnostics.joint_edit.added == selection.actions
 
 
 static func resolve_settings(overrides: Dictionary = {}) -> Dictionary:

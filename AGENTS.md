@@ -8,6 +8,11 @@ This is a **Godot 4.6 hex strategy game** (`hex-strategy-game/`).
 
 ### AI Work: Start Here
 
+- Follow the [AI checks guide](docs/ai/checks.md) for setup, local tests and the private pilot audit.
+- For parallel AI work, follow the [wave procedure](docs/agents/ai-wave.md).
+- For milestones and ticket dependencies, see the [implementation plan](docs/ai/implementation-plan.md). Read the [glossary](CONTEXT.md) and relevant [decisions](docs/adr/) before changing a domain contract.
+- For research automation, read the [V1.4A design](docs/ai/v14a-spec.md), [operating limits](docs/experiments/agent-operations.md), [controller guide](docs/ai/research-controller.md) and [pilot findings](docs/ai/pilot-trace.md). The [campaign protocol](docs/ai/research-campaign.md) requires separate activation. Keep human traces and sealed evidence private.
+
 - Read the root `AI_ROADMAP.md` before changing gameplay AI, search, self-play, value-model training, benchmarks, or arena evaluation. It is the strategic source of truth for what the AI is trying to achieve and how improvements are measured.
 - The canonical gameplay AI entry point is `hex-strategy-game/src/battle/ai/gameplay_ai.gd`. Keep gameplay callers routed through it rather than creating parallel AI entry points.
 - The handwritten evaluator is the current default/champion. Neural leaf evaluation is explicit opt-in, fail-closed when its runtime/checkpoint is unavailable, and should be compared against handwritten evaluation at the **same search budget** before promotion.
@@ -46,6 +51,16 @@ cd hex-strategy-game && godot --headless --import
 
 The update script handles this automatically, but be aware if you ever clear the `.godot/` cache.
 
-### No Lint Tool
+### Language checks
 
-This project uses GDScript (not TypeScript/Python), and there is no separate linter configured. The Godot compiler itself catches parse and type errors when running tests or importing.
+Godot checks GDScript during import and tests. Python covers training, evaluation and research automation in `ml/` and `hex-strategy-game/tools/`. From the repository root, run `python3 -m unittest discover -s ml/tests -v` using Python 3.11 with CPU PyTorch as in [CI](.github/workflows/value-model-tests.yml).
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all operations. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+This is a single-context repository. See `docs/agents/domain.md`.
