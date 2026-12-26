@@ -131,6 +131,8 @@ class Dashboard:
                 data.update(mode=controller.status()["mode"], index=index,
                             resources=budget_summary(events, datetime.now(timezone.utc)))
                 items = controller.status()["experiments"]
+                closed = {arm for event in events if event["action"] == "iteration"
+                          for arm in event["decision"].get("closed_arms", [])}
             except BAD_INPUT:
                 return data
         else:
@@ -144,7 +146,7 @@ class Dashboard:
                     row.update(limit=item["plan"]["budget"]["games"])
                     actions = {e["action"] for e in events if e.get("attempt") == attempt}
                     if not actions:
-                        row.update(status="planned")
+                        row.update(status="closed" if exp in closed else "planned")
                         continue
                     if "offline" in actions:
                         run, _ = load_controller(controller, exp)
