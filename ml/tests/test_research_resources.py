@@ -251,6 +251,12 @@ class ResourcesTest(unittest.TestCase):
 
 class FailedArenaRecovery(unittest.TestCase):
     def test_acknowledgment_after_verified_absence_unlocks_only_other_work(self):
+        self.check_retirement({"local"})
+
+    def test_absence_before_later_usage_and_settlement_is_stale_after_restart(self):
+        self.check_retirement(set())
+
+    def check_retirement(self, initial_inventory):
         import json
         from research_controller import Controller
         from research_recovery import Recovery
@@ -271,8 +277,10 @@ class FailedArenaRecovery(unittest.TestCase):
             games = [f"g{i}" for i in range(16)]
             recovery.assign(exp, attempt, "local", games)
             receipt = dict(game_id="g0", outcome="win", sha256="a" * 64)
-            recovery.reconcile(exp, attempt, {"local"}, [receipt])
+            recovery.reconcile(exp, attempt, initial_inventory, [receipt])
+            ledger.poll(attempt, games=2)
             ledger.finish(attempt, seconds=7, games=2, failed=True)
+            recovery = Recovery(Controller(root))
             with self.assertRaises(ValueError):
                 recovery.acknowledge_failure(exp, attempt, games[1:], "Review")
             recovery.reconcile(exp, attempt, set(), [receipt])
