@@ -111,7 +111,7 @@ class InterruptedWorker(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.restart().assign(self.experiment, first, "w1", ["g1", "g2"])
         controller.start("fixture")
-        for games in [[], ["g1", "g1"], ["g1", "g2", "g3"], ["../private", "g1"]]:
+        for games in [[], ["g1"], ["g1", "g1"], ["g1", "g2", "g3"], ["../private", "g1"]]:
             with self.assertRaises(ValueError):
                 self.restart().assign(self.experiment, first, "w1", games)
         self.restart().assign(self.experiment, first, "w1", ["g1", "g2"])

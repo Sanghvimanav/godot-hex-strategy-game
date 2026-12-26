@@ -14,7 +14,7 @@ python3 -m unittest discover -s ml/tests -p test_research_recovery.py
 1. Queue the frozen plan and start the controller. Read the current attempt ID
    from `controller.status()["experiments"][experiment_id]["attempt_id"]`.
    Before work begins call `recovery.assign(experiment_id, attempt_id, worker, games)`.
-   The first assignment fixes an ordered list of unique game IDs for the experiment.
+   The first assignment fixes an ordered list of unique IDs for every planned game.
    Worker IDs identify individual worker instances. Use short lowercase alphanumeric
    IDs with underscores or hyphens. A fixture has one worker per attempt.
 2. After restart use a fresh controller with the same root. Call

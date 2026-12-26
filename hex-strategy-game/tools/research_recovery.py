@@ -47,9 +47,11 @@ class Recovery:
                 raise ValueError("Worker assignment blocked")
             plan = status["experiments"][experiment_id]["plan"]
             if (plan["pool"] not in ("development", "validation") or not _identifier(worker)
-                    or not isinstance(games, list) or not 0 < len(games) <= plan["budget"]["games"]
+                    or not isinstance(games, list) or not games
                     or not all(map(_identifier, games)) or len(set(games)) != len(games)):
                 raise ValueError("Invalid worker, game list or pool")
+            if not summary["pending"] and len(games) != plan["budget"]["games"]:
+                raise ValueError("First assignment must identify every planned game")
             if summary["pending"] and games != summary["pending"]:
                 raise ValueError("Retry only pending games")
             status.record_recovery(experiment_id, attempt_id, "Assigned local worker",
