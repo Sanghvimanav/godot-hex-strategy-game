@@ -200,3 +200,25 @@ class ScheduleTests(unittest.TestCase):
             "qualification", "regression"})
         self.assertEqual(list(self.root.parent.iterdir()), [])
 
+
+    def test_real_iteration_event_alerts_once_and_informs_weekly_direction(self):
+        sys.path.insert(0, str(ROOT / "ml/tests"))
+        from test_research_iteration import Fixture, pair
+
+        self.controller = Fixture.new_simulation(self.root)
+        self.controller.runs = {}
+        self.controller.start("Fixture")
+        self.check()
+        plans = pair()
+        for plan in plans:
+            self.controller.queue(plan, "Frozen comparison")
+        review = self.controller.measure(plans)
+        review["regression_review"] = "Failed"
+        self.controller.iterate(review)
+        alerts = self.check()["reports"]
+        self.assertEqual([r["kind"] for r in alerts], ["regression"])
+        self.assertEqual(alerts[0]["attempt"], "exp-trial-a:1")
+        self.assertEqual(self.check()["reports"], [])
+        weekly = self.check(START + timedelta(days=7))["reports"][-1]
+        self.assertEqual(weekly["directions"], {"defense": {"rejected": 1, "next_action": "diagnose"}})
+

@@ -47,7 +47,7 @@ def iteration_alerts(event):
     decision = event["decision"]
     reasons = set(decision["blocks"])
     regressions = {"critical_tactical_failure", "material_latency_regression",
-                   "turn_budget_exceeded", "investigate_decline"}
+                   "turn_budget_exceeded", "investigate_decline", "regression_failed"}
     kinds = []
     if reasons & regressions:
         kinds.append("regression")
