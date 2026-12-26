@@ -21,6 +21,13 @@ class ResourcesTest(unittest.TestCase):
         self.now = datetime(2026, 12, 25, 22, tzinfo=timezone.utc)
         self.book = Admission(self.root, clock=lambda: self.now, probe=idle)
 
+    def test_failed_worker_overrun_charges_actual_seconds_and_pauses(self):
+        self.book.reserve(Request("exp-fixture", "fixture", 5, 2, 0))
+        self.book.finish("fixture", seconds=7, games=1, failed=True, settle_overrun=True)
+        restarted = Admission(self.root, clock=lambda: self.now, probe=idle)
+        self.assertEqual(restarted.report()["seconds"], dict(used=7, reserved=0, remaining=21593))
+        self.assertEqual(restarted.check(Request("other", "new", 5, 2, 0)), "paused")
+
     def test_probe_time_counts_towards_lease_and_midnight(self):
         from datetime import timedelta
         self.book.reserve(Request("a", "a", 1, 2, 0))

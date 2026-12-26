@@ -66,3 +66,66 @@ reason, **details)` or `state.record_recovery(...)`. Avoid nested controller
 calls and direct edits. Changes commit only on normal exit. Recovery must
 reconcile outstanding games before requesting a retry. The controller checks
 mode, plan permission and attempt identity before advancing the attempt.
+
+## Supervised local Arena (#133)
+
+Execution is a separate, explicit action. No scheduling, campaign, network
+submission or live opponent change occurs. Use a mode-0700 local root outside
+Git. Share the same root for all workers. Only run trusted reviewed commits
+and a trusted Godot 4.6 executable. Git snapshots provide reproducibility,
+not a security sandbox. The macOS CLI checks AC power using pmset, keeps at
+least 1 GiB free and conservatively assumes active use (one worker). Missing
+machine information pauses admission. Tests supply synthetic machine readings.
+
+The synthetic plan above is for queue testing only. For supervised head-to-head
+development, use a fresh unbound planned record with the following conditions.
+
+* Select development/familiar_evaluation. Both fixture_or_seed_source and
+  source_id must name balanced-seven or arena-v4-other-public-openings. Set
+  frozen_conditions.seeds to a unique nonempty subset of that registered
+  public dataset. Count two games per seed. No new, training, validation,
+  human or sealed pools are read by this adapter.
+* Use a single final stop point, allow_retry false and one local worker.
+  Set decision_time_budget_ms to 5000, the observed latency target for
+  fixed-work search. Include import time in the compute budget.
+* Pin control_revision as git: plus a full SHA containing the single-game
+  Arena runner. Use its bare SHA for rules_version. Pin code_revision as
+  git: plus the Challenger SHA. The project trees must match except for
+  pure_state_opponent_response_search.gd and pure_state_evaluator.gd under
+  src/simulation. The runner extracts the control project and loads the
+  trial search through a separate GameplayAI preload graph for its seat.
+* Use handwritten_arena.identity(profile) for handwritten_evaluator and
+  challenger. A profile has name, own and replies (1 through 8), and optional
+  boolean flags joint_edits, selective_depth and distinct_threats. Use distinct
+  names and identical own and replies limits. Set opponents to the single
+  control name followed by @ and control_revision.
+
+After checking the no-game preview, queuing and starting, the explicit commands
+for an authorized experiment are
+
+```sh
+python3 "$tool" --root "$root" execute "$experiment_id" --godot "$GODOT"
+python3 "$tool" --root "$root" report "$experiment_id"
+python3 "$tool" --root "$root" replay "$experiment_id" "$game_id"
+```
+
+Each Godot process plays one game and verifies its orders through the canonical
+rollout. A game launch consumes one slot even if interrupted. Elapsed worker
+seconds round up. A stop ends the worker and retains prior verified receipts.
+Report returns partial games or the completed diagnostic-only record and
+manifest digest. Scores exclude unresolved games and include separate
+cap-as-loss sensitivity. Replay verifies the private artifact digest and
+returns recorded orders without another simulation. Keep replay output local.
+The linked compact manifest is stored under artifacts/ATTEMPT/DIGEST. Review
+the versioned record and compact evidence for consolidation before releasing
+development traces through [recovery](research-recovery.md). No automatic
+retry, trace deletion, Git commit or promotion follows execution.
+
+Run the isolated test with GODOT set to the executable. It creates a temporary
+local Git clone and marks only the trial search diagnostics to prove faction
+isolation. It compares two runs on public seed 17539. These synthetic results
+are discarded and cannot establish strength.
+
+```sh
+GODOT=/Applications/Godot.app/Contents/MacOS/Godot python3 -m unittest discover -s ml/tests -p test_research_execution.py
+```

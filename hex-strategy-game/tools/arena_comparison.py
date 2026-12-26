@@ -20,16 +20,27 @@ def changes(control, trial):
     return fields
 
 
+def opening(game):
+    keys = ("base_scenario_id", "scenario_seed", "max_turns", "variation_seed",
+            "variation_passes", "rotation_steps", "command_hexes", "hex_radius")
+    return [game[key] for key in keys]
+
+
+def verify_pair(first, second):
+    if (first["start_sha256"] != second["start_sha256"] or opening(first) != opening(second)
+            or first["challenger_group"] != second["champion_group"]
+            or second["challenger_group"] != first["champion_group"]):
+        raise ValueError("Unmatched starts")
+
+
 def matched_games(control, trial):
     for key in ("arena_suite_version", "map_profile", "preset", "champion_settings",
                 "rules_version", "code_revision"):
         if control[key] != trial[key]:
             raise ValueError(f"incompatible {key}")
-    keys = ("base_scenario_id", "scenario_seed", "challenger_group", "max_turns",
-            "variation_seed", "variation_passes", "rotation_steps", "command_hexes", "hex_radius")
 
     def openings(manifest):
-        return [[game[key] for key in keys] for game in manifest["games"]]
+        return [(game["challenger_group"], opening(game)) for game in manifest["games"]]
 
     if openings(control) != openings(trial):
         raise ValueError("unmatched openings")
