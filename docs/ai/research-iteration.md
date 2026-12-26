@@ -132,3 +132,13 @@ Validated and produce a local consolidated PR draft for owner review.
 Promotion-ready stays unavailable here. Only the independent
 [full-game gate](full-game-gate.md) can establish eligibility. No command
 opens a PR, promotes a candidate, changes playable settings or launches work.
+
+## Closing a failed comparison
+
+After a failed or stopped execution settles, pass
+`{"trial":"exp-defense-trial","finalize_failed":true}` to `iterate`.
+At least one arm must have a failed accounting receipt and neither may have
+an open reservation. This records an inconclusive result and closes both
+arms, including an unplayed opponent. The link allows a new smoke plan.
+It cannot justify advancement or satisfy a new measured evidence requirement.
+Worker reconciliation remains mandatory for outstanding receipts.

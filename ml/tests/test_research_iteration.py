@@ -258,3 +258,34 @@ class IterationTests(unittest.TestCase):
         decision = self.controller.iterate(dict(review, regression_review="Failed"))
         self.assertEqual(decision["outcome"], "rejected")
         self.assertIn("regression_failed", decision["blocks"])
+
+    def test_terminal_failure_frees_direction_without_retry_or_gain(self):
+        from datetime import datetime, timezone
+        from research_resources import Admission, Conditions, Request
+
+        controller = Controller(self.controller.root)
+        controller.start("fixture")
+        ledger = Admission(controller.root, probe=lambda: Conditions(True, False, True, True),
+                           clock=lambda: datetime(2026, 5, 1, 17, tzinfo=timezone.utc))
+        previous = None
+        for i, failed in enumerate(("control", "trial")):
+            plans = pair(failed)
+            if previous:
+                plans[1]["iteration"]["predecessor"] = previous
+            for plan in plans:
+                controller.queue(plan, "measurement")
+            exp = plans[i]["record"]["experiment_id"]
+            review = dict(trial=plans[1]["record"]["experiment_id"], finalize_failed=True)
+            with self.assertRaises(ValueError):
+                controller.iterate(review)
+            ledger.reserve(Request(exp, exp + ":1", 60, 16, 0))
+            ledger.finish(exp + ":1", seconds=10, games=1, failed=True)
+            decision = controller.iterate(review)
+            self.assertEqual(controller.iterate(review), decision)
+            self.assertEqual(decision["outcome"], "inconclusive")
+            self.assertEqual(decision["blocks"], [failed + "_failed"])
+            self.assertIsNone(decision["recommendation"])
+            self.assertFalse(decision["owner_review"])
+            previous = decision["link"]
+            other = plans[1-i]["record"]["experiment_id"]
+            self.assertEqual(ledger.check(Request(other, other + ":1", 60, 16, 0)), "comparison_closed")
