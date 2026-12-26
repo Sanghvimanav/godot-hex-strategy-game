@@ -1,0 +1,63 @@
+# Local research recovery
+
+Use `Recovery(Controller(root))` from `hex-strategy-game/tools/research_recovery.py`.
+Keep the controller root on a private local volume outside Git. This fixture
+interface records decisions only. It launches no processes, reserves no capacity
+and writes no GitHub records. Run its interrupted-worker examples from the repo root.
+
+```sh
+python3 -m unittest discover -s ml/tests -p test_research_recovery.py
+```
+
+## Restart after interruption
+
+1. Queue the frozen plan and start the controller. Read the current attempt ID
+   from `controller.status()["experiments"][experiment_id]["attempt_id"]`.
+   Before work begins call `recovery.assign(experiment_id, attempt_id, worker, games)`.
+   The first assignment fixes an ordered list of unique IDs for every planned game.
+   Worker IDs identify individual worker instances. Use short lowercase alphanumeric
+   IDs with underscores or hyphens. A fixture has one worker per attempt.
+2. After restart use a fresh controller with the same root. Call
+   `recovery.reconcile(experiment_id, attempt_id, live_workers, receipts)`
+   with a verified set of live worker IDs and all known completions for that
+   attempt. If liveness is uncertain, wait for a reliable inventory. An empty
+   set means all workers are known absent. Each receipt contains only
+   `game_id`, Challenger `outcome` (win, loss, draw or unresolved) and
+   `sha256` (64 lowercase hex digits for the result). The fixture producer
+   supplies these facts. Live Arena provenance verification remains separate.
+3. Inspect `abandoned`, `results` and `pending`. Identical completions and stale
+   attempts leave the journal unchanged. A conflicting receipt rejects the batch.
+   Reconcile late evidence before deciding to retry. Missing files never convert
+   a completed game back to pending.
+4. Only `recovery.retry(experiment_id, attempt_id, reason)` advances a lost
+   attempt. It requires a running controller, pending games and a plan allowing
+   retries. Assign exactly the returned pending list under the new attempt ID.
+   Always check capacity separately before actual work. A stop still permits
+   evidence collection. Sealed plans cannot be assigned. This procedure does
+   not change the no-retry rules for bound GitHub Workflow attempts.
+
+## Local retention
+
+Keep compact versioned Experiment records and Evidence manifests in Git.
+The local queue journal retains attempt history independently of the disposable
+SQLite index. Store private files immutably under
+`<root>/artifacts/<attempt_id>/<sha256>`. Register each expected digest with
+`recovery.register(experiment_id, attempt_id, digest, kind)` while that attempt
+is current. Classify files as `trace`, `important` or `retained_checkpoint`.
+Keep retained checkpoints in durable external storage with their location and
+rationale in the Evidence manifest. Local retention also protects archived copies.
+
+Once all games have receipts, link the compact manifest through
+`controller.link_evidence`. After verifying it covers a particular ordinary
+development trace, attest that with
+`recovery.release(experiment_id, source_attempt, digest, reference)`.
+The reference must already be linked. The controller does not fetch a remote
+manifest. Unreleased files stay protected regardless of age or storage pressure.
+
+`recovery.expire(experiment_id)` audits registered artifacts and deletes only
+verified, released development traces at least 30 days past registration.
+The report groups availability by source attempt and digest. Investigate missing,
+corrupt, unreadable or unsafe files separately. If interrupted between deletion
+and journal commit, a subsequent audit reports the file as missing. Never infer
+successful expiry from absence. Keep the private artifact tree stable during
+audit and run maintenance separately from active worker dispatch.
