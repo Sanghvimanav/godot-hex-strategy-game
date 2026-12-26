@@ -93,6 +93,12 @@ class _Ledger:
                     seconds=_capacity(rows, "seconds", 21600),
                     incremental_usd=_capacity(rows, "incremental_usd", 0))
 
+    def campaign_limit(self, seconds=1, games=1):
+        for key, requested, cap in (("games", games, 7 * DAILY_GAMES), ("seconds", seconds, 7 * 21600)):
+            if requested + sum(row[key] for row in self.rows.values()) > cap:
+                return "campaign_" + key
+        return None
+
     def expired(self, row):
         since = datetime.fromisoformat(row["since"])
         return self.now < since or self.now >= since + timedelta(seconds=row["seconds"])
@@ -207,12 +213,18 @@ class Admission:
         worker.join(max(0, deadline - monotonic()))
         return conditions, deadline
 
-    def _blocked(self, state, ledger, sample, attempt=None):
+    @staticmethod
+    def _blocked(state, ledger, sample, attempt=None):
         if state["mode"] not in ("idle", "running"):
             return state["mode"]
         if any(datetime.fromisoformat(r["since"]) > ledger.now for r in ledger.rows.values()):
             state.pause("unverified_clock")
             return "unverified_clock"
+        if schedule := state.get("schedule"):
+            if schedule["expired"] or ledger.now >= datetime.fromisoformat(schedule["end"]):
+                return "campaign_expired"
+            if ledger.now < datetime.fromisoformat(schedule["checked"]):
+                return "unverified_clock"
         conditions, deadline = sample
         if monotonic() >= deadline or not isinstance(conditions, Conditions) or not all(
                 type(value) is bool for value in asdict(conditions).values()):
@@ -234,6 +246,10 @@ class Admission:
         with self.controller.locked_status() as state:
             ledger = _Ledger(state["events"], self.clock())
             reason = self._blocked(state, ledger, sample) or ledger.check(request)
+            if not reason and (schedule := state.get("schedule")):
+                if ledger.now + timedelta(seconds=request.seconds) > datetime.fromisoformat(schedule["end"]):
+                    return "campaign_expired"
+                reason = ledger.campaign_limit(request.seconds, request.games)
             if not reason and reserve:
                 state.append("reserve", "simulated local worker", day=ledger.day,
                              since=ledger.now.isoformat(), **asdict(request))

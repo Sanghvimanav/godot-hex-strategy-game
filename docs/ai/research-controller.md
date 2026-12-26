@@ -138,3 +138,5 @@ are discarded and cannot establish strength.
 ```sh
 GODOT=/Applications/Godot.app/Contents/MacOS/Godot python3 -m unittest discover -s ml/tests -p test_research_execution.py
 ```
+
+See [research schedule simulation](research-schedule.md) for the disabled local checks and report demo.
