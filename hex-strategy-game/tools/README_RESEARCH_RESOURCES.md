@@ -32,7 +32,10 @@ dispatch, billing, power management or game execution.
 ## Checking safety
 
 Supply a fresh `Conditions` sample via `probe` for every check, reservation and
-worker poll. A missing or non-boolean reading, storage warning or failed usage
+worker poll. The probe runs outside the journal lock, with a one-second
+deadline for a fresh sample. Give the adapter its own I/O timeout because a
+timed-out daemon thread may continue until the adapter returns. The controller
+checks mode and lease time under the lock after sampling. A missing or non-boolean reading, storage warning or failed usage
 verification pauses the controller. Three consecutive infrastructure failures
 (`failed=True`, unrelated to game losses) also pause it. Explicit resume clears
 the failure streak. Sleep and battery temporarily block compute. During active
@@ -40,6 +43,8 @@ use, only the oldest open worker can proceed. The caller is responsible for
 sampling storage headroom and machine state. The tests supply simulated samples.
 
 Before each game and during work call `poll(attempt, games=attempts_so_far)`.
+The journal retains the highest reported count, including a poll at the cap.
+A smaller count in a poll or settlement pauses admission and keeps the reservation.
 Yield on any reason or exception. Workers must enforce their own hard timeout
 from reservation, including time asleep. A poll grants no extension, even after
 explicit resume. Expired reservations block new work until reconciled. The

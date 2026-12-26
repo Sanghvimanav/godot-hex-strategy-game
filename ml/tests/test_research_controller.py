@@ -10,6 +10,7 @@ TOOLS = ROOT / "hex-strategy-game/tools"
 EXAMPLE = ROOT / "docs/ai/research-plan.json"
 sys.path.insert(0, str(TOOLS))
 from research_controller import Controller
+from research_recovery import Recovery
 
 
 class ResearchControllerTests(unittest.TestCase):
@@ -34,22 +35,34 @@ class ResearchControllerTests(unittest.TestCase):
         self.plan["allow_retry"] = True
         self.controller.queue(self.plan, "Review")
         self.controller.start("Start review")
+        attempt = self.identity + ":1"
+        games = [f"g{i}" for i in range(16)]
+        Recovery(self.controller).assign(self.identity, attempt, "worker", games)
         self.controller.pause("Lunch")
         self.controller.stop("Battery")
         restarted = Controller(self.root)
         with self.assertRaises(ValueError):
             restarted.start("Scheduled")
-        with restarted.locked_status() as state:
-            state.pause("Unsafe")
-            self.assertEqual(state["mode"], "stopped")
-            attempt = self.identity + ":1"
-            state.record_recovery(self.identity, attempt, "Lost worker", {"kind": "interrupted"})
-            with self.assertRaises(ValueError):
-                state.record_recovery(self.identity, attempt, "Retry", {"kind": "retry"}, retry=True)
+        recovery = Recovery(restarted)
+        recovery.reconcile(self.identity, attempt, set(), [])
+        with self.assertRaises(ValueError):
+            recovery.retry(self.identity, attempt, "Retry")
         self.assertEqual(restarted.resume("Power restored")["mode"], "running")
-        with restarted.locked_status() as state:
-            state.record_recovery(self.identity, attempt, "Retry", {"kind": "retry"}, retry=True)
+        retry = recovery.retry(self.identity, attempt, "Retry")
+        self.assertEqual(retry["pending"], games)
         self.assertEqual(restarted.status()["experiments"][self.identity]["attempt_id"], self.identity + ":2")
+
+    def test_reject_incomplete_or_out_of_order_recovery_events_before_commit(self):
+        self.plan["allow_retry"] = True
+        self.controller.queue(self.plan, "Review")
+        before = self.controller.start("Review")
+        attempt = self.identity + ":1"
+        for data in ({"kind": "interrupted"}, {"kind": "interrupted", "results": {}},
+                     {"kind": "assigned"}, {"kind": "retry"}):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                with self.controller.locked_status() as state:
+                    state.record_recovery(self.identity, attempt, "Invalid", data, retry=data["kind"] == "retry")
+        self.assertEqual(Controller(self.root).status(), before)
 
     def test_rebuild_and_restart_preserve_evidence_and_pending_work(self):
         self.controller.queue(self.plan, "Review")
@@ -80,6 +93,16 @@ class ResearchControllerTests(unittest.TestCase):
         history.unlink()
         with self.assertRaises(ValueError):
             restarted.start("Recover")
+
+    def test_only_unmeasured_plans_with_pinned_opponents_can_queue(self):
+        record = dict(self.plan["record"], measurements=[{
+            "measurement_id": "prior", "recorded_at": "2026-09-23T13:00:00Z",
+            "raw_metrics": {"wins": 2},
+        }])
+        for update in ({"opponents": ["latest"]}, {"opponents": ["balanced@main"]},
+                       {"opponents": ["git:abc"]}, {"record": record}):
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                self.controller.dry_run(dict(self.plan, **update))
 
     def test_invalid_plans_cannot_enter_queue(self):
         for field in self.plan:

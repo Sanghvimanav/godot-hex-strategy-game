@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -14,7 +15,24 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from research_recovery import validate_recovery_event
 from experiment_records import COMMIT_SHA_PATTERN, validate_record
+
+
+DAILY_GAMES = 10_000
+EXPERIMENT_SECONDS = 3_600
+
+
+def _pinned_revision(revision):
+    return (isinstance(revision, str) and revision.startswith("git:")
+            and COMMIT_SHA_PATTERN.fullmatch(revision[4:]))
+
+
+def _pinned_opponent(identifier):
+    if not isinstance(identifier, str):
+        return False
+    name, _, revision = identifier.partition("@")
+    return re.fullmatch("[a-z0-9][a-z0-9_-]*", name) and _pinned_revision(revision)
 
 
 def _validate_plan(plan):
@@ -25,7 +43,7 @@ def _validate_plan(plan):
         record = validate_record(plan.get("record"))
     except TypeError as error:
         raise ValueError("Malformed research record") from error
-    if record["status"] != "planned" or "backfill" in record:
+    if record["status"] != "planned" or "backfill" in record or record["measurements"]:
         raise ValueError("Expected a fresh planned Experiment record")
     for field in ("observation", "metric", "success", "failure"):
         if not isinstance(plan.get(field), str) or not plan[field].strip():
@@ -34,16 +52,14 @@ def _validate_plan(plan):
         raise ValueError("Conflicting success and failure criteria")
     frozen = record["frozen_conditions"]
     for revision in (frozen["code_revision"], plan.get("control_revision")):
-        if not (isinstance(revision, str) and revision.startswith("git:")
-                and COMMIT_SHA_PATTERN.fullmatch(revision[4:])):
+        if not _pinned_revision(revision):
             raise ValueError("Challenger and control require git:<full SHA>")
     if frozen["execution"]["runner_type"] != "local":
         raise ValueError("Only local plans allowed")
     opponents = plan.get("opponents")
     if (not isinstance(opponents, list) or not opponents
-            or any(not isinstance(name, str) or not name.strip() for name in opponents)
-            or len({name.strip() for name in opponents}) != len(opponents)):
-        raise ValueError("Expected distinct frozen opponent identifiers")
+            or not all(map(_pinned_opponent, opponents)) or len(set(opponents)) != len(opponents)):
+        raise ValueError("Expected distinct name@git:<full SHA> opponents")
     roles = {"development": "familiar_evaluation", "validation": "unfamiliar_evaluation"}
     pool = plan.get("pool")
     sources = record["data_sources"]
@@ -61,8 +77,8 @@ def _validate_plan(plan):
     games = budget.get("games")
     seconds = budget.get("compute_seconds")
     rate = plan.get("seconds_per_game")
-    if (type(games) is not int or not 0 < games <= 10000
-            or type(seconds) is not int or not 0 < seconds <= 3600
+    if (type(games) is not int or not 0 < games <= DAILY_GAMES
+            or type(seconds) is not int or not 0 < seconds <= EXPERIMENT_SECONDS
             or type(rate) not in (int, float) or not 0 < rate <= seconds / games
             or type(budget.get("usd")) not in (int, float) or budget["usd"] != 0):
         raise ValueError("Invalid or infeasible game, time or cost budget")
@@ -86,6 +102,14 @@ class _Transaction(dict):
         for event in events:
             self._apply(event)
 
+    def _validate_recovery(self, experiment_id, attempt_id, data, retry):
+        item = self["experiments"].get(experiment_id)
+        if not item or item["attempt_id"] != attempt_id:
+            raise ValueError("Unknown or stale attempt")
+        if retry and (self["mode"] != "running" or item["plan"]["allow_retry"] is not True):
+            raise ValueError("Retry blocked by controller or plan")
+        validate_recovery_event(self, experiment_id, attempt_id, data, retry)
+
     def _apply(self, event):
         if event["action"] == "queue":
             self["experiments"][event["experiment_id"]] = {
@@ -98,17 +122,20 @@ class _Transaction(dict):
         elif event["action"] == "evidence":
             self["experiments"][event["experiment_id"]]["evidence"].append(event["reference"])
         elif event["action"] == "recovery":
+            # Replay with the same prerequisites as new events. An older writer
+            # may have recorded a release before its evidence was linked.
+            self._validate_recovery(event["experiment_id"], event["attempt_id"], event["data"], event["retry"])
             if event["retry"]:
                 item = self["experiments"][event["experiment_id"]]
                 identity, number = item["attempt_id"].split(":")
                 item["attempt_id"] = f"{identity}:{int(number) + 1}"
-        elif event["action"] not in {"reserve", "finish"}:
+        elif event["action"] not in {"reserve", "usage", "finish"}:
             raise ValueError("Unknown queue event")
         self["events"].append(event)
 
     def append(self, action, reason, **details):
         """Resource accounting extension. Finishing remains legal during a stop."""
-        if action not in {"reserve", "finish"}:
+        if action not in {"reserve", "usage", "finish"}:
             raise ValueError("Expected a resource event")
         if action == "reserve" and self["mode"] in {"paused", "stopped"}:
             raise ValueError("Admission blocked by controller")
@@ -125,11 +152,6 @@ class _Transaction(dict):
 
     def record_recovery(self, experiment_id, attempt_id, reason, data, *, retry=False):
         """Extension for recovery, which verifies worker loss and reconciles evidence."""
-        item = self["experiments"].get(experiment_id)
-        if not item or item["attempt_id"] != attempt_id:
-            raise ValueError("Unknown or stale attempt")
-        if retry and (self["mode"] != "running" or item["plan"]["allow_retry"] is not True):
-            raise ValueError("Retry blocked by controller or plan")
         self._append("recovery", reason, experiment_id=experiment_id, attempt_id=attempt_id,
                     data=data, retry=retry)
 

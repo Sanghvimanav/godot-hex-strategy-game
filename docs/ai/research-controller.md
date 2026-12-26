@@ -26,9 +26,11 @@ Keep status output private. Back up the entire directory while quiescent.
 ## Plan and result
 
 Copy [the JSON example](research-plan.json). Embed a fresh planned version 1
-Experiment record. Use the record ID for idempotency. Changed inputs need a new ID.
-The frozen Challenger and control revisions require full Git SHAs. Pin versioned
-opponent IDs and one evaluation dataset matching the fixture source. Use
+Experiment record with no measurements. Use the record ID for idempotency. Changed inputs need a new ID.
+The frozen Challenger and control revisions require full Git SHAs. Pin each
+opponent as `name@git:<full SHA>` using a lowercase alphanumeric name with
+optional internal underscores or hyphens. Select one evaluation dataset
+matching the fixture source. Use
 `development` for familiar evaluation or `validation` for unfamiliar evaluation.
 Exclude training, human and sealed work. Declare observation, metric, success,
 failure, retry policy and increasing even game counts ending at the game cap.
@@ -59,7 +61,7 @@ versioned Experiment records. Keep raw traces outside the journal.
 Python callers use `Controller(root).link_evidence(experiment_id, attempt_id,
 reference, reason)` for compact manifest links. Trusted accounting and recovery
 extensions use `with controller.locked_status() as state` to read and append in
-one transaction. Use `state.pause(reason)`, `state.append("reserve"|"finish",
+one transaction. Use `state.pause(reason)`, `state.append("reserve"|"usage"|"finish",
 reason, **details)` or `state.record_recovery(...)`. Avoid nested controller
 calls and direct edits. Changes commit only on normal exit. Recovery must
 reconcile outstanding games before requesting a retry. The controller checks

@@ -35,6 +35,16 @@ class InterruptedWorker(unittest.TestCase):
     def restart(self):
         return Recovery(Controller(self.root))
 
+    def test_returning_worker_cancels_retry_until_absence_is_reconfirmed(self):
+        first = self.interrupt()
+        self.restart().reconcile(self.experiment, first, set(), [])
+        self.restart().reconcile(self.experiment, first, {"worker-1"}, [])
+        with self.assertRaises(ValueError):
+            self.restart().retry(self.experiment, first, "Stale observation")
+        self.restart().reconcile(self.experiment, first, set(), [])
+        retry = self.restart().retry(self.experiment, first, "Lost again")
+        self.assertEqual(retry["pending"], ["g1", "g2"])
+
     def test_restart_twice_after_first_game(self):
         first = self.interrupt()
         receipt = {"game_id": "g1", "outcome": "draw", "sha256": "a" * 64}
@@ -119,6 +129,52 @@ class InterruptedWorker(unittest.TestCase):
         controller.stop("emergency")
         with self.assertRaises(ValueError):
             self.restart().retry(self.experiment, first, "Otherwise allowed")
+
+    def test_journal_rejects_unlinked_release_and_checkpoint_reclassification(self):
+        first = self.interrupt()
+        digest = hashlib.sha256(b"trace").hexdigest()
+        checkpoint = hashlib.sha256(b"checkpoint").hexdigest()
+        self.restart().register(self.experiment, first, digest, "trace")
+        self.restart().register(self.experiment, first, checkpoint, "retained_checkpoint")
+        controller = Controller(self.root)
+        controller.link_evidence(self.experiment, first, "manifest.json", "Consolidated")
+        release = {"kind": "released", "source": first, "sha256": digest}
+        with self.assertRaises(ValueError):
+            with controller.locked_status() as state:
+                state.record_recovery(self.experiment, first, "Premature", dict(release, manifest="manifest.json"))
+        games = [{"game_id": game, "outcome": "draw", "sha256": "a" * 64} for game in ("g1", "g2")]
+        self.restart().reconcile(self.experiment, first, set(), games)
+        before = controller.status()
+        for data in (release, dict(release, manifest="unlinked"),
+                     dict(release, sha256=checkpoint, manifest="manifest.json"),
+                     dict(release, kind="expired"),
+                     {"kind": "artifact", "sha256": checkpoint, "class": "trace"}):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                with controller.locked_status() as state:
+                    state.record_recovery(self.experiment, first, "Invalid", data)
+        self.assertEqual(controller.status(), before)
+
+    def test_legacy_release_without_manifest_cannot_delete_trace(self):
+        first = self.interrupt()
+        digest = hashlib.sha256(b"trace").hexdigest()
+        path = self.root / "artifacts" / first / digest
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"trace")
+        self.restart().register(self.experiment, first, digest, "trace")
+        games = [{"game_id": game, "outcome": "draw", "sha256": "a" * 64} for game in ("g1", "g2")]
+        self.restart().reconcile(self.experiment, first, set(), games)
+        controller = Controller(self.root)
+        controller.link_evidence(self.experiment, first, "manifest.json", "Consolidated")
+        self.restart().release(self.experiment, first, digest, "manifest.json")
+        # Older writers could persist a checksummed release without an attestation.
+        journal = self.root / "queue.json"
+        legacy = json.loads(journal.read_text())
+        del legacy["events"][-1]["data"]["manifest"]
+        legacy["sha256"] = hashlib.sha256(json.dumps(legacy["events"], sort_keys=True).encode()).hexdigest()
+        journal.write_text(json.dumps(legacy))
+        with self.assertRaises(ValueError):
+            self.restart().expire(self.experiment, datetime.now(timezone.utc) + timedelta(days=31))
+        self.assertEqual(path.read_bytes(), b"trace")
 
     def test_expiry_preserves_outstanding_evidence_important_traces_and_retained_checkpoints(self):
         first = self.interrupt()
