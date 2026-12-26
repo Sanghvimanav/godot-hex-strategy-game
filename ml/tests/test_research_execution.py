@@ -224,3 +224,31 @@ class ResearchExecutionTests(unittest.TestCase):
         result = Controller(controller.root).report(exp)
         self.assertEqual(validate_record(result["record"])["status"], "invalidated")
         self.assertNotIn("sha256", result)
+
+    def test_simultaneous_capture_requires_draw_and_matching_trace_reason(self):
+        from research_execution import verify
+        plan = fixture()
+        source = ROOT / "docs/ai/t06/exp-t06-handwritten/manifest.json"
+        manifest = json.loads(source.read_text())
+        sha = plan["control_revision"][4:]
+        game = manifest["games"][0]
+        pair = "scout_kite-s17539"
+        game.update(pair_id=pair, game_id=pair + "-challenger-terran", base_scenario_id="scout_kite",
+                    scenario_seed=17539, max_turns=12, start_sha256="a"*64, final_sha256="b"*64)
+        manifest.update(games=[game], games_requested=1, counts={"draw": 1}, preset="validation",
+                        termination_counts={"simultaneous_command_hex_capture": 1}, code_revision=sha,
+                        rules_version=sha, champion_profile="control", challenger_profile="trial")
+        for role in ("champion", "challenger"):
+            manifest[role + "_settings"].update(own_max_plans=1, opponent_max_plans=1)
+            manifest[role + "_search_simulations"] = game[role + "_search"]["simulations"] = 6
+        trace = dict(game_id=game["game_id"], pair_id=pair, winner_agent="draw",
+                     termination_reason="simultaneous_command_hex_capture",
+                     history=[dict(terran_actions=[], zerg_actions=[], terran_search_simulations=1,
+                                   zerg_search_simulations=1)]*6, decision_times_ms=[dict(terran=1, zerg=1)]*6)
+        verify(plan, game["game_id"], manifest, trace)
+        with self.assertRaises(ValueError):
+            verify(plan, game["game_id"], manifest, dict(trace, termination_reason="elimination"))
+        manifest.update(counts={"challenger": 1})
+        game.update(winner_agent="challenger", winner_group="terran")
+        with self.assertRaises(ValueError):
+            verify(plan, game["game_id"], manifest, dict(trace, winner_agent="challenger"))

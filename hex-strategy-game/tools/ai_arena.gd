@@ -199,6 +199,7 @@ func _run_arena() -> void:
 				orders.append({"terran": turn.terran_actions, "zerg": turn.zerg_actions})
 			var replay := PureStateGameRollout.replay_turns(job.state, "terran", "zerg", orders)
 			if not replay.valid or replay.winner != result.winner or replay.turns_played != turns_played \
+					or replay.termination_reason != termination_reason \
 					or PureStateHash.hash_state(replay.final_state) != PureStateHash.hash_state(result.final_state):
 				get_tree().quit(1)
 				return
@@ -211,6 +212,8 @@ func _run_arena() -> void:
 			"winner_agent": winner_agent,
 			"history": (result.get("history", []) as Array).duplicate(true),
 		})
+		if research:
+			traces.back()["termination_reason"] = termination_reason
 		if local:
 			traces.back()["decision_times_ms"] = decision_times_ms
 		print("[arena] %s family=%s radius=%d seed=%d challenger=%s result=%s/%s turns=%d search_ms=%.1f/%.1f sims=%d/%d" % [

@@ -199,7 +199,16 @@ def verify(plan, game_id, manifest, trace):
     pair = game_id.split("-challenger-")[0]
     winner = game["winner_agent"]
     unresolved = winner == "unresolved"
-    if (game["status"] != ("turn_limit" if unresolved else "terminal")
+    reason = game["termination_reason"]
+    if reason == "elimination":
+        alive = game["final_alive_counts"]
+        survivors = [seat for seat in SIDES if alive[seat] > 0]
+        if len(survivors) > 1 or game["winner_group"] != next(iter(survivors), ""):
+            raise ValueError("Invalid elimination result")
+    if (trace.get("termination_reason") != reason
+            or (reason == "simultaneous_command_hex_capture" and winner != "draw")
+            or (reason == "command_hex_capture" and winner not in arena.ROLES)
+            or game["status"] != ("turn_limit" if unresolved else "terminal")
             or (unresolved and (game["termination_reason"] != "turn_limit"
                                 or game["turns_played"] != game["max_turns"]))
             or (not unresolved and game["termination_reason"] not in
