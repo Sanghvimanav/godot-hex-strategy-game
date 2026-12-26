@@ -1,0 +1,83 @@
+{
+  "record": {
+    "record_schema_version": 1,
+    "experiment_id": "exp-defense-smoke",
+    "created_at": "2026-09-23T12:00:00Z",
+    "status": "planned",
+    "hypothesis": "Early retreat reduces command losses.",
+    "controlled_change": "Enable early retreat.",
+    "frozen_conditions": {
+      "code_revision": "git:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "rules_version": "rules-v1",
+      "fixture_or_seed_source": "defense-dev-v1",
+      "challenger": {
+        "kind": "handwritten",
+        "identifier": "defense-v1",
+        "model_or_checkpoint": "none",
+        "configuration": "early-retreat"
+      },
+      "handwritten_evaluator": {
+        "identifier": "handwritten-evaluator-v1",
+        "configuration": "default"
+      },
+      "execution": {
+        "runner_type": "local",
+        "hardware": "mac-cpu",
+        "worker_count": 1,
+        "decision_time_budget_ms": 30000
+      }
+    },
+    "data_sources": [
+      {
+        "source_id": "defense-dev-v1",
+        "role": "familiar_evaluation"
+      }
+    ],
+    "raw_evidence": [],
+    "pipeline": {
+      "started_at": "2026-09-23T12:00:00Z",
+      "candidate_pipeline_elapsed_seconds": null,
+      "final_evaluation_elapsed_seconds": null,
+      "total_experiment_elapsed_seconds": null,
+      "cycles": [],
+      "training_source_ids": []
+    },
+    "authorship": {
+      "hypothesis": "agent",
+      "interpretation": "agent",
+      "next_decision": "agent"
+    },
+    "interpretation": "Awaiting measured evidence.",
+    "next_decision": "Run the frozen Arena after implementation.",
+    "evidence_quality": "not_yet_measured",
+    "promotion_gate": {
+      "gate_version": "phase-1-v1",
+      "state": "not_assessed",
+      "snapshot": {
+        "fixture": "micro-arena-v1"
+      }
+    },
+    "measurements": [],
+    "amendments": []
+  },
+  "observation": "Two command losses after overextension.",
+  "metric": "Command loss count",
+  "success": "Fewer losses than control",
+  "failure": "Same or more losses",
+  "control_revision": "git:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "opponents": [
+    "balanced-v1"
+  ],
+  "pool": "development",
+  "budget": {
+    "games": 16,
+    "compute_seconds": 900,
+    "usd": 0
+  },
+  "seconds_per_game": 45,
+  "stop_points": [
+    8,
+    16
+  ],
+  "allow_retry": false
+}
