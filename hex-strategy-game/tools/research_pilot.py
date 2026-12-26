@@ -90,3 +90,77 @@ def allocation(controller):
     if games > 66 or seconds > 3000:
         raise ValueError("Pilot budget exceeded")
     return games, seconds
+
+
+def audit(controller):
+    """Check the closed #140 journal and every replay, without dispatch."""
+    from datetime import datetime
+    from research_resources import budget_summary
+
+    state = controller.status()
+    events = state["events"]
+    decisions = [e["decision"] for e in events if e["action"] == "iteration"]
+    if state["mode"] != "stopped" or len(decisions) != 2 or allocation(controller) != (66, 3000):
+        raise ValueError("Incomplete pilot")
+    by_attempt = {}
+    active = None
+    for event in events:
+        action = event["action"]
+        if action == "reserve":
+            active_id = event["attempt"]
+            if active is not None or active_id in by_attempt:
+                raise ValueError("Concurrent or duplicate reservation")
+            active = active_id
+            by_attempt[active] = dict(reserve=event, usage=[])
+        if action in ("usage", "finish"):
+            if active is None or event["attempt"] != active:
+                raise ValueError("Orphan accounting")
+            if action == "usage":
+                by_attempt[active]["usage"].append(event["games"])
+            else:
+                by_attempt[active]["finish"] = event
+                active = None
+    if active is not None or len(by_attempt) != 5:
+        raise ValueError("Incomplete accounting")
+
+    arms = {}
+    digests = set()
+    for exp, item in state["experiments"].items():
+        attempt = item["attempt_id"]
+        budget = item["plan"]["budget"]
+        book = by_attempt[attempt]
+        row, finish = book["reserve"], book["finish"]
+        drill = exp == "exp-p140-stop"
+        if (row["experiment"] != exp or row["incremental_usd"] != 0
+                or row["seconds"] != budget["compute_seconds"] or row["games"] != budget["games"]
+                or finish["failed"] != drill or finish["games"] != row["games"]
+                or finish["seconds"] > row["seconds"] or book["usage"] != list(range(1, row["games"] + 1))):
+            raise ValueError("Inconsistent usage")
+        run = controller.report(exp)
+        ids = [g["game_id"] for g in run["games"]]
+        if (len(ids) != finish["games"] - int(drill) or len(set(ids)) != len(ids)
+                or run["record"]["status"] != ("invalidated" if drill else "completed")):
+            raise ValueError("Missing or duplicate receipt")
+        for game in run["games"]:
+            controller.replay(exp, game["game_id"])
+            if game["replay"] in digests:
+                raise ValueError("Duplicate trace")
+            digests.add(game["replay"])
+        arms[attempt] = dict(manifest=run.get("sha256"), seconds=finish["seconds"], launches=finish["games"],
+                             receipts={g["game_id"]: g["replay"] for g in run["games"]})
+    daily = budget_summary(events, datetime.fromisoformat(events[-1]["at"]))
+    return dict(arms=arms, daily=daily, verified=len(digests), outcomes=[d["outcome"] for d in decisions])
+
+
+if __name__ == "__main__":
+    import argparse
+    from research_controller import Controller
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path, help="Existing private #140 journal directory")
+    controller = Controller(parser.parse_args().root)
+    try:
+        controller.read_snapshot()
+        print(json.dumps(audit(controller), indent=2, sort_keys=True))
+    except (OSError, ValueError, KeyError) as error:
+        parser.error(str(error))
