@@ -62,9 +62,10 @@ static func play_game_with_settings(
 	max_turns: int = DEFAULT_MAX_TURNS,
 	record_states: bool = false,
 	turn_limit_winner: String = "",
-	decision_times_ms: Variant = null
+	decision_times_ms: Variant = null,
+	planners: Dictionary = {}
 ) -> Dictionary:
-	return _run(game_state, group_a, group_b, settings_a, settings_b, max_turns, record_states, turn_limit_winner, [], decision_times_ms)
+	return _run(game_state, group_a, group_b, settings_a, settings_b, max_turns, record_states, turn_limit_winner, [], decision_times_ms, planners)
 
 
 ## Replay committed joint orders through the same rollout loop without running
@@ -76,7 +77,8 @@ static func replay_turns(state: Dictionary, group_a: String, group_b: String, tu
 static func _run(
 	game_state: Dictionary, group_a: String, group_b: String,
 	settings_a: Dictionary, settings_b: Dictionary, max_turns: int,
-	record_states: bool, turn_limit_winner: String, turns: Array, decision_times_ms: Variant = null
+	record_states: bool, turn_limit_winner: String, turns: Array, decision_times_ms: Variant = null,
+	planners: Dictionary = {}
 ) -> Dictionary:
 	var invalid := _empty_result(game_state, group_a, group_b)
 	if group_a.is_empty() or group_b.is_empty() or group_a == group_b:
@@ -98,8 +100,8 @@ static func _run(
 
 	# Each seat owns its sightings for this game only. Resolve the two
 	# independently chosen plans together on the authoritative state.
-	var seat_a := GameplayAI.new()
-	var seat_b := GameplayAI.new()
+	var seat_a: RefCounted = planners.get(group_a, GameplayAI.new())
+	var seat_b: RefCounted = planners.get(group_b, GameplayAI.new())
 	for turn_index in range(max_turns):
 		var decision_a: Dictionary
 		var decision_b: Dictionary

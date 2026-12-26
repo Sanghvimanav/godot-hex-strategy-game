@@ -39,8 +39,9 @@ class Request:
         return None
 
 
-def _valid_usage(row, seconds, games, failed):
-    return (type(failed) is bool and type(seconds) is int and 0 < seconds <= row["seconds"]
+def _valid_usage(row, seconds, games, failed, overrun=False):
+    return (type(failed) is bool and type(seconds) is int and 0 < seconds
+            and (seconds <= row["seconds"] or (failed and overrun is True))
             and type(games) is int and row["observed"] <= games <= row["games"])
 
 
@@ -78,7 +79,7 @@ class _Ledger:
             elif event["action"] == "finish":
                 row = self.rows.get(event["attempt"])
                 if not row or "failed" in row or not _valid_usage(
-                        row, event["seconds"], event["games"], event["failed"]):
+                        row, event["seconds"], event["games"], event["failed"], event.get("overrun")):
                     raise ValueError("invalid_accounting")
                 row.update(seconds=event["seconds"], games=event["games"], failed=event["failed"])
                 self.failures = self.failures + 1 if event["failed"] else 0
@@ -130,13 +131,18 @@ class Admission:
         with self.controller.locked_status() as state:
             return _Ledger(state["events"], self.clock()).report()
 
-    def finish(self, attempt, *, seconds, games, failed=False):
+    def finish(self, attempt, *, seconds, games, failed=False, settle_overrun=False):
         with self.controller.locked_status() as state:
             ledger = _Ledger(state["events"], self.clock())
             row = ledger.rows.get(attempt)
             if not row or "failed" in row:
                 raise ValueError("invalid_completion")
-            if _valid_usage(row, seconds, games, failed):
+            if _valid_usage(row, seconds, games, failed, settle_overrun):
+                if seconds > row["seconds"]:
+                    state.pause("worker_overrun")
+                    state.append("finish", "charged actual overrun", attempt=attempt,
+                                 seconds=seconds, games=games, failed=True, overrun=True)
+                    return
                 state.append("finish", "worker accounting", attempt=attempt,
                              seconds=seconds, games=games, failed=failed)
                 if failed and ledger.failures >= 2:

@@ -59,6 +59,7 @@ func _run_arena() -> void:
 	var challenger_settings := PureStateArenaSuite.agent_settings(challenger_profile, challenger_evaluator)
 	var local := args.has("local-plan")
 	var all_jobs := []
+	var research := local and args.has("research-side")
 	if local:
 		var plan: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(args["local-plan"]))
 		preset = "validation"
@@ -69,6 +70,12 @@ func _run_arena() -> void:
 		_definitions = preload("res://tools/arena_resources.gd").unit_definitions()
 		for opening in plan.seeds:
 			all_jobs.append_array(PureStateArenaSuite._make_pair_jobs(int(opening), preset, map_profile))
+		if research:
+			var side := str(args["research-side"])
+			if all_jobs.size() != 2 or side not in ["terran", "zerg"]:
+				get_tree().quit(1)
+				return
+			all_jobs = [all_jobs[0 if side == "terran" else 1]]
 	else:
 		all_jobs = PureStateArenaSuite.get_preset(preset, seed_base, map_profile)
 	if champion_settings.is_empty() or challenger_settings.is_empty():
@@ -125,6 +132,11 @@ func _run_arena() -> void:
 		var terran_settings := challenger_settings if challenger_group == "terran" else champion_settings
 		var zerg_settings := challenger_settings if challenger_group == "zerg" else champion_settings
 		var decision_times_ms := []
+		var planners := {}
+		var start_hash := ""
+		if research:
+			start_hash = PureStateHash.hash_state(job.state)
+			planners[challenger_group] = load("res://trial/gameplay_ai.gd").new()
 		var result := PureStateGameRollout.play_game_with_settings(
 			job.get("state", {}) as Dictionary,
 			"terran",
@@ -132,7 +144,7 @@ func _run_arena() -> void:
 			terran_settings,
 			zerg_settings,
 			int(job.get("max_turns", 10)),
-			false, "", decision_times_ms if local else null
+			false, "", decision_times_ms if local else null, planners
 		)
 
 		var valid := bool(result.get("valid", false))
@@ -181,6 +193,17 @@ func _run_arena() -> void:
 			"final_alive_counts": (result.get("final_alive_counts", {}) as Dictionary).duplicate(true),
 			"command_hexes": (result.get("command_hexes", {}) as Dictionary).duplicate(true),
 		}
+		if research:
+			var orders := []
+			for turn in result.history:
+				orders.append({"terran": turn.terran_actions, "zerg": turn.zerg_actions})
+			var replay := PureStateGameRollout.replay_turns(job.state, "terran", "zerg", orders)
+			if not replay.valid or replay.winner != result.winner or replay.turns_played != turns_played \
+					or PureStateHash.hash_state(replay.final_state) != PureStateHash.hash_state(result.final_state):
+				get_tree().quit(1)
+				return
+			summary["start_sha256"] = start_hash
+			summary["final_sha256"] = PureStateHash.hash_state(result.final_state)
 		game_summaries.append(summary)
 		traces.append({
 			"game_id": str(job.get("game_id", "")),

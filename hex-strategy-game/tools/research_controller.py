@@ -1,4 +1,4 @@
-"""Local research queue. No runner, workflow binding or scheduler access."""
+"""Local research queue. Supervised development execution only."""
 
 from __future__ import annotations
 
@@ -256,6 +256,18 @@ class Controller:
                              attempt_id=attempt_id, reference=reference)
             return dict(state)
 
+    def execute(self, experiment_id, *, godot="godot", probe=None):
+        import research_execution
+        return research_execution.execute(self, experiment_id, godot, probe)
+
+    def report(self, experiment_id):
+        import research_execution
+        return research_execution.report(self, experiment_id)
+
+    def replay(self, experiment_id, game_id):
+        import research_execution
+        return research_execution.replay(self, experiment_id, game_id)
+
     def rebuild(self):
         """Publish a disposable read-only snapshot for analysis."""
         with self.locked_status() as state, tempfile.TemporaryDirectory(dir=self.root) as tmp:
@@ -290,16 +302,32 @@ def main():
             command.add_argument("plan", type=Path)
         if action not in ("dry-run", "status", "rebuild"):
             command.add_argument("--reason", required=True)
+    for action in ("execute", "report", "replay"):
+        command = commands.add_parser(action)
+        command.add_argument("experiment_id")
+        if action == "execute":
+            command.add_argument("--godot", default="godot")
+        if action == "replay":
+            command.add_argument("game_id")
     args = parser.parse_args()
     controller = Controller(args.root)
     try:
         if args.action in ("dry-run", "queue"):
             plan = json.loads(args.plan.read_text())
             result = controller.dry_run(plan) if args.action == "dry-run" else controller.queue(plan, args.reason)
+        elif args.action == "execute":
+            result = controller.execute(args.experiment_id, godot=args.godot)
+        elif args.action == "report":
+            result = controller.report(args.experiment_id)
+        elif args.action == "replay":
+            result = controller.replay(args.experiment_id, args.game_id)
         elif args.action in ("status", "rebuild"):
             result = getattr(controller, args.action)()
         else:
             result = getattr(controller, args.action)(args.reason)
+    except (KeyError, TypeError, IndexError, AttributeError):
+        print(json.dumps({"error": "Malformed research inputs or evidence"}), file=sys.stderr)
+        return 1
     except (OSError, ValueError, sqlite3.Error) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
