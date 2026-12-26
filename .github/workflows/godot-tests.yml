@@ -64,14 +64,14 @@ jobs:
           # Manual runs and missing history (e.g. multi-commit pushes) run the fixture.
           if [[ -n "$base" ]] && git rev-parse --verify --quiet "$base^{commit}" >/dev/null &&
              git diff --quiet "$base" HEAD -- hex-strategy-game/src hex-strategy-game/tools \
-               hex-strategy-game/project.godot ml/tests/test_research_execution.py \
+               hex-strategy-game/project.godot ml/tests/test_research_execution.py ml/tests/test_research_preflight.py \
                docs/ai/research-plan.json scripts/ai .github/workflows/godot-tests.yml; then
             echo "::notice::Skipped mirrored fixture because its inputs did not change."
             exit 0
           fi
           export GODOT="$(command -v godot)"
           test -x "$GODOT"
-          timeout 420s python -m unittest -v \
+          timeout 420s python -m unittest -v ml.tests.test_research_preflight \
             ml.tests.test_research_execution.ResearchExecutionTests.test_mirrored_orders_and_results_reproduce
 
       - name: Smoke-test search-decision export
