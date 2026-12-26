@@ -3,10 +3,13 @@
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from threading import Lock, Thread
+from time import monotonic
 from zoneinfo import ZoneInfo
 
 from research_controller import Controller
 
+PROBE_TIMEOUT_SECONDS = 1
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
 
@@ -38,7 +41,7 @@ class Request:
 
 def _valid_usage(row, seconds, games, failed):
     return (type(failed) is bool and type(seconds) is int and 0 < seconds <= row["seconds"]
-            and type(games) is int and 0 <= games <= row["games"])
+            and type(games) is int and row["observed"] <= games <= row["games"])
 
 
 def _capacity(rows, key, limit):
@@ -64,7 +67,14 @@ class _Ledger:
                         or since.utcoffset() is None
                         or event["day"] != since.astimezone(PACIFIC).date().isoformat()):
                     raise ValueError("invalid_accounting")
-                self.rows[request.attempt] = event.copy()
+                self.rows[request.attempt] = dict(event, observed=0)
+            elif event["action"] == "usage":
+                row = self.rows.get(event["attempt"])
+                games = event["games"]
+                if (not row or "failed" in row or type(games) is not int
+                        or not row["observed"] < games <= row["games"]):
+                    raise ValueError("invalid_accounting")
+                row["observed"] = games
             elif event["action"] == "finish":
                 row = self.rows.get(event["attempt"])
                 if not row or "failed" in row or not _valid_usage(
@@ -114,6 +124,7 @@ class Admission:
         self.controller = Controller(root)
         self.clock = clock
         self.probe = probe
+        self._probe_lock = Lock()
 
     def report(self):
         with self.controller.locked_status() as state:
@@ -144,30 +155,60 @@ class Admission:
             raise ValueError(reason)
 
     def poll(self, attempt, *, games=0):
+        sample = self._sample()
         with self.controller.locked_status() as state:
             ledger = _Ledger(state["events"], self.clock())
             row = ledger.rows.get(attempt)
             if not row or "failed" in row:
                 return "not_reserved"
-            if reason := self._blocked(state, ledger, attempt):
+            if type(games) is not int or not row["observed"] <= games <= row["games"]:
+                state.pause("invalid_usage")
+                return "invalid_usage"
+            if games > row["observed"]:
+                state.append("usage", "worker game count", attempt=attempt, games=games)
+            if reason := self._blocked(state, ledger, sample, attempt):
                 return reason
             if ledger.expired(row):
                 return "attempt_seconds"
-            if type(games) is not int or not 0 <= games < row["games"]:
+            if games == row["games"]:
                 return "attempt_games"
             return None
 
-    def _blocked(self, state, ledger, attempt=None):
+    def _sample(self):
+        # Never wait on the machine probe while holding the queue lock. A hung
+        # probe keeps this adapter busy so repeated checks cannot pile up threads.
+        deadline = monotonic() + PROBE_TIMEOUT_SECONDS
+        if not self._probe_lock.acquire(timeout=PROBE_TIMEOUT_SECONDS):
+            return None, deadline
+        conditions = None
+
+        def sample():
+            nonlocal conditions
+            try:
+                conditions = self.probe()
+            except Exception:
+                # A failed external adapter cannot attest to safe conditions.
+                pass
+            finally:
+                self._probe_lock.release()
+
+        worker = Thread(target=sample, daemon=True)
+        try:
+            worker.start()
+        except RuntimeError:
+            self._probe_lock.release()
+            return None, deadline
+        worker.join(max(0, deadline - monotonic()))
+        return conditions, deadline
+
+    def _blocked(self, state, ledger, sample, attempt=None):
         if state["mode"] not in ("idle", "running"):
             return state["mode"]
         if any(datetime.fromisoformat(r["since"]) > ledger.now for r in ledger.rows.values()):
             state.pause("unverified_clock")
             return "unverified_clock"
-        try:
-            conditions = self.probe()
-        except OSError:
-            conditions = None
-        if not isinstance(conditions, Conditions) or not all(
+        conditions, deadline = sample
+        if monotonic() >= deadline or not isinstance(conditions, Conditions) or not all(
                 type(value) is bool for value in asdict(conditions).values()):
             state.pause("unverified_conditions")
             return "unverified_conditions"
@@ -183,9 +224,10 @@ class Admission:
         return None
 
     def _admit(self, request, *, reserve):
+        sample = self._sample()
         with self.controller.locked_status() as state:
             ledger = _Ledger(state["events"], self.clock())
-            reason = self._blocked(state, ledger) or ledger.check(request)
+            reason = self._blocked(state, ledger, sample) or ledger.check(request)
             if not reason and reserve:
                 state.append("reserve", "simulated local worker", day=ledger.day,
                              since=ledger.now.isoformat(), **asdict(request))

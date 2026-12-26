@@ -21,6 +21,49 @@ class ResourcesTest(unittest.TestCase):
         self.now = datetime(2026, 12, 25, 22, tzinfo=timezone.utc)
         self.book = Admission(self.root, clock=lambda: self.now, probe=idle)
 
+    def test_probe_time_counts_towards_lease_and_midnight(self):
+        from datetime import timedelta
+        self.book.reserve(Request("a", "a", 1, 2, 0))
+
+        def probe():
+            self.now += timedelta(seconds=1)
+            return idle()
+
+        worker = Admission(self.root, clock=lambda: self.now, probe=probe)
+        self.assertEqual(worker.poll("a"), "attempt_seconds")
+        worker.finish("a", seconds=1, games=0)
+        self.now = datetime(2026, 12, 26, 7, 59, 58, tzinfo=timezone.utc)
+        with self.assertRaisesRegex(ValueError, "crosses_midnight"):
+            worker.reserve(Request("b", "b", 1, 1, 0))
+
+    def test_stuck_probe_times_out_and_pauses_without_reserving(self):
+        from threading import Event
+        release = Event()
+        self.addCleanup(release.set)
+
+        def probe():
+            release.wait(2)
+            return idle()
+
+        worker = Admission(self.root, clock=lambda: self.now, probe=probe)
+        with self.assertRaisesRegex(ValueError, "unverified_conditions"):
+            worker.reserve(Request("a", "a", 60, 1, 0))
+        self.assertEqual(self.book.report()["games"]["reserved"], 0)
+        self.assertEqual(self.book.check(Request("b", "b", 60, 1, 0)), "paused")
+
+    def test_emergency_stop_during_probe_wins_before_reservation(self):
+        from research_controller import Controller
+
+        def probe():
+            Controller(self.root).stop("Emergency during probe")
+            return idle()
+
+        worker = Admission(self.root, clock=lambda: self.now, probe=probe)
+        with self.assertRaisesRegex(ValueError, "stopped"):
+            worker.reserve(Request("a", "a", 60, 1, 0))
+        self.assertEqual(self.book.report()["games"]["reserved"], 0)
+        self.assertEqual(self.book.check(Request("b", "b", 60, 1, 0)), "stopped")
+
     def test_preview_and_durable_reservation(self):
         request = Request("test", "worker1", seconds=90, games=10, incremental_usd=0)
         self.assertIsNone(self.book.check(request))
@@ -125,15 +168,26 @@ class ResourcesTest(unittest.TestCase):
         self.assertIsNone(book.poll("a"))
         self.assertEqual(book.report()["seconds"]["reserved"], 120)
 
+    def test_reported_games_cannot_be_refunded_after_restart_or_failure(self):
+        self.book.reserve(Request("a", "a", 60, 10000, 0))
+        self.assertEqual(self.book.poll("a", games=10000), "attempt_games")
+        restarted = Admission(self.root, clock=lambda: self.now, probe=idle)
+        with self.assertRaisesRegex(ValueError, "invalid_usage"):
+            restarted.finish("a", seconds=1, games=0, failed=True)
+        self.assertEqual(self.book.check(Request("b", "b", 60, 1, 0)), "paused")
+        self.assertEqual(self.book.report()["games"]["remaining"], 0)
+        restarted.finish("a", seconds=1, games=10000, failed=True)
+        self.assertEqual(self.book.report()["games"]["used"], 10000)
+
     def test_sleep_never_extends_a_lease_or_refunds_unknown_usage(self):
         from datetime import timedelta
         self.book.reserve(Request("a", "a", 60, 10, 0))
         self.assertEqual(self.book.poll("a", games=10), "attempt_games")
         self.now += timedelta(minutes=5)
-        self.assertEqual(self.book.poll("a"), "attempt_seconds")
+        self.assertEqual(self.book.poll("a", games=10), "attempt_seconds")
         self.assertEqual(self.book.report()["seconds"]["reserved"], 60)
         self.assertEqual(self.book.check(Request("b", "b", 1, 1, 0)), "reconciliation_required")
-        self.book.finish("a", seconds=60, games=1)
+        self.book.finish("a", seconds=60, games=10)
         self.assertEqual(self.book.poll("a"), "not_reserved")
 
     def test_unsafe_storage_and_unknown_conditions_pause_until_explicit_resume(self):

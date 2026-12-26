@@ -103,13 +103,13 @@ class _Transaction(dict):
                 item = self["experiments"][event["experiment_id"]]
                 identity, number = item["attempt_id"].split(":")
                 item["attempt_id"] = f"{identity}:{int(number) + 1}"
-        elif event["action"] not in {"reserve", "finish"}:
+        elif event["action"] not in {"reserve", "usage", "finish"}:
             raise ValueError("Unknown queue event")
         self["events"].append(event)
 
     def append(self, action, reason, **details):
         """Resource accounting extension. Finishing remains legal during a stop."""
-        if action not in {"reserve", "finish"}:
+        if action not in {"reserve", "usage", "finish"}:
             raise ValueError("Expected a resource event")
         if action == "reserve" and self["mode"] in {"paused", "stopped"}:
             raise ValueError("Admission blocked by controller")
