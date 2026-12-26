@@ -59,6 +59,9 @@ def preview(controller, predecessor=None):
         trial["iteration"]["predecessor"] = predecessor["link"]
     plans.append(trial)
     for item in plans:
+        if predecessor:
+            # First 32 seats used 87s including imports. Round up and allow one extra second.
+            item["seconds_per_game"] = 4
         controller.dry_run(item)
         match(item)
     return plans

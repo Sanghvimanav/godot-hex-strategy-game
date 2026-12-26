@@ -39,3 +39,9 @@ class PilotTests(unittest.TestCase):
             controller.queue(plan, "unexpected additional work")
             with self.assertRaises(ValueError):
                 pilot.allocation(Controller(root))
+
+    def test_followup_is_linked_and_recalibrated_from_completed_pair(self):
+        predecessor = dict(outcome="inconclusive", link="exp-p140-trial-distinct-threats:1")
+        plans = pilot.preview(Controller(Path("unused")), predecessor)
+        self.assertEqual(plans[1]["iteration"]["predecessor"], predecessor["link"])
+        self.assertEqual([p["seconds_per_game"] for p in plans], [4, 4])
