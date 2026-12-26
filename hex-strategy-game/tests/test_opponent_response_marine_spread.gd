@@ -28,6 +28,9 @@ static func _test_frozen_proposals(tests: Node) -> bool:
 	if not info.get("eligible") or not info.replaced or info.slot != 0 or info.worst_for_selected or info.worst_ranks != [2]:
 		tests._fail("expected trace of a redundant reply replaced before ranking: %s" % [info])
 		return false
+	if info.get("added") != revised.diagnostics.ranked_results[2].worst_response_actions or info.get("removed", []).is_empty() or info.added == info.removed:
+		tests._fail("expected the added reply to be worst for rank two")
+		return false
 	traced.diagnostics.erase("replacement_trace")
 	for decision in [traced, revised]:
 		decision.diagnostics.erase("elapsed_ms")

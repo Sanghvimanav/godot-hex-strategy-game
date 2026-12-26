@@ -378,6 +378,9 @@ static func search(
 		"ranked_results": ranked,
 	}
 	if tracing:
+		if joint_edit.has("added"):
+			trace.joint_edits.added = joint_edit.added.duplicate(true)
+			trace.joint_edits.removed = joint_edit.removed.duplicate(true)
 		if distinct_threat_replaced:
 			var reply: Array = opponent_candidates[trace.distinct_threats.slot].actions
 			trace.distinct_threats.worst_ranks = []
