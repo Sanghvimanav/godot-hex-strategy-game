@@ -198,9 +198,7 @@ func _run_arena() -> void:
 			for turn in result.history:
 				orders.append({"terran": turn.terran_actions, "zerg": turn.zerg_actions})
 			var replay := PureStateGameRollout.replay_turns(job.state, "terran", "zerg", orders)
-			if not replay.valid or replay.winner != result.winner or replay.turns_played != turns_played \
-					or replay.termination_reason != termination_reason \
-					or PureStateHash.hash_state(replay.final_state) != PureStateHash.hash_state(result.final_state):
+			if not replay_matches_result(replay, result, summary.max_turns):
 				get_tree().quit(1)
 				return
 			summary["start_sha256"] = start_hash
@@ -344,3 +342,15 @@ func _parse_cmdline_kv() -> Dictionary:
 			result[arg] = next_value
 		i += 1
 	return result
+
+
+static func replay_matches_result(replay: Dictionary, result: Dictionary, max_turns: int) -> bool:
+	if not replay.valid or replay.winner != result.winner or replay.turns_played != result.turns_played \
+			or PureStateHash.hash_state(replay.final_state) != PureStateHash.hash_state(result.final_state):
+		return false
+	# Replaying a nonterminal prefix has no knowledge of the external Arena cap.
+	if result.status == "turn_limit":
+		return result.turns_played == max_turns and result.termination_reason == "turn_limit" \
+				and replay.status == "playing" and replay.termination_reason == "" and replay.winner == ""
+	return result.status == "terminal" and replay.status == "terminal" \
+			and replay.termination_reason == result.termination_reason
