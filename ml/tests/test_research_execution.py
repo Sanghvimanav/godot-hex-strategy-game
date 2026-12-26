@@ -74,6 +74,9 @@ class ResearchExecutionTests(unittest.TestCase):
             report = Controller(controller.root).report(exp)
             validate_record(report["record"])
             self.assertEqual(report["record"]["status"], "completed")
+            pipeline = report["record"]["pipeline"]
+            self.assertGreater(pipeline["cycles"][0]["started_at"], plan["record"]["pipeline"]["started_at"])
+            self.assertEqual(pipeline["started_at"], pipeline["cycles"][0]["started_at"])
             self.assertEqual(report["record"]["promotion_gate"]["state"], "diagnostic_only")
             self.assertNotIn("terran_actions", json.dumps(report))
             games = report["games"]
@@ -153,7 +156,7 @@ class ResearchExecutionTests(unittest.TestCase):
         self.assertEqual(report["games"]["used"], 0)
 
     def test_rejects_nonpublic_or_inconsistent_inputs_before_reservation(self):
-        for change in ("sealed", "unregistered", "different-budget", "different-rules", "stop-point"):
+        for change in ("sealed", "unregistered", "different-budget", "one-sided-depth", "different-rules", "stop-point"):
             plan = fixture()
             frozen = plan["record"]["frozen_conditions"]
             if change == "sealed":
@@ -162,6 +165,8 @@ class ResearchExecutionTests(unittest.TestCase):
                 frozen["seeds"] = [11]
             elif change == "different-budget":
                 frozen["challenger"] = identity(dict(name="trial", own=2, replies=1))
+            elif change == "one-sided-depth":
+                frozen["challenger"] = identity(dict(name="trial", own=1, replies=1, flags={"selective_depth": True}))
             elif change == "different-rules":
                 frozen["rules_version"] = "old"
             else:
@@ -252,3 +257,35 @@ class ResearchExecutionTests(unittest.TestCase):
         game.update(winner_agent="challenger", winner_group="terran")
         with self.assertRaises(ValueError):
             verify(plan, game["game_id"], manifest, dict(trace, winner_agent="challenger"))
+
+    def test_uncertainty_counts_mirrored_openings_once(self):
+        from research_execution import complete
+        games = [dict(game_id=str(i), pair_id="first", replay="a"*64, winner_agent=winner)
+                 for i, winner in enumerate(("challenger", "champion"))]
+
+        def uncertainty():
+            record = complete(fixture(), games, "2026-09-24T00:00:00Z", 1)
+            return record["measurements"][0]["raw_metrics"]["uncertainty"]
+
+        self.assertEqual(uncertainty(), dict(unit="opening", n=1, status="insufficient_sample",
+                                             caps_as_losses_standard_error=None))
+        games.extend(dict(game_id=str(i+2), pair_id="second", replay="b"*64, winner_agent="unresolved")
+                     for i in range(2))
+        self.assertEqual(uncertainty(), dict(unit="opening", n=2, status="descriptive",
+                                             caps_as_losses_standard_error=0.25))
+
+    def test_family_and_turn_limits_match_the_arena_suite(self):
+        import ast
+        import re
+        from research_execution import FAMILIES, CAPS
+        suite = (TOOLS.parent / "src/simulation/pure_state_arena_suite.gd").read_text()
+
+        def constant(name):
+            declaration = re.search(r"^const " + name + r" := (.*?)(?=\n(?:const |\n))", suite, re.M | re.S)
+            return ast.literal_eval(declaration.group(1))
+
+        families = constant("SCENARIO_FAMILIES")
+        limits = constant("FAMILY_MAX_TURNS")
+        allowance = constant("ARENA_TURN_ALLOWANCE")
+        self.assertEqual(list(FAMILIES), families)
+        self.assertEqual(list(CAPS), [limits[name] + allowance for name in families])
