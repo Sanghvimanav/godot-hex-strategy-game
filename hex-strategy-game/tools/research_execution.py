@@ -294,6 +294,8 @@ def private_root(controller):
 def execute(controller, exp, godot, probe):
     private_root(controller)
     state = controller.status()
+    if state.get("simulation"):
+        raise ValueError("Execution unavailable in simulations")
     item = experiment(state, exp)
     plan, attempt = item["plan"], item["attempt_id"]
     profiles, jobs = match(plan)

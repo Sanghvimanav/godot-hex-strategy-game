@@ -86,6 +86,7 @@ class ScheduleTests(unittest.TestCase):
 
     def test_completion_checks_coalesce_and_defer_review_on_battery_or_stop(self):
         self.simulate()
+        self.check()
         admission = Admission(self.root, probe=lambda: AC, clock=lambda: START)
         admission.reserve(Request("trial", "trial:1", 90, 2, 0))
         self.check()
@@ -106,6 +107,7 @@ class ScheduleTests(unittest.TestCase):
 
     def test_stale_or_exhausted_workers_report_once_without_retry(self):
         self.simulate()
+        self.check()
         admission = Admission(self.root, probe=lambda: AC, clock=lambda: START)
         admission.reserve(Request("trial", "trial:1", 90, 10_000, 0))
         self.assertEqual(self.check()["blocked"], "daily_games")
@@ -231,3 +233,46 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual({row["id"] for row in snapshot["experiments"]},
                          {plan["record"]["experiment_id"] for plan in plans})
         self.assertEqual(self.controller.history.read_bytes(), before)
+
+    def test_admission_requires_a_frozen_window_before_any_reservation(self):
+        self.simulate()
+        ledger = Admission(self.root, probe=lambda: AC, clock=lambda: START)
+        request = Request("trial", "trial:1", 90, 2, 0)
+        with self.assertRaisesRegex(ValueError, "campaign_uninitialized"):
+            ledger.reserve(request)
+        self.check()
+        ledger.reserve(request)
+
+    def test_direct_execution_refuses_simulations_before_plan_lookup(self):
+        from research_execution import execute
+        self.simulate()
+        with self.assertRaisesRegex(ValueError, "simulations"):
+            execute(self.controller, "unknown", None, None)
+
+    def test_orphan_and_closed_assignments_block_admission_and_completion_until_verified(self):
+        from research_recovery import Recovery
+
+        self.simulate()
+        self.check()
+        ledger = Admission(self.root, probe=lambda: AC, clock=lambda: START)
+        request = Request("other", "other:1", 90, 2, 0)
+        plan = json.loads((ROOT / "docs/ai/research-plan.json").read_text())
+        experiment = plan["record"]["experiment_id"]
+        attempt = experiment + ":1"
+        self.controller.queue(plan, "fixture")
+        ledger.reserve(Request(experiment, attempt, 90, 16, 0))
+        recovery = Recovery(self.controller)
+        games = [f"g{i}" for i in range(16)]
+        recovery.assign(experiment, attempt, "offline", games)
+        self.assertIsNone(ledger.check(request))
+        ledger.finish(attempt, seconds=10, games=16)
+        self.assertEqual(ledger.check(request), "reconciliation_required")
+        with self.assertRaisesRegex(ValueError, "reconciliation_required"):
+            ledger.reserve(request)
+        result = self.check()
+        self.assertEqual(result["stale"], [attempt])
+        self.assertNotIn("completion", [r["kind"] for r in result["reports"]])
+        recovery.reconcile(experiment, attempt, set(), [
+            dict(game_id=g, outcome="draw", sha256="a"*64) for g in games])
+        self.assertIsNone(ledger.check(request))
+        self.assertEqual([r["kind"] for r in self.check()["reports"]], ["completion"])
