@@ -258,6 +258,8 @@ class Admission:
             if state.get("simulation") and not state.get("schedule"):
                 return "campaign_uninitialized"
             reason = self._blocked(state, ledger, sample)
+            if state["experiments"].get(request.experiment, {}).get("offline"):
+                return "duplicate_attempt"
             if not reason and any(request.experiment in event["decision"].get("closed_arms", [])
                                   for event in state["events"] if event["action"] == "iteration"):
                 return "comparison_closed"

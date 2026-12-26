@@ -136,6 +136,10 @@ class _Transaction(dict):
             if self["mode"] in {"running", "idle"}:
                 self.previous = self["mode"]
             self["mode"] = event["mode"]
+        elif event["action"] == "offline":
+            item = self["experiments"][event["experiment_id"]]
+            item["offline"] = event["sha256"]
+            item["evidence"].append("arena:" + event["sha256"])
         elif event["action"] == "evidence":
             self["experiments"][event["experiment_id"]]["evidence"].append(event["reference"])
         elif event["action"] == "recovery":
@@ -146,7 +150,7 @@ class _Transaction(dict):
                 item = self["experiments"][event["experiment_id"]]
                 identity, number = item["attempt_id"].split(":")
                 item["attempt_id"] = f"{identity}:{int(number) + 1}"
-        elif event["action"] not in {"reserve", "usage", "finish", "iteration"}:
+        elif event["action"] not in {"reserve", "usage", "finish", "iteration", "qualification"}:
             raise ValueError("Unknown queue event")
         self["events"].append(event)
 
@@ -240,8 +244,9 @@ class Controller:
                 if state["experiments"][identity]["plan"] != plan:
                     raise ValueError("Frozen plan conflict for " + identity)
             else:
+                import research_iteration
+                research_iteration.protect_validation(state, plan)
                 if "iteration" in plan:
-                    import research_iteration
                     research_iteration.freeze(state, plan)
                 state._append("queue", reason, experiment_id=identity, attempt_id=identity + ":1", plan=plan)
             return dict(state)
@@ -291,11 +296,28 @@ class Controller:
         import research_execution
         return research_execution.execute(self, experiment_id, godot, probe)
 
+    def confirmation(self, path, *, approved_sha256):
+        import research_offline
+        return research_offline.confirmation(self, path, approved_sha256)
+
+    def import_evidence(self, experiment_id, path, *, approved_sha256):
+        import research_offline
+        return research_offline.ingest(self, experiment_id, path, approved_sha256)
+
+    def offline_evidence(self, experiment_id):
+        import research_offline
+        return research_offline.load(self, experiment_id)
+
     def report(self, experiment_id):
+        if result := self.offline_evidence(experiment_id):
+            return result[0]
         import research_execution
         return research_execution.report(self, experiment_id)
 
     def replay(self, experiment_id, game_id):
+        if result := self.offline_evidence(experiment_id):
+            trace, = [t for t in result[1] if t["game_id"] == game_id]
+            return trace
         import research_execution
         return research_execution.replay(self, experiment_id, game_id)
 
@@ -373,6 +395,13 @@ def main():
             command.add_argument("--godot", default="godot")
         if action == "replay":
             command.add_argument("game_id")
+    command = commands.add_parser("confirmation")
+    command.add_argument("receipt", type=Path)
+    command.add_argument("--approved-sha256", required=True)
+    command = commands.add_parser("import-evidence")
+    command.add_argument("experiment_id")
+    command.add_argument("bundle", type=Path)
+    command.add_argument("--approved-sha256", required=True)
     commands.add_parser("iterate").add_argument("review", type=Path)
     args = parser.parse_args()
     controller = Controller(args.root)
@@ -380,6 +409,10 @@ def main():
         if args.action in ("dry-run", "queue"):
             plan = json.loads(args.plan.read_text())
             result = controller.dry_run(plan) if args.action == "dry-run" else controller.queue(plan, args.reason)
+        elif args.action == "confirmation":
+            result = controller.confirmation(args.receipt, approved_sha256=args.approved_sha256)
+        elif args.action == "import-evidence":
+            result = controller.import_evidence(args.experiment_id, args.bundle, approved_sha256=args.approved_sha256)
         elif args.action == "iterate":
             result = controller.iterate(json.loads(args.review.read_text()))
         elif args.action == "execute":

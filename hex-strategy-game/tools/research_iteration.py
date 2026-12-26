@@ -7,17 +7,16 @@ from datetime import datetime, timezone
 from math import sqrt
 from pathlib import Path
 
-import experiment_records
 import weakness_report
 from research_evidence import policy
 from research_resources import budget_summary
-from research_execution import ROOT, digest, encode
+from research_execution import ROOT, digest, encode, match
 
 STAGES = dict(smoke=(16, 32), development=(64, 128), screening=(256, 512), validation=(1000, 2000))
 TARGETS = dict(weakness=40, exploration=20, validation=20, exploit=10, regression=10)
 
 
-def validate(plan):
+def registry_for(plan):
     spec = plan["iteration"]
     stage = spec["stage"]
     low, high = STAGES[stage]
@@ -40,8 +39,13 @@ def validate(plan):
     if dataset and (stage == "validation" or not set(seeds) <= set(dataset["seeds"])):
         raise ValueError("Inspected or unregistered cases")
     extra = [] if dataset else [dict(source_id=source, pool=plan["pool"], seeds=seeds)]
-    experiment_records.check_pools(plan["record"], dict(datasets=extra),
-                                   "selection" if stage == "validation" else "diagnosis")
+    match(plan, registry=dict(datasets=extra))
+    return dict(datasets=extra)
+
+
+def validate(plan):
+    registry_for(plan)
+    spec = plan["iteration"]
     exception = spec.get("exception")
     if exception is not None:
         key = {"targeted": "min_captures_prevented", "efficiency": "min_savings_ms"}.get(exception)
@@ -67,6 +71,24 @@ def candidate(plan):
     spec = plan["iteration"]
     return dict({k: frozen[k] for k in ("challenger", "code_revision", "rules_version", "execution")},
                 criteria={k: spec.get(k) for k in ("target_pp", "exception", "min_savings_ms", "min_captures_prevented")})
+
+
+def protect_validation(state, plan):
+    if plan["pool"] != "development":
+        return
+    reviewed = set()
+    for event in state["events"]:
+        if event["action"] == "iteration" and event["decision"]["stage"] == "validation":
+            trial = event["experiment_id"]
+            reviewed.update((trial, state["experiments"][trial]["plan"]["iteration"]["control"]))
+    current = plan["record"]["frozen_conditions"]
+    for exp, item in state["experiments"].items():
+        if exp in reviewed or item["plan"]["pool"] != "validation":
+            continue
+        frozen = item["plan"]["record"]["frozen_conditions"]
+        if (current["fixture_or_seed_source"] == frozen["fixture_or_seed_source"]
+                or set(current.get("seeds", [])).intersection(frozen.get("seeds", []))):
+            raise ValueError("Openings reserved for pending validation")
 
 
 def freeze(state, plan):
@@ -108,6 +130,8 @@ def freeze(state, plan):
         if exp == spec["control"]:
             continue
         other = item["plan"]
+        if other.get("iteration", {}).get("control") == spec["control"]:
+            raise ValueError("Control already claimed by another comparison")
         frozen = other["record"]["frozen_conditions"]
         current = plan["record"]["frozen_conditions"]
         overlap = set(current["seeds"]).intersection(frozen.get("seeds", []))
@@ -121,6 +145,7 @@ def freeze(state, plan):
     if control["evidence"] or any(e.get("experiment") == spec["control"] for e in state["events"]):
         raise ValueError("Freeze the comparison before play")
     baseline = control["plan"]
+    match(baseline, registry=registry_for(plan))
     a, b = [p["record"]["frozen_conditions"] for p in (baseline, plan)]
     settings = [policy(json.loads(f["challenger"]["configuration"])) for f in (a, b)]
     work = [(s["own"], s["replies"], "selective_depth" in s["flags"]) for s in settings]
