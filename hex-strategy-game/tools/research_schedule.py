@@ -2,7 +2,6 @@
 
 from datetime import datetime, timedelta, timezone
 
-from research_recovery import _summary as recovery_summary
 from research_resources import Admission, PACIFIC, _Ledger
 
 
@@ -80,13 +79,7 @@ def check(state, now, start, conditions):
     blocked = Admission._blocked(state, ledger, (conditions, float("inf")))
     if not blocked and state["mode"] != "running":
         blocked = "idle"
-    stale = {r["attempt"] for r in ledger.open if ledger.expired(r)}
-    for experiment in state["experiments"]:
-        worker = recovery_summary(state, experiment)
-        attempt = worker["attempt_id"]
-        if attempt in worker["abandoned"] or (
-                worker["worker"] and worker["pending"] and attempt not in ledger.rows):
-            stale.add(attempt)
+    stale = ledger.stale_attempts(state)
     capacity = ledger.report()
     if stale and state["mode"] == "running":
         blocked = "reconciliation_required"
@@ -101,11 +94,11 @@ def check(state, now, start, conditions):
     cursors = dict(last["cursors"]) if last else {}
     for kind in _periods(previous, now, not last, expired):
         summary = _summary(events[cursors.get(kind, 0):])
-        reports.append(dict(kind=kind, stale=sorted(stale), capacity=capacity, **summary))
+        reports.append(dict(kind=kind, stale=stale, capacity=capacity, **summary))
         cursors[kind] = len(events)
     if blocked and blocked not in ("stopped", "idle", "sleep", "battery", "active_use") and (
-            not last or last["blocked"] != blocked or last["stale"] != sorted(stale)):
-        reports.append(dict(kind="blocker", reason=blocked, stale=sorted(stale)))
+            not last or last["blocked"] != blocked or last["stale"] != stale):
+        reports.append(dict(kind="blocker", reason=blocked, stale=stale))
     for event in events[cursors.get("alerts", 0):]:
         if event["action"] == "iteration":
             reports.extend(iteration_alerts(event))
@@ -118,9 +111,9 @@ def check(state, now, start, conditions):
                 reports.append(dict(kind="completion", attempt=event["attempt"], games=event["games"]))
         cursors["analysis"] = len(events)
     slot = (now - start) // timedelta(minutes=30)
-    result = dict(reports=reports, blocked=blocked, stale=sorted(stale))
+    result = dict(reports=reports, blocked=blocked, stale=stale)
     if (not reports and last and last["slot"] == slot and last["blocked"] == blocked
-            and last["stale"] == sorted(stale)):
+            and last["stale"] == stale):
         return dict(result, status="unchanged")
     for index, report in enumerate(reports):
         report.update(id=f"{len(events)}-{index}", as_of=now.isoformat())

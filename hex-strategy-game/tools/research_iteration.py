@@ -91,7 +91,7 @@ def freeze(state, plan):
                 continue
             if (d["approach"] == spec["approach"] or
                     d["hypothesis"].casefold() == plan["record"]["hypothesis"].strip().casefold()):
-                if not any(spec.get("new_evidence") == x["link"] and set(x["evidence"]).isdisjoint(d["evidence"])
+                if not any(x["evidence"] and spec.get("new_evidence") == x["link"] and set(x["evidence"]).isdisjoint(d["evidence"])
                            for x in prior[index+1:]):
                     raise ValueError("Rejected approach requires new measured evidence")
     elif "predecessor" in spec:
@@ -246,7 +246,59 @@ def previous(state, identity, key):
             return event["decision"]
 
 
+def finalize_failed(controller, review):
+    """Close the comparison only after an arm failed and neither arm is active."""
+    from research_resources import _Ledger
+    identity = review["trial"]
+    key = digest(encode(review))
+    with controller.locked_status() as state:
+        if prior := previous(state, identity, key):
+            return prior
+        item = state["experiments"][identity]
+        plan = item["plan"]
+        spec = plan["iteration"]
+        arms = [spec["control"], identity]
+        ledger = _Ledger(state["events"], datetime.now(timezone.utc))
+        blocks = []
+        for arm, exp in zip(("control", "trial"), arms):
+            row = ledger.rows.get(state["experiments"][exp]["attempt_id"])
+            if row:
+                if "failed" not in row or row["experiment"] != exp:
+                    raise ValueError("Settle both attempts before finalization")
+                if row["failed"]:
+                    blocks.append(arm + "_failed")
+        if not blocks:
+            raise ValueError("Expected a failed or stopped attempt")
+        prior = history(state, spec["direction"])
+        failures = (prior[-1]["unsuccessful"] if prior else 0) + 1
+        action = plateau_action(failures, "diagnose")
+        decision = dict(hypothesis=plan["record"]["hypothesis"], unsuccessful=failures,
+                        direction=spec["direction"], approach=spec["approach"], stage=spec["stage"],
+                        outcome="inconclusive", maturity="Experimental", blocks=blocks,
+                        next_action=action, recommendation=None, owner_review=False, promotion_ready=False,
+                        evidence=[], uncertainty=None, overall=None, closed_arms=arms,
+                        predecessor=spec.get("predecessor"))
+        if spec["stage"] == "validation":
+            decision["retired_to_development"] = plan["record"]["frozen_conditions"]["seeds"]
+        decision["link"] = identity + ":" + digest(encode(decision))
+        state._append("iteration", "Inconclusive after failed execution", experiment_id=identity,
+                      attempt_id=item["attempt_id"], review_sha256=key, decision=decision)
+        return decision
+
+
+def plateau_action(failures, default):
+    if failures >= 10:
+        return "pause_direction"
+    if failures >= 5:
+        return "change_approach"
+    if failures >= 3:
+        return "reassess"
+    return default
+
+
 def iterate(controller, review):
+    if set(review) == {"trial", "finalize_failed"} and review["finalize_failed"] is True:
+        return finalize_failed(controller, review)
     historical = "t20_screen" in review
     expected = {"t20_screen"} if historical else {"trial", "findings", "replays", "tradeoffs", "regression_review"}
     if set(review) != expected:
@@ -288,12 +340,7 @@ def iterate(controller, review):
             action = "review_replays"
         prior = history(state, spec["direction"])
         failures = 0 if outcome == "gain" else (prior[-1]["unsuccessful"] if prior else 0) + 1
-        if failures >= 10:
-            action = "pause_direction"
-        elif failures >= 5:
-            action = "change_approach"
-        elif failures >= 3:
-            action = "reassess"
+        action = plateau_action(failures, action)
         hypothesis = "Selective depth" if historical else state["experiments"][identity]["plan"]["record"]["hypothesis"]
         decision = dict(hypothesis=hypothesis.strip(), unsuccessful=failures,
                         replays=review.get("replays", {}), direction=spec["direction"],
