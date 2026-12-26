@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "rules_version": "b9ae67babf21d17fb972e85756b4ddc46a83e15c",
+  "families": ["mixed_force", "hydra_crossfire", "medic_hold", "scout_kite", "worker_screen", "baneling_flank", "attrition", "fester_siege"],
+  "opponents": {
+    "champion": [{"name": "balanced", "own": 4, "replies": 4}],
+    "strongest_research": [{"name": "selective", "own": 4, "replies": 4, "flags": {"selective_depth": true}}],
+    "specialists": [{"name": "predictive", "specialist": "predictive"}, {"name": "retreat", "specialist": "retreat"}, {"name": "rush", "specialist": "rush"}],
+    "historical": [{"name": "fast", "own": 2, "replies": 2}],
+    "diverse": [{"name": "breadth", "own": 4, "replies": 8}]
+  }
+}

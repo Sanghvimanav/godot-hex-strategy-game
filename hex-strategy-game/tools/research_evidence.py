@@ -36,6 +36,13 @@ def load_screen(folder: Path):
                 raise ValueError("T20 digest mismatch")
 
     arena_comparison.compare([folder])
+    for role in arena.ROLES:
+        settings = manifest[role + "_settings"]
+        known = {"evaluator", "evaluator_settings", "policy", "own_max_actions_per_unit",
+                 "opponent_max_actions_per_unit", "own_max_plans", "opponent_max_plans",
+                 "exploration_profile", "exploration_seed", "fixed_other_group_actions"} | arena.FLAGS
+        if "specialist" not in plan[role] and (set(settings) - known or settings.get("evaluator_settings", {}) != {}):
+            raise ValueError("Unrecorded screen policy settings")
     traces = [json.loads(line) for line in trace_file.read_text().splitlines()]
     for game, trace in zip(games, traces):
         seed = game["scenario_seed"]
@@ -45,6 +52,7 @@ def load_screen(folder: Path):
         reason = game["termination_reason"]
         cap = winner == "unresolved"
         if (game["base_scenario_id"] != family or game["max_turns"] != CAPS[seed % 8]
+                or game["turns_played"] > game["max_turns"]
                 or game["pair_id"] != pair or trace["pair_id"] != pair
                 or game["game_id"] != pair + "-challenger-" + game["challenger_group"]
                 or game["winner_group"] != (game[winner + "_group"] if winner in arena.ROLES else "")
