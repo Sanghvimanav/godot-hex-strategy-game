@@ -171,6 +171,11 @@ static func choose_actions(
 	var actions: Array = (selection.get("actions", []) as Array).duplicate(true)
 	var diagnostics := search.duplicate(true)
 	diagnostics["selected_actions"] = actions.duplicate(true)
+	var trace: Dictionary = diagnostics.get("replacement_trace", {})
+	if trace.has("distinct_threats"):
+		trace.distinct_threats.worst_for_selected = selection.selected_rank in trace.distinct_threats.get("worst_ranks", [])
+	if trace.has("joint_edits"):
+		trace.joint_edits.selected = trace.joint_edits.replaced and diagnostics.joint_edit.added == actions
 	diagnostics["exploration"] = selection.duplicate(true)
 
 	return {

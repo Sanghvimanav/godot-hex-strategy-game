@@ -4,8 +4,12 @@ class_name DistinctThreats
 ## Both inputs come from planning, before simultaneous orders are revealed.
 
 
-static func select(state: Dictionary, selected: Array, source: Array, own: Array) -> Array:
-	if selected.size() != 4 or source.size() <= selected.size():
+static func select(state: Dictionary, selected: Array, source: Array, own: Array, trace: Dictionary = {}) -> Array:
+	if selected.size() != 4:
+		return selected
+	if not trace.is_empty():
+		trace.reason = "source_exhausted" if source.size() <= selected.size() else "no_redundant_attack"
+	if source.size() <= selected.size():
 		return selected
 	var destinations := PureStateCounterConditioning.get_condition_cells(own)
 	for plan in own:
@@ -29,9 +33,16 @@ static func select(state: Dictionary, selected: Array, source: Array, own: Array
 			continue
 		if hits[i].any(func(cell): return counts[cell] == 1):
 			continue
+		if not trace.is_empty():
+			trace.eligible = true
+			trace.slot = i
+			trace.reason = "no_new_coverage"
 		for candidate in source:
 			var threats := _threats(state, candidate, destinations)
 			if threats.any(func(cell): return not counts.has(cell)):
+				if not trace.is_empty():
+					trace.replaced = true
+					trace.reason = "replaced"
 				var revised := selected.duplicate()
 				revised[i] = candidate.duplicate()
 				revised[i].intent = PureStatePlanIntents.COMMIT

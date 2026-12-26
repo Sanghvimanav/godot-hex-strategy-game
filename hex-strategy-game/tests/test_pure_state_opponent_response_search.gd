@@ -8,6 +8,8 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 static func run_all(tests: Node) -> bool:
 	var ok := _test_joint_focus(tests)
+	ok = _test_joint_trace(tests) and ok
+	ok = _test_unchanged_orders(tests) and ok
 	ok = _test_split(tests) and ok
 	ok = _test_escape(tests) and ok
 	ok = _test_search_is_bounded_deterministic_and_pure(tests) and ok
@@ -350,3 +352,46 @@ static func _test_escape(tests: Node) -> bool:
 			tests._fail("each order should increase distance to the marine")
 			return false
 	return _check_edit(tests, state, original, edited)
+
+
+static func _test_joint_trace(tests: Node) -> bool:
+	var settings := GameplayAI.handwritten_settings(8, 2, 8, 4)
+	settings.joint_edits = true
+	var state := _focus_state()
+	var plain := GameplayAI.choose_actions(state, "terran", "zerg", settings)
+	settings.trace_replacements = true
+	var traced := GameplayAI.choose_actions(state, "terran", "zerg", settings)
+	var info: Dictionary = traced.diagnostics.get("replacement_trace", {}).get("joint_edits", {})
+	if not info.get("eligible") or info.slot != 1 or not info.replaced or not info.selected:
+		tests._fail("expected second own slot replaced and selected: %s" % [info])
+		return false
+	if traced.actions != plain.diagnostics.joint_edit.added or plain.diagnostics.has("replacement_trace"):
+		tests._fail("expected opt-in trace of the actual selected edit")
+		return false
+	traced.diagnostics.erase("replacement_trace")
+	for decision in [plain, traced]:
+		decision.diagnostics.erase("elapsed_ms")
+	if plain.actions != traced.actions or plain.diagnostics != traced.diagnostics:
+		tests._fail("tracing changed joint search or selection")
+		return false
+	return true
+
+
+static func _test_unchanged_orders(tests: Node) -> bool:
+	var settings := GameplayAI.handwritten_settings(8, 2, 8, 4)
+	var state := _one_hp_zergling_vs_marine_state()
+	var control := GameplayAI.choose_actions(state, "terran", "zerg", settings)
+	settings.trace_replacements = true
+	for flag in ["joint_edits", "distinct_threats"]:
+		var trial := GameplayAI.choose_actions(state, "terran", "zerg", settings.merged({flag: true}, true))
+		var info: Dictionary = trial.diagnostics.replacement_trace[flag]
+		if trial.actions != control.actions or info.replaced:
+			tests._fail("expected unchanged orders for a lone Marine with %s" % flag)
+			return false
+		if flag == "joint_edits" and (not info.eligible or info.selected or info.reason != "insufficient_units"):
+			tests._fail("an available own slot still requires two units to edit")
+			return false
+		if flag == "distinct_threats" and (info.eligible or info.reason != "no_redundant_attack"):
+			tests._fail("expected no redundant attack to replace")
+			return false
+	return true

@@ -22,6 +22,18 @@ static func _test_frozen_proposals(tests: Node) -> bool:
 	var balanced := GameplayAI.choose_actions(state, "zerg", "terran", settings)
 	settings.distinct_threats = true
 	var revised := GameplayAI.choose_actions(state, "zerg", "terran", settings)
+	settings.trace_replacements = true
+	var traced := GameplayAI.choose_actions(state, "zerg", "terran", settings)
+	var info: Dictionary = traced.diagnostics.get("replacement_trace", {}).get("distinct_threats", {})
+	if not info.get("eligible") or not info.replaced or info.slot != 0 or info.worst_for_selected or info.worst_ranks != [2]:
+		tests._fail("expected trace of a redundant reply replaced before ranking: %s" % [info])
+		return false
+	traced.diagnostics.erase("replacement_trace")
+	for decision in [traced, revised]:
+		decision.diagnostics.erase("elapsed_ms")
+	if traced.actions != revised.actions or traced.diagnostics != revised.diagnostics:
+		tests._fail("tracing changed distinct threats search or selection")
+		return false
 	if balanced.diagnostics.distinct_threat_replaced or not revised.diagnostics.distinct_threat_replaced:
 		tests._fail("experimental GameplayAI should replace one redundant Marine reply")
 		return false

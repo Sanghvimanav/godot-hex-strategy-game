@@ -108,15 +108,23 @@ static func search(
 	if own_candidates.is_empty():
 		return invalid
 
+	var tracing: bool = tactical_settings.get("trace_replacements", false)
+	var trace := {}
 	var joint_edit := {}
 	if joint_enabled:
-		joint_edit = PureStatePlans.try_joint_edit(game_state, group_name, own_candidates, choices)
+		if tracing:
+			trace.joint_edits = {"eligible": false, "replaced": false, "slot": -1, "reason": "no_slot"}
+		joint_edit = PureStatePlans.try_joint_edit(
+			game_state, group_name, own_candidates, choices, trace.get("joint_edits", {})
+		)
 
 	# Keep the original conditioning cells and own rows fixed for this comparison.
 	var distinct_threat_replaced := false
+	if tracing and tactical_settings.get("distinct_threats", false):
+		trace.distinct_threats = {"eligible": false, "replaced": false, "slot": -1, "reason": "reply_width"}
 	if tactical_settings.get("distinct_threats", false) and opponent_max_plans == 4:
 		var revised := preload("res://src/simulation/distinct_threats.gd").select(
-			game_state, opponent_candidates, opponent_pool, own_candidates
+			game_state, opponent_candidates, opponent_pool, own_candidates, trace.get("distinct_threats", {})
 		)
 		distinct_threat_replaced = revised != opponent_candidates
 		opponent_candidates = revised
@@ -327,7 +335,7 @@ static func search(
 
 	ranked.sort_custom(_own_result_before)
 	var elapsed_ms := float(Time.get_ticks_usec() - started_usec) / 1000.0
-	return {
+	var diagnostics := {
 		"valid": true,
 		"error": "",
 		"evaluator": evaluator_mode,
@@ -369,6 +377,15 @@ static func search(
 		"best_worst_recording": (best_full.get("worst_recording", {}) as Dictionary).duplicate(true),
 		"ranked_results": ranked,
 	}
+	if tracing:
+		if distinct_threat_replaced:
+			var reply: Array = opponent_candidates[trace.distinct_threats.slot].actions
+			trace.distinct_threats.worst_ranks = []
+			for rank in ranked.size():
+				if ranked[rank].worst_response_actions == reply:
+					trace.distinct_threats.worst_ranks.append(rank)
+		diagnostics.replacement_trace = trace
+	return diagnostics
 
 
 static func _evaluate_leaf(
