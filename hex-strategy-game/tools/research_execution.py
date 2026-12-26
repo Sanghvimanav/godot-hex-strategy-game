@@ -189,23 +189,32 @@ def read(controller, attempt, sha):
     return json.loads(data)
 
 
-def verify(plan, game_id, manifest, trace):
-    profiles, games = match(plan)
-    seed, side = games[game_id]
-    frozen = plan["record"]["frozen_conditions"]
-    metrics = arena.verified_run(profiles, manifest, [trace], frozen["code_revision"][4:],
-                                 frozen["rules_version"], [(seed, side)])
-    game, = manifest["games"]
-    pair = game_id.split("-challenger-")[0]
+def verify_outcome(game, trace, *, legacy_screen=False):
     winner = game["winner_agent"]
     unresolved = winner == "unresolved"
     reason = game["termination_reason"]
+    final = trace["history"][-1]
+    alive = game.get("final_alive_counts")
+    if (not isinstance(alive, dict)
+            or any(type(alive.get(s)) is not int or alive[s] < 0 for s in SIDES)
+            or final.get("alive_after", alive) != alive):
+        raise ValueError("Invalid survivor evidence")
+    survivors = [seat for seat in SIDES if alive[seat]]
     if reason == "elimination":
-        alive = game["final_alive_counts"]
-        survivors = [seat for seat in SIDES if alive[seat] > 0]
         if len(survivors) > 1 or game["winner_group"] != next(iter(survivors), ""):
             raise ValueError("Invalid elimination result")
-    if (trace.get("termination_reason") != reason
+    elif reason != "simultaneous_command_hex_capture" and len(survivors) != 2:
+        raise ValueError("Missing elimination")
+    if "command_hex_capture_completed" in final:
+        flags = final["command_hex_capture_completed"]
+        if not isinstance(flags, dict) or any(type(flags.get(s)) is not bool for s in SIDES):
+            raise ValueError("Invalid capture evidence")
+        captured = [s for s in SIDES if flags[s]]
+        if ((len(captured) == 2) != (reason == "simultaneous_command_hex_capture")
+                or (reason == "command_hex_capture" and captured != [game["winner_group"]])
+                or (unresolved and captured)):
+            raise ValueError("Inconsistent capture result")
+    if (trace.get("termination_reason", reason if legacy_screen else None) != reason
             or (reason == "simultaneous_command_hex_capture" and winner != "draw")
             or (reason == "command_hex_capture" and winner not in arena.ROLES)
             or game["status"] != ("turn_limit" if unresolved else "terminal")
@@ -219,6 +228,16 @@ def verify(plan, game_id, manifest, trace):
             or any(type(t[f"{seat}_search_simulations"]) is not int or t[f"{seat}_search_simulations"] < 0
                    for seat in SIDES for t in trace["history"])):
         raise ValueError("Invalid outcome or search evidence")
+
+def verify(plan, game_id, manifest, trace):
+    profiles, games = match(plan)
+    seed, side = games[game_id]
+    frozen = plan["record"]["frozen_conditions"]
+    metrics = arena.verified_run(profiles, manifest, [trace], frozen["code_revision"][4:],
+                                 frozen["rules_version"], [(seed, side)])
+    game, = manifest["games"]
+    pair = game_id.split("-challenger-")[0]
+    verify_outcome(game, trace)
     if (game["game_id"] != game_id or game["pair_id"] != pair or trace["pair_id"] != pair
             or game["base_scenario_id"] != FAMILIES[seed%8] or game["max_turns"] != CAPS[seed%8]
             or game["turns_played"] > game["max_turns"] or manifest["preset"] != "validation"
