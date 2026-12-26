@@ -100,6 +100,8 @@ def check(state, now, start, conditions):
             not last or last["blocked"] != blocked or last["stale"] != stale):
         reports.append(dict(kind="blocker", reason=blocked, stale=stale))
     for event in events[cursors.get("alerts", 0):]:
+        if event["action"] == "qualification":
+            reports.append(dict(kind="qualification", attempt=event["attempt_id"]))
         if event["action"] == "iteration":
             reports.extend(iteration_alerts(event))
         if event["action"] == "finish" and event["failed"]:

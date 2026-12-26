@@ -33,6 +33,8 @@ def verify_conduct(*rows):
 
 
 def load_controller(controller, exp):
+    if hasattr(controller, "offline_evidence") and (result := controller.offline_evidence(exp)):
+        return result
     run = controller.report(exp)
     record, games = run["record"], run["games"]
     if record["experiment_id"] != exp or record["status"] != "completed":
@@ -43,6 +45,16 @@ def load_controller(controller, exp):
         verify_conduct(record, game, trace, *trace["history"])
         traces.append(trace)
     return run, traces
+
+
+def verify_settings(plan, manifest):
+    for role in arena.ROLES:
+        settings = manifest[role + "_settings"]
+        known = {"evaluator", "evaluator_settings", "policy", "own_max_actions_per_unit",
+                 "opponent_max_actions_per_unit", "own_max_plans", "opponent_max_plans",
+                 "exploration_profile", "exploration_seed", "fixed_other_group_actions"} | arena.FLAGS
+        if "specialist" not in plan[role] and (set(settings) - known or settings.get("evaluator_settings", {}) != {}):
+            raise ValueError("Unrecorded policy settings")
 
 
 def load_screen(folder: Path):
@@ -74,13 +86,7 @@ def load_screen(folder: Path):
                 raise ValueError("T20 digest mismatch")
 
     arena_comparison.compare([folder])
-    for role in arena.ROLES:
-        settings = manifest[role + "_settings"]
-        known = {"evaluator", "evaluator_settings", "policy", "own_max_actions_per_unit",
-                 "opponent_max_actions_per_unit", "own_max_plans", "opponent_max_plans",
-                 "exploration_profile", "exploration_seed", "fixed_other_group_actions"} | arena.FLAGS
-        if "specialist" not in plan[role] and (set(settings) - known or settings.get("evaluator_settings", {}) != {}):
-            raise ValueError("Unrecorded screen policy settings")
+    verify_settings(plan, manifest)
     traces = [json.loads(line) for line in trace_file.read_text().splitlines()]
     for game, trace in zip(games, traces):
         seed = game["scenario_seed"]

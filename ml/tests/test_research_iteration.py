@@ -289,3 +289,32 @@ class IterationTests(unittest.TestCase):
             previous = decision["link"]
             other = plans[1-i]["record"]["experiment_id"]
             self.assertEqual(ledger.check(Request(other, other + ":1", 60, 16, 0)), "comparison_closed")
+
+    def test_each_pending_direction_requires_its_own_unplayed_control(self):
+        baseline, trial = pair()
+        self.controller.queue(baseline, "control")
+        self.controller.queue(trial, "comparison")
+        _, other = pair("independent", direction="forecast")
+        other["iteration"]["control"] = baseline["record"]["experiment_id"]
+        with self.assertRaisesRegex(ValueError, "already claimed"):
+            self.controller.queue(other, "reuse pending arm")
+
+    def test_reserved_validation_openings_cannot_leak_into_development(self):
+        validation, _ = pair("reserved")
+        validation["pool"] = "validation"
+        validation["record"]["data_sources"][0].update(source_id="reserved", role="unfamiliar_evaluation")
+        validation["record"]["frozen_conditions"].update(fixture_or_seed_source="reserved",
+                                                         seeds=list(range(910000,910008)))
+        self.controller.queue(validation, "independent validation")
+        development, _ = pair("development")
+        development["record"]["frozen_conditions"]["seeds"][0] = 910002
+        with self.assertRaisesRegex(ValueError, "pending validation"):
+            self.controller.queue(development, "overlapping development")
+
+    def test_unmeasurable_comparison_cannot_claim_direction(self):
+        baseline, trial = pair()
+        for plan in (baseline, trial):
+            plan["stop_points"] = [8, 16]
+        self.controller.queue(baseline, "control")
+        with self.assertRaisesRegex(ValueError, "one stop"):
+            self.controller.queue(trial, "unsupported execution")

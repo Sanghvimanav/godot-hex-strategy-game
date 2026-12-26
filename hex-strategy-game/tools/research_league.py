@@ -177,7 +177,8 @@ def leaderboard(roster, reports):
         record = report["record"]
         exp = record["experiment_id"]
         frozen = record["frozen_conditions"]
-        source = "validation" if "plan" in frozen else "development"
+        unfamiliar = any(row["role"] == "unfamiliar_evaluation" for row in record.get("data_sources", []))
+        source = "validation" if "plan" in frozen or unfamiliar else "development"
         if pool and pool != source:
             raise ValueError("mixed evidence pools")
         pool = source

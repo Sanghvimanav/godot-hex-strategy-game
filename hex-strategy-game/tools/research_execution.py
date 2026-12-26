@@ -58,7 +58,7 @@ def local_conditions(root):
     return Conditions(True, "Battery" in supply, False, shutil.disk_usage(root).free >= 2**30)
 
 
-def match(plan):
+def match(plan, *, registry=None):
     if plan["stop_points"] != [plan["budget"]["games"]] or plan["allow_retry"]:
         raise ValueError("Supervised execution requires one stop and no automatic retries")
     record = plan["record"]
@@ -67,11 +67,14 @@ def match(plan):
         raise ValueError("Expected an unmeasured, unbound record")
     frozen = record["frozen_conditions"]
     source = frozen["fixture_or_seed_source"]
-    if plan["pool"] != "development" or source not in ("balanced-seven", "arena-v4-other-public-openings"):
-        raise ValueError("Expected registered public development openings")
-    records.check_pools(record, {"datasets": []}, "diagnosis")
+    if registry is None:
+        if plan["pool"] != "development" or source not in ("balanced-seven", "arena-v4-other-public-openings"):
+            raise ValueError("Expected registered public development openings")
+        registry = {"datasets": []}
+    purpose = {"development": "diagnosis", "validation": "selection"}[plan["pool"]]
+    records.check_pools(record, registry, purpose)
     known = json.loads(Path(__file__).with_name("known_datasets.json").read_text())
-    allowed = next(d["seeds"] for d in known["datasets"] if d["source_id"] == source)
+    allowed = next(d["seeds"] for d in known["datasets"] + registry["datasets"] if d["source_id"] == source)
     seeds = frozen.get("seeds")
     if (not isinstance(seeds, list) or any(type(s) is not int or s not in allowed for s in seeds)
             or len(set(seeds))*2 != plan["budget"]["games"] or len(set(seeds)) != len(seeds)):
@@ -230,7 +233,11 @@ def verify_outcome(game, trace, *, legacy_screen=False):
         raise ValueError("Invalid outcome or search evidence")
 
 def verify(plan, game_id, manifest, trace):
-    profiles, games = match(plan)
+    return verify_match(plan, match(plan), game_id, manifest, trace)
+
+
+def verify_match(plan, matched, game_id, manifest, trace):
+    profiles, games = matched
     seed, side = games[game_id]
     frozen = plan["record"]["frozen_conditions"]
     metrics = arena.verified_run(profiles, manifest, [trace], frozen["code_revision"][4:],
@@ -247,9 +254,9 @@ def verify(plan, game_id, manifest, trace):
     return dict(game, metrics=metrics)
 
 
-def complete(plan, games, started_at, elapsed):
+def complete(plan, games, started_at, elapsed, *, ended=None):
     record = deepcopy(plan["record"])
-    ended = arena.now()
+    ended = ended or arena.now()
     counts = Counter(OUTCOME[g["winner_agent"]] for g in games)
     resolved = len(games) - counts["unresolved"]
     points = counts["win"] + counts["draw"]/2
@@ -262,22 +269,23 @@ def complete(plan, games, started_at, elapsed):
                        caps_as_losses_standard_error=statistics.stdev(scores.values())/math.sqrt(n) if n > 1 else None)
     metrics = dict(uncertainty=uncertainty, counts=dict(counts), resolved=resolved, score=points/resolved if resolved else None,
                    caps_as_losses=points/len(games), games=games, incremental_usd=0)
+    label = plan["pool"].capitalize()
     cycle = dict(cycle_id="local", started_at=started_at, ended_at=ended,
                  elapsed_seconds=elapsed, data_volume={"games": len(games)}, diagnostics=dict(counts=counts),
-                 interim_result="Development only")
+                 interim_result=label + " only")
     record["pipeline"].update(started_at=started_at, ended_at=ended, total_experiment_elapsed_seconds=elapsed,
                               candidate_pipeline_elapsed_seconds=0, final_evaluation_elapsed_seconds=elapsed,
                               cycles=[cycle])
-    reason = "Development openings cannot confirm promotion."
+    reason = label + " openings cannot confirm promotion."
     record["promotion_gate"].update(state="diagnostic_only", eligibility_assessment={
         "eligible": False, "blocking_reasons": [reason],
         "checks": [dict(check_id="purpose", passed=False, detail=reason)],
         "outcome_checks": [dict(check_id="matched", passed=True, detail="Both seats completed.")],
     })
     record.update(status="completed", evidence_quality="reproducible_raw_output",
-                  measurements=[dict(measurement_id="development", recorded_at=ended, raw_metrics=metrics)],
+                  measurements=[dict(measurement_id=plan["pool"], recorded_at=ended, raw_metrics=metrics)],
                   raw_evidence=[dict(reference=g["replay"], description=g["game_id"]) for g in games],
-                  interpretation="Development only. Strength inconclusive.",
+                  interpretation=label + " only. Strength inconclusive.",
                   next_decision="Inspect matched losses and latency. Keep defaults.")
     return records.validate_record(record)
 
