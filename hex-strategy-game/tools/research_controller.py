@@ -87,6 +87,9 @@ def _validate_plan(plan):
             or any(type(n) is not int or n <= 0 or n % 2 for n in stops)
             or stops != sorted(set(stops))):
         raise ValueError("Increasing paired-game stop points must end at game budget")
+    if "iteration" in plan:
+        import research_iteration
+        research_iteration.validate(plan)
     return record["experiment_id"]
 
 
@@ -115,10 +118,28 @@ class _Transaction(dict):
             self["experiments"][event["experiment_id"]] = {
                 "plan": event["plan"], "attempt_id": event["attempt_id"], "evidence": []
             }
+        elif event["action"] == "simulation":
+            self.update(simulation=True, pending={}, delivery_failures=[])
+        elif event["action"] == "schedule":
+            self["schedule"] = event
+            for report in event["reports"]:
+                self["pending"][report["id"]] = report
+        elif event["action"] == "delivery":
+            key = event["report_id"]
+            if event["success"]:
+                del self["pending"][key]
+                if key in self["delivery_failures"]:
+                    self["delivery_failures"].remove(key)
+            else:
+                self["delivery_failures"].append(key)
         elif event["action"] in {"pause", "stop", "resume", "start"}:
             if self["mode"] in {"running", "idle"}:
                 self.previous = self["mode"]
             self["mode"] = event["mode"]
+        elif event["action"] == "offline":
+            item = self["experiments"][event["experiment_id"]]
+            item["offline"] = event["sha256"]
+            item["evidence"].append("arena:" + event["sha256"])
         elif event["action"] == "evidence":
             self["experiments"][event["experiment_id"]]["evidence"].append(event["reference"])
         elif event["action"] == "recovery":
@@ -129,7 +150,7 @@ class _Transaction(dict):
                 item = self["experiments"][event["experiment_id"]]
                 identity, number = item["attempt_id"].split(":")
                 item["attempt_id"] = f"{identity}:{int(number) + 1}"
-        elif event["action"] not in {"reserve", "usage", "finish"}:
+        elif event["action"] not in {"reserve", "usage", "finish", "iteration", "qualification"}:
             raise ValueError("Unknown queue event")
         self["events"].append(event)
 
@@ -161,6 +182,18 @@ class Controller:
         self.root = Path(root)
         self.history = self.root / "queue.json"
 
+    def _read_events(self):
+        journal = json.loads(self.history.read_text())
+        events = journal.get("events") if isinstance(journal, dict) else None
+        if (not isinstance(events, list) or journal.get("version") != 1
+                or journal.get("sha256") != _checksum(events)):
+            raise ValueError("Invalid research journal, restore from backup")
+        return events
+
+    def read_snapshot(self):
+        """Read one atomically published journal without initializing or changing it."""
+        return _Transaction(self._read_events())
+
     @contextmanager
     def locked_status(self):
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -168,17 +201,12 @@ class Controller:
             fcntl.flock(lock, fcntl.LOCK_EX)
             lock.seek(0, os.SEEK_END)
             try:
-                journal = json.loads(self.history.read_text())
+                events = self._read_events()
             except FileNotFoundError:
                 if lock.tell() or (self.root / "queue.sqlite").exists():
                     raise ValueError("Missing research journal, restore from backup")
                 self._commit([])
                 events = []
-            else:
-                events = journal.get("events") if isinstance(journal, dict) else None
-                if (not isinstance(events, list) or journal.get("version") != 1
-                        or journal.get("sha256") != _checksum(events)):
-                    raise ValueError("Invalid research journal, restore from backup")
             if not lock.tell():
                 lock.write("initialized")
                 lock.flush()
@@ -216,6 +244,10 @@ class Controller:
                 if state["experiments"][identity]["plan"] != plan:
                     raise ValueError("Frozen plan conflict for " + identity)
             else:
+                import research_iteration
+                research_iteration.protect_validation(state, plan)
+                if "iteration" in plan:
+                    research_iteration.freeze(state, plan)
                 state._append("queue", reason, experiment_id=identity, attempt_id=identity + ":1", plan=plan)
             return dict(state)
 
@@ -240,6 +272,8 @@ class Controller:
 
     def resume(self, reason):
         with self.locked_status() as state:
+            if state.get("schedule", {}).get("expired"):
+                raise ValueError("Campaign expired")
             if state["mode"] in {"paused", "stopped"}:
                 state._append("resume", reason, mode=state.previous)
             return dict(state)
@@ -257,16 +291,39 @@ class Controller:
             return dict(state)
 
     def execute(self, experiment_id, *, godot="godot", probe=None):
+        if self.status().get("simulation"):
+            raise ValueError("Execution unavailable in simulations")
         import research_execution
         return research_execution.execute(self, experiment_id, godot, probe)
 
+    def confirmation(self, path, *, approved_sha256):
+        import research_offline
+        return research_offline.confirmation(self, path, approved_sha256)
+
+    def import_evidence(self, experiment_id, path, *, approved_sha256):
+        import research_offline
+        return research_offline.ingest(self, experiment_id, path, approved_sha256)
+
+    def offline_evidence(self, experiment_id):
+        import research_offline
+        return research_offline.load(self, experiment_id)
+
     def report(self, experiment_id):
+        if result := self.offline_evidence(experiment_id):
+            return result[0]
         import research_execution
         return research_execution.report(self, experiment_id)
 
     def replay(self, experiment_id, game_id):
+        if result := self.offline_evidence(experiment_id):
+            trace, = [t for t in result[1] if t["game_id"] == game_id]
+            return trace
         import research_execution
         return research_execution.replay(self, experiment_id, game_id)
+
+    def iterate(self, review):
+        import research_iteration
+        return research_iteration.iterate(self, review)
 
     def rebuild(self):
         """Publish a disposable read-only snapshot for analysis."""
@@ -284,6 +341,35 @@ class Controller:
                 ))
             os.replace(snapshot, self.root / snapshot.name)
             return dict(state)
+
+    @classmethod
+    def new_simulation(cls, root):
+        controller = cls(root)
+        controller.root.mkdir(mode=0o700)
+        with controller.locked_status() as state:
+            state._append("simulation", "Synthetic fixtures only")
+        return controller
+
+    def schedule(self, now, *, simulation_start=None, conditions=None):
+        if simulation_start is None:
+            return {"status": "disabled"}
+        if not self.history.exists():
+            raise ValueError("Requires a fresh simulation directory")
+        from research_schedule import check
+        with self.locked_status() as state:
+            return check(state, now, simulation_start, conditions)
+
+    def delivery(self, report_id, *, success):
+        """Record a simulated receipt, without sending anything."""
+        with self.locked_status() as state:
+            if type(success) is not bool or not state.get("simulation"):
+                raise ValueError("Expected simulated receipt")
+            if report_id not in state["pending"]:
+                if any(e["action"] == "delivery" and e["report_id"] == report_id for e in state["events"]):
+                    return
+                raise ValueError("Unknown report")
+            if success or report_id not in state["delivery_failures"]:
+                state._append("delivery", "Simulated receipt", report_id=report_id, success=success)
 
     def dry_run(self, plan):
         identity = _validate_plan(plan)
@@ -309,12 +395,26 @@ def main():
             command.add_argument("--godot", default="godot")
         if action == "replay":
             command.add_argument("game_id")
+    command = commands.add_parser("confirmation")
+    command.add_argument("receipt", type=Path)
+    command.add_argument("--approved-sha256", required=True)
+    command = commands.add_parser("import-evidence")
+    command.add_argument("experiment_id")
+    command.add_argument("bundle", type=Path)
+    command.add_argument("--approved-sha256", required=True)
+    commands.add_parser("iterate").add_argument("review", type=Path)
     args = parser.parse_args()
     controller = Controller(args.root)
     try:
         if args.action in ("dry-run", "queue"):
             plan = json.loads(args.plan.read_text())
             result = controller.dry_run(plan) if args.action == "dry-run" else controller.queue(plan, args.reason)
+        elif args.action == "confirmation":
+            result = controller.confirmation(args.receipt, approved_sha256=args.approved_sha256)
+        elif args.action == "import-evidence":
+            result = controller.import_evidence(args.experiment_id, args.bundle, approved_sha256=args.approved_sha256)
+        elif args.action == "iterate":
+            result = controller.iterate(json.loads(args.review.read_text()))
         elif args.action == "execute":
             result = controller.execute(args.experiment_id, godot=args.godot)
         elif args.action == "report":
