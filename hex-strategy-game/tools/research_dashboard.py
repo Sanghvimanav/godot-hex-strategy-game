@@ -1,0 +1,246 @@
+"""Inspect local Arena evidence without changing controller state."""
+import argparse
+from contextlib import closing
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+
+from arena_dashboard import BAD_INPUT
+from research_controller import Controller
+from research_evidence import load_screen, verify_conduct
+from research_execution import OUTCOME, private_root
+from research_league import DOCS, leaderboard, summary
+from research_resources import budget_summary
+import weakness_report
+
+
+class Snapshot(Controller):
+    """Pin report and replay reads to the same immutable journal generation."""
+
+    def __init__(self, root):
+        super().__init__(root)
+        private_root(self)
+        if self.history.is_symlink():
+            raise ValueError("Unsafe journal")
+        self.state = self.read_snapshot()
+
+    def status(self):
+        return self.state
+
+    def indexed_events(self):
+        path = self.root / "queue.sqlite"
+        events = self.state["events"]
+        if path.is_symlink():
+            return "unavailable", events
+        if not path.exists():
+            return "missing", events
+        try:
+            with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+                db.execute("PRAGMA trusted_schema=OFF")
+                rows = db.execute("SELECT event FROM events ORDER BY sequence")
+                indexed = [json.loads(row[0]) for row in rows]
+                if indexed == events:
+                    return "fresh", indexed
+                return "stale", events
+        except BAD_INPUT + (sqlite3.Error,):
+            return "unavailable", events
+
+
+def screen_run(folder):
+    paths = [folder / name for name in ("manifest.json", "traces.jsonl", "plan.json")]
+    paths.append(folder.parent / "records" / (folder.name + ".json"))
+    if (folder.is_symlink() or any(path.resolve() != folder.parent.resolve() / path.relative_to(folder.parent)
+                                   for path in paths)):
+        raise ValueError("Unsafe screen")
+    record, manifest, traces = load_screen(folder)
+    if record["experiment_id"] != folder.name or record["status"] != "completed":
+        raise ValueError("Mismatched record")
+    return dict(record=record, games=manifest["games"]), traces
+
+
+def game_summary(game):
+    return dict(id=game["game_id"], family=game["base_scenario_id"], side=game["challenger_group"],
+                result=OUTCOME[game["winner_agent"]], turns=game["turns_played"],
+                reason=game["termination_reason"])
+
+
+def experiment(run):
+    record, games = run["record"], run["games"]
+    frozen = record["frozen_conditions"]
+    profiles = [json.loads(frozen[k]["configuration"])["name"] for k in ("challenger", "handwritten_evaluator")]
+    if not all(re.fullmatch("[a-zA-Z0-9_-]+", p) for p in profiles):
+        raise ValueError("Unsupported profile")
+    return dict(id=record["experiment_id"], status=record["status"], candidate=profiles[0],
+                opponent=profiles[1], stats=summary(games), games=[game_summary(g) for g in games],
+                at=record["measurements"][0]["recorded_at"] if record["measurements"] else None)
+
+
+class Dashboard:
+    def __init__(self, root=None, screens=(), roster=None, pairs=()):
+        if root and screens:
+            raise ValueError("Select one evidence pool")
+        self.root = root
+        self.pairs = list(pairs)
+        self.screens = {p.name: p for p in screens}
+        self.roster = roster if roster is not None else json.loads((DOCS / "research-league.json").read_text())
+
+    def summary(self):
+        data = dict(mode="unavailable", index="unavailable", resources=None, experiments=[],
+                    league=None, weaknesses=None, pool="development" if self.root else "validation")
+        runs = []
+        if self.root:
+            try:
+                controller = Snapshot(self.root)
+                index, events = controller.indexed_events()
+                data.update(mode=controller.status()["mode"], index=index,
+                            resources=budget_summary(events, datetime.now(timezone.utc)))
+                items = controller.status()["experiments"]
+            except BAD_INPUT:
+                return data
+        else:
+            items = self.screens
+        for exp, item in items.items():
+            row = dict(id=exp if re.fullmatch("exp-[a-z0-9-]+", exp) else "Unknown", status="unavailable")
+            data["experiments"].append(row)
+            try:
+                if self.root:
+                    attempt = item["attempt_id"]
+                    row.update(limit=item["plan"]["budget"]["games"])
+                    if not any(e.get("attempt") == attempt for e in events):
+                        row.update(status="planned")
+                        continue
+                    run = controller.report(exp)
+                    for game in run["games"]:
+                        trace = controller.replay(exp, game["game_id"])
+                        verify_conduct(run["record"], game, trace, *trace["history"])
+                else:
+                    run, _ = screen_run(item)
+                row.update(experiment(run))
+                if row["status"] == "completed":
+                    runs.append(run)
+            except BAD_INPUT:
+                continue
+        try:
+            board = leaderboard(self.roster, runs)
+            for row in board["leaderboard"]:
+                del row["categories"]  # The viewer uses per-opponent splits only.
+            data["league"] = {key: board[key] for key in ("leaderboard", "experiments", "comparisons")}
+            data["league"]["reference"] = self.roster["opponents"]["strongest_research"][0]["name"]
+        except BAD_INPUT:
+            pass
+        if self.pairs:
+            try:
+                verified = {r["record"]["experiment_id"] for r in runs}
+                if any(exp not in verified for pair in self.pairs for exp in pair):
+                    raise ValueError("Missing pair")
+                if self.root:
+                    data["weaknesses"] = weakness_report.report(self.pairs, controller)
+                else:
+                    paths = [(self.screens[a], self.screens[b]) for a, b in self.pairs]
+                    data["weaknesses"] = weakness_report.report(paths)
+                data["arms"] = self.pairs[0]
+            except BAD_INPUT + (ArithmeticError,):
+                data["weaknesses"] = "unavailable"
+        return data
+
+    def replay(self, exp, game_id):
+        if self.root:
+            controller = Snapshot(self.root)
+            trace = controller.replay(exp, game_id)
+            run = controller.report(exp)
+            game, = [g for g in run["games"] if g["game_id"] == game_id]
+            verify_conduct(run["record"], game, trace, *trace["history"])
+        else:
+            _, traces = screen_run(self.screens[exp])
+            trace, = [t for t in traces if t["game_id"] == game_id]
+        frames = []
+        for turn in trace["history"]:
+            state = turn.get("state_before", {})
+            units = [dict(side=g["name"], name=Path(u["def_path"]).stem, cell=u["cell"],
+                          id=u["unit_id"], hp=u["health"])
+                     for g in state.get("groups", []) for u in g["units"] if u["health"] > 0]
+            orders = [dict(side=s, id=a["unit_id"], action=a["action_key"], target=a["end_point"])
+                      for s in ("terran", "zerg") for a in turn[s + "_actions"]]
+            frames.append(dict(units=units, orders=orders, commands=state.get("command_hexes", {}),
+                               radius=state.get("arena_metadata", {}).get("hex_radius")))
+        return frames
+
+
+FILES = {"": ("research_dashboard.html", "text/html"),
+         "dashboard.js": ("research_dashboard.js", "text/javascript"),
+         "dashboard.css": ("research_dashboard.css", "text/css"),
+         "arena.css": ("arena_dashboard.css", "text/css")}
+
+
+class Viewer(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass  # No private URLs in logs.
+
+    def do_GET(self):
+        host = "127.0.0.1:" + str(self.server.server_port)
+        if (self.headers.get("Host") != host or self.headers.get("Origin", "http://" + host) != "http://" + host
+                or self.headers.get("Sec-Fetch-Site") == "cross-site"):
+            return self.send_error(403)
+        if not self.path.startswith(self.server.prefix):
+            return self.send_error(404)
+        key = self.path[len(self.server.prefix):]
+        try:
+            if key in FILES:
+                name, kind = FILES[key]
+                body = Path(__file__).with_name(name).read_bytes()
+            else:
+                kind = "application/json"
+                replay = re.fullmatch("replay/(exp-[a-z0-9-]+)/([a-z0-9_-]+)", key)
+                if replay:
+                    data = self.server.dashboard.replay(*replay.groups())
+                elif key == "summary.json":
+                    data = self.server.dashboard.summary()
+                else:
+                    return self.send_error(404)
+                body = json.dumps(data, allow_nan=False).encode()
+        except BAD_INPUT:
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def viewer(dashboard, port=0):
+    server = ThreadingHTTPServer(("127.0.0.1", port), Viewer)
+    server.prefix = "/" + secrets.token_urlsafe(24) + "/"
+    server.dashboard = dashboard
+    return server
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--root", type=Path)
+    source.add_argument("--screen", type=Path, action="append", default=[])
+    source.add_argument("--t20", type=Path)
+    parser.add_argument("--roster", type=Path, default=DOCS / "research-league.json")
+    parser.add_argument("--pair", nargs=2, action="append", default=[], metavar=("CONTROL", "TRIAL"))
+    parser.add_argument("--port", type=int, default=0)
+    args = parser.parse_args()
+    if args.t20:
+        for name in ("balanced", "predictive", "retreat", "rush"):
+            pair = [f"exp-t20-{name}-{arm}" for arm in ("control", "selective")]
+            args.pair.append(pair)
+            args.screen.extend(args.t20 / exp for exp in pair)
+    app = Dashboard(args.root, args.screen, json.loads(args.roster.read_text()), args.pair)
+    with viewer(app, args.port) as server:
+        print(f"http://127.0.0.1:{server.server_port}{server.prefix}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass

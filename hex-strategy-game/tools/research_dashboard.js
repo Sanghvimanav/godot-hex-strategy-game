@@ -1,0 +1,233 @@
+'use strict';
+const $ = s => document.querySelector(s);
+const main = $('main');
+const title = s => s ? s[0].toUpperCase() + s.slice(1).replaceAll('_',' ') : '—';
+const pct = x => x == null ? '—' : (100*x).toFixed(1)+'%';
+const delta = x => x == null ? '—' : `<b class="${x<0?'Loss':'Win'}">${x>0?'+':''}${x.toFixed(1)} pp</b>`;
+const interval = s => s.elo_interval95 ? s.elo_interval95.map(Math.round).join(' to ') : '—';
+const outcome = s => `${s.wins} / ${s.draws} / ${s.losses}`;
+const versus = r => title(r.candidate)+' vs '+title(r.opponent);
+const link = (r,g='',turn=1,label='Replay') => `<a href="#arena/${r}/${g}/${turn}">${label}</a>`;
+const metric = (name,value) => `<div>${name}<b>${value}</b></div>`;
+const panel = (name,body) => `<article><h2>${name}</h2>${body}</article>`;
+const note = text => `<p>${text}</p>`;
+const empty = note('No verified games available.');
+const table = (headers,rows) => rows.length ? `<div class="scroll" tabindex="0"><table>
+  <thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead>
+  <tbody>${rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : empty;
+const options = (items,selected) => items.map(([id,label]) =>
+  `<option value="${id}" ${id===selected?'selected':''}>${label}</option>`).join('');
+let data, rows, done, board, weak, version=0;
+
+function overview(){
+  if(data.pool==='development' && data.mode==='unavailable') return note('Controller unavailable. Check the private root and journal.');
+  const games = done.flatMap(r=>r.games);
+  const pending = rows.filter(r=>['planned','in_progress'].includes(r.status));
+  const overall = weak?.overall;
+  const labels = data.arms?.map(id=>title(done.find(r=>r.id===id)?.candidate));
+  const leader = board?.leaderboard[0];
+  const head = `<section>${metric('Completed',done.length)}${metric('Verified games',games.length)}
+    ${metric('Pending',data.pool==='validation'?'—':pending.length)}
+    ${metric('New losses',overall?weak.new_losses.length:'—')}</section>`;
+  const coverage = panel('Research league',
+    note(leader?.research_score!=null ? `Highest score · ${variant(leader.id)} (${pct(leader.research_score)})` :
+      'No weighted leader. Complete coverage is required.')+
+    note(`Strongest research slot · ${title(board?.reference)} (provisional)`)+
+    '<a href="#league">Inspect opponents →</a>');
+  const comparisons = overall ? panel('Match scores by opponent',
+    `<p><i></i> ${labels?.[0]||"Control"}　<i class="trial"></i> Trial · ${labels?.[1]||"—"}　<span>Δ in pp</span></p>`+
+    Object.entries({...weak.opponent,overall}).map(([name,s])=>
+      `<div class="comparison"><strong>${title(name)}</strong><div>${[s.control,s.trial].map((arm,i)=>
+      `<div class="track"><progress aria-label="${name} ${i?'trial':'control'}" class="${i?'trial':''}" value="${arm.score??0}" max="1"></progress>${pct(arm.score)}</div>`).join('')}</div>${delta(s.delta_pp)}</div>`).join('')+
+    note(`Resolved games only. Counting caps as losses gives ${pct(overall.control.caps_as_losses)} for control and ${pct(overall.trial.caps_as_losses)} for trial.`)) :
+    panel('Experiment activity',work(rows.slice(-6)));
+  return head+`<div class="split"><div>${comparisons}</div><div>`+coverage+
+    panel('Loss review',overall ?
+      note(weak.ranking.length ? `${title(weak.ranking[0].hypothesis)} leads with ${weak.ranking[0].frequency} affected matchups.` : 'No ranked hypotheses.')+
+      '<a href="#weaknesses">Review regressions →</a>' : weaknessEmpty())+
+    panel('Independent human results',note('No independent human evidence. Arena results cannot establish human parity.'))+
+    '</div></div>'+historyTable(done);
+}
+
+function work(items){
+  return table(['Experiment','Status','Verified games','Limit'],items.map(r=>[
+    r.games?.length ? link(r.id,'',1,r.id) : r.id,title(r.status),r.games?.length??'—',r.limit??'—']));
+}
+
+function historyTable(items){
+  return panel('Results over time',note('In measurement order. Opponents and work limits may differ. Elo ranges reflect uncertainty across openings.')+
+    table(['Measured · UTC','Challenger vs opponent','Score','W / D / L','Caps','Caps as losses','Elo Δ','95% range'],
+      items.map(r=>[new Date(r.at).toISOString().slice(5,19).replace('T',' '),link(r.id,'',1,versus(r)),
+      pct(r.stats.match_score),outcome(r.stats),r.stats.unresolved,pct(r.stats.caps_as_losses),
+      r.stats.elo_difference==null?'—':Math.round(r.stats.elo_difference),interval(r.stats)])));
+}
+
+function experiments(){
+  return panel('Experiment register',work(rows))+historyTable(done);
+}
+
+function variant(id){
+  const r=done.find(r=>board.experiments[r.id]?.candidate===id);
+  return title(r?.candidate)+' · '+id.slice(0,6);
+}
+
+function league(){
+  if(!board) return note('League unavailable. Check that completed reports match the roster revision and opponents.');
+  if(!board.leaderboard.length) return empty;
+  return note('Weighted research scores require resolved results in every opponent, faction and map cell. Champion qualification remains unassessed.')+
+    board.leaderboard.map(r=>panel(variant(r.id),note(`Weighted score ${pct(r.research_score)} · Elo 95% range ${interval(r)} · ${r.missing_cells.length} missing cells · ${r.unresolved_cells.length} unresolved cells`)+
+      table(['Opponent','Games','Score','W / D / L','Caps','Terran','Zerg','Elo 95% range'],Object.entries(r.opponents).map(([name,s])=>[
+        title(name),s.games,pct(s.match_score),outcome(s),s.unresolved,pct(s.factions.terran.match_score),pct(s.factions.zerg.match_score),interval(s)]))+
+      Object.entries(r.opponents).filter(([,s])=>s.games).map(([name,s])=>`<details><summary>${title(name)} by map</summary>`+
+        table(['Map','Score','Caps as losses','Games'],Object.entries(s.families).map(([family,m])=>[title(family),pct(m.match_score),pct(m.caps_as_losses),m.games]))+'</details>').join(''))).join('')+
+    board.comparisons.map(c=>panel(variant(c.right)+' minus '+variant(c.left),
+      note(`${c.equal_work_limits?'Equal':'Unequal'} work limits · ${c.openings} matched openings · ${c.unmatched_pairs} unmatched pairs`)+
+      table(['Opponent','Matched change','Caps as losses','Unmatched resolved seats'],Object.entries(c.opponents).map(([k,v])=>
+      [title(k),delta(v.match_score_delta==null?null:v.match_score_delta*100),delta(v.caps_as_losses_delta*100),v.unmatched_resolved_seats])))).join('');
+}
+
+function weaknessEmpty(){
+  return note(weak==='unavailable'?'Matched evidence unavailable. Check pair identities, artifacts and opening compatibility.':
+    'No weakness report. Select matched control and trial Experiments with --pair.');
+}
+
+function weaknesses(){
+  if(!weak?.overall) return weaknessEmpty();
+  const split = key => panel(title(key)+' results',table([title(key),'Control','Trial','Change','Review'],
+    Object.entries(weak[key]).map(([k,v])=>[title(k),pct(v.control.score),pct(v.trial.score),delta(v.delta_pp),v.investigate?'Investigate':'—'])));
+  return panel('Ranked hypotheses',note('A divergence is a review point. It does not prove a cause.')+
+    (weak.ranking.length ? table(['Hypothesis','Frequency','Openings','Lost points','Opponents'],weak.ranking.map(r=>
+      [title(r.hypothesis),r.frequency,r.distinct_openings,r.lost_points,r.opponents])):note('No ranked hypotheses.'))+
+    note('Blocking findings · '+(weak.blocks.map(title).join(', ')||'None recorded')))+
+    panel('New losses',weak.new_losses.length ? table(['Opponent','Map','Side','Termination','First difference','Replay'],
+      weak.new_losses.map(r=>[title(r.opponent),title(r.family),title(r.faction),title(r.termination),'Turn '+r.first_difference.turn,
+        link(...r.control,r.first_difference.turn,'Control')+' · '+link(...r.trial,r.first_difference.turn,'Trial')])):note('No new losses.'))+
+    split('faction')+split('family')+panel('Decision latency',table(['Arm','Decisions','95th percentile','Budget misses'],
+      Object.entries(weak.measures).map(([name,m])=>[title(name),m.decisions,m.p95_ms+' ms',m.target_misses])));
+}
+
+function resources(){
+  const r=data.resources;
+  if(!r) return note('Resource use and remaining limits unavailable. Select a valid private controller root for daily accounting.');
+  return panel('Daily limits · '+r.day+' Pacific',table(['Resource','Used','Reserved','Remaining'],
+    [['games','Games'],['seconds','Compute seconds'],['incremental_usd','Incremental USD']].map(([k,name])=>[name,r[k].used,r[k].reserved,r[k].remaining]))+
+    note('The ledger includes outstanding reservations. Remaining capacity does not authorize dispatch.'))+
+    panel('Controller',note(`Mode · ${title(data.mode)}　 SQLite index · ${title(data.index)}`));
+}
+
+function battlefield(frame){
+  if(!frame.units.length || !frame.radius) return note('No board snapshot recorded for this turn.');
+  const point = ([q,r]) => [Math.sqrt(3)*(q+r/2),1.5*r];
+  const hex = Array.from({length:6},(_,i)=>[Math.sin(i*Math.PI/3),Math.cos(i*Math.PI/3)]).join(' ');
+  let cells='';
+  const n=frame.radius;
+  if(!Number.isInteger(n)||n<1||n>32) return note('Unsupported board dimensions.');
+  for(let q=-n;q<=n;q++) for(let r=-n;r<=n;r++){
+    if(Math.abs(q+r)>n) continue;
+    const [x,y]=point([q,r]);
+    const side=Object.keys(frame.commands).find(k=>String(frame.commands[k])===String([q,r]));
+    cells+=`<polygon class="${side||''}" points="${hex}" transform="translate(${x} ${y})"/>`;
+  }
+  const markers=frame.units.map(u=>{
+    const [x,y]=point(u.cell);
+    return `<g class="${u.side}" transform="translate(${x} ${y})"><title>${title(u.name)} · ${u.hp} HP</title><circle r=".68"/><text y=".19">${u.id}</text></g>`;
+  }).join('');
+  const width=Math.sqrt(3)*(n+.65),height=1.5*n+1.2;
+  return `<svg role="img" aria-label="Positions before orders" viewBox="${-width} ${-height} ${2*width} ${2*height}">${cells}${markers}</svg>`+
+    note('Terran in blue · Zerg in red. Outlines mark command hexes.');
+}
+
+async function play(r,g,turn){
+  const stamp=version;
+  const player=$('#player');
+  try{
+    const response=await fetch(`replay/${r.id}/${g.id}`);
+    if(!response.ok) throw Error();
+    const frames=clean(await response.json());
+    if(stamp!==version) return;
+    function draw(i){
+      const f=frames[i-1];
+      $('#number').textContent='Turn '+i+' of '+frames.length;
+      $('#turn').value=i;
+      $('#prev').disabled=i===1;
+      $('#next').disabled=i===frames.length;
+      $('#board').innerHTML=battlefield(f);
+      $('#orders').innerHTML=table(['Unit','Order','Target'],f.orders.map(a=>{
+        const unit=f.units.find(u=>u.side===a.side&&u.id===a.id);
+        return [`<b class="${a.side}">${title(a.side)} ${a.id}</b><br>${title(unit?.name)}`,title(a.action),a.target.join(', ')];
+      }));
+    }
+    player.innerHTML=`<div class="bar"><button id="prev">Previous</button><b id="number" aria-live="polite"></b><button id="next">Next</button></div>
+      <input id="turn" type="range" aria-label="Turn" min="1" max="${frames.length}">
+      <div class="split"><div id="board"></div><div id="orders"></div></div>`;
+    $('#turn').oninput=e=>draw(Number(e.target.value));
+    $('#prev').onclick=()=>draw(Number($('#turn').value)-1);
+    $('#next').onclick=()=>draw(Number($('#turn').value)+1);
+    draw(Math.max(1,Math.min(frames.length,Number.parseInt(turn)||1)));
+  }catch{
+    player.textContent='Replay unavailable. Check the local evidence and refresh.';
+  }
+}
+
+function arena(exp,id,turn){
+  const active=rows.filter(r=>r.status==='in_progress');
+  const list=[...active,...rows.filter(r=>r.status==='invalidated'),...done].filter(r=>r.games?.length);
+  const status=data.pool==='validation'?'Archived validation games. Live controller unavailable.':
+    `Controller ${data.mode} · ${active.length} in progress. Refresh to check for new receipts.`;
+  if(!list.length) return note(status)+work(rows);
+  const r=list.find(r=>r.id===exp)||list[0];
+  const g=r.games.find(g=>g.id===id)||r.games[0];
+  if((exp&&exp!==r.id)||(id&&id!==g.id)) return note('Selected replay unavailable.')+'<a href="#arena">Browse available games</a>';
+  setTimeout(()=>{
+    if(!$('#player')) return;
+    $('#experiment').onchange=e=>location.hash='arena/'+e.target.value;
+    $('#game').onchange=e=>location.hash='arena/'+r.id+'/'+e.target.value;
+    play(r,g,turn);
+  },0);
+  return note(status)+`<div class="filters"><label>Experiment<select id="experiment">${options(list.map((a,i)=>[a.id,(i+1)+'. '+versus(a)]),r.id)}</select></label>
+    <label>Game<select id="game">${options(r.games.map((a,i)=>[a.id,`${i+1}. ${title(a.family)} · ${title(a.side)} · ${title(a.result)}`]),g.id)}</select></label></div>`+
+    panel(`${title(g.result)} · ${title(g.reason)}`,note(r.id+' · '+g.id)+ '<div id="player">Loading replay…</div>');
+}
+
+function render(){
+  if(!data) return;
+  version++;
+  const [view,...args]=location.hash.slice(1).split('/');
+  const views={overview,arena,experiments,league,weaknesses,resources};
+  const page=Object.hasOwn(views,view)?view:'overview';
+  const nav=$('nav a[href="#'+page+'"]');
+  document.querySelectorAll('nav a').forEach(a=>a.removeAttribute('aria-current'));
+  nav.setAttribute('aria-current','page');
+  const unavailable=rows.filter(r=>r.status==='unavailable').length;
+  main.innerHTML=`<h1>${nav.textContent}</h1>`+
+    (unavailable?note(`${unavailable} unavailable. Check missing or invalid artifacts in Experiments.`):'')+views[page](...args);
+}
+
+function clean(value){
+  if(typeof value==='string') return value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+  if(Array.isArray(value)) return value.map(clean);
+  if(value && typeof value==='object') return Object.fromEntries(Object.entries(value).map(([k,v])=>[clean(k),clean(v)]));
+  return value;
+}
+
+async function refresh(){
+  $('#refresh').disabled=true;
+  $('#source').textContent='Checking local evidence…';
+  try{
+    const response=await fetch('summary.json');
+    if(!response.ok) throw Error();
+    data=clean(await response.json());
+    rows=data.experiments;
+    done=rows.filter(r=>r.status==='completed').sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+    board=data.league;
+    weak=data.weaknesses;
+    const state=data.pool==='validation'?'Validation archive':`Controller ${data.mode} · Index ${data.index}`;
+    $('#source').textContent=`${state}　/　Read only　/　Checked ${new Date().toLocaleTimeString()}`;
+    render();
+  }catch{
+    $('#source').textContent=data?'Stale view. Refresh failed.':'Evidence unavailable. Check the local server.';
+  }finally{ $('#refresh').disabled=false; }
+}
+window.onhashchange=()=>{ render(); window.scrollTo(0,0); };
+$('#refresh').onclick=refresh;
+refresh();
