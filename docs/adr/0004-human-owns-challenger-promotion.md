@@ -1,0 +1,3 @@
+# Keep Challenger promotion as a human decision
+
+The Experiment agent may plan, run, analyze, and finalize evidence-driven Experiment chains, including determining that an Experiment’s decision question is answered. When it finds promotion-eligible evidence, it proactively opens a dedicated promotion review request containing the completed Experiment record and Evidence manifest. It may identify promotion-eligible evidence, but cannot make a Challenger AI the default opponent. A human reviews that request and makes the Promotion decision. This keeps the agentic evidence loop autonomous while reserving a consequential product change for explicit human judgment.
