@@ -6,6 +6,7 @@ import random
 from types import MappingProxyType
 
 import experiment_records as records
+from handwritten_arena import FLAGS, identity
 
 VERSION = "full-game-v1"
 SNAPSHOT = MappingProxyType({"benchmark": "decisive_full_game", "purpose": "confirmation",
@@ -29,14 +30,64 @@ def _finite(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def preflight(record, registry, *, approved_version=None):
+def _check_protocol(record):
+    frozen = record["frozen_conditions"]
+    plan = frozen["plan"]
+    _require(set(frozen) == {"plan", "code_revision", "rules_version", "fixture_or_seed_source",
+                             "challenger", "handwritten_evaluator", "execution"}
+             and set(frozen["execution"]) <= {"runner_type", "worker_count", "hardware", "timing",
+                                               "decision_time_budget_ms", "cpu_model", "godot_version"}
+             and set(plan) == {"experiment_id", "hypothesis", "benchmark", "comparison",
+                               "champion", "challenger", "seeds", "repeats", "game_cap",
+                               "seconds_cap", "incremental_usd"}
+             and plan["experiment_id"] == record["experiment_id"]
+             and plan["benchmark"] == SNAPSHOT["benchmark"],
+             "expected decisive full-game benchmark and matching experiment")
+    revision = frozen["rules_version"]
+    _require(records.COMMIT_SHA_PATTERN.fullmatch(revision)
+             and frozen["code_revision"] == "git:" + revision,
+             "incompatible rules or code revision")
+    champion = dict(name="balanced", own=4, replies=4)
+    _require(plan["champion"] == champion and frozen["handwritten_evaluator"] == identity(champion)
+             and frozen["execution"]["decision_time_budget_ms"] == 5000,
+             "expected incumbent Balanced and current decision budget")
+    candidate = plan["challenger"]
+    policy = frozen["challenger"]
+    flags = candidate.get("flags", {})
+    _require(set(candidate) <= {"name", "own", "replies", "flags"}
+             and candidate["name"] != champion["name"]
+             and all(type(candidate[k]) is int and 1 <= candidate[k] <= 8 for k in ("own", "replies"))
+             and isinstance(flags, dict) and set(flags) <= FLAGS
+             and all(type(v) is bool for v in flags.values())
+             and policy["identifier"] == candidate["name"]
+             and policy["configuration"] == json.dumps(candidate, sort_keys=True),
+             "incompatible challenger settings")
+    if plan["comparison"] == "evaluator_only":
+        _require(candidate["own"] == candidate["replies"] == 4 and not any(flags.values())
+                 and policy["kind"] != "handwritten" and policy["model_or_checkpoint"] != "not_applicable",
+                 "evaluator comparison requires a distinct evaluator at the same search budget")
+    else:
+        _require(plan["comparison"] == "search" and policy == identity(candidate)
+                 and (candidate["own"] != 4 or candidate["replies"] != 4 or any(flags.values())),
+                 "expected distinct handwritten search settings")
+
+
+def preflight(record, registry, *, approved_version=None, approved_conditions_sha256=None):
     """Check a frozen Experiment before confirmation. Any exception must stop dispatch."""
     _require(approved_version == VERSION, "owner approval of this evaluation version required")
+    digest = conditions_digest(record)
+    _require(approved_conditions_sha256 == digest, "owner approval of these frozen conditions required")
     records.check_pools(record, registry, "confirmation")
     stamp = record["promotion_gate"]
     _require(stamp == {"gate_version": VERSION, "snapshot": SNAPSHOT, "state": "not_assessed"}
              and record["status"] == "planned" and "backfill" not in record,
              "expected frozen full-game plan and approved snapshot")
+    pipeline = record["pipeline"]
+    _require(not any(record[k] for k in ("raw_evidence", "measurements", "amendments"))
+             and record["evidence_quality"] == "not_yet_measured"
+             and not pipeline["cycles"] and set(pipeline) == {"started_at", "cycles", "training_source_ids"},
+             "require a clean unmeasured plan")
+    _check_protocol(record)
     frozen = record["frozen_conditions"]
     source = frozen["fixture_or_seed_source"]
     _require(record["pipeline"]["training_source_ids"] is not None
@@ -58,15 +109,7 @@ def preflight(record, registry, *, approved_version=None):
              and _finite(plan["seconds_cap"]) and plan["seconds_cap"] > 0
              and _finite(plan["incremental_usd"]) and plan["incremental_usd"] == 0,
              "require frozen paired sample and resource caps")
-    _require(frozen["code_revision"].startswith("git:")
-             and records.COMMIT_SHA_PATTERN.fullmatch(frozen["code_revision"][4:])
-             and plan["champion"]["name"] != plan["challenger"]["name"]
-             and all(frozen[field]["identifier"] == plan[role]["name"]
-                     and json.loads(frozen[field]["configuration"]) == plan[role]
-                     for field, role in (("handwritten_evaluator", "champion"),
-                                         ("challenger", "challenger"))),
-             "missing revision or incompatible policy identities")
-    return conditions_digest(record)
+    return digest
 
 
 def _groups(record, games, digest):
@@ -88,15 +131,17 @@ def _groups(record, games, digest):
     return groups
 
 
-def review(record, registry, games, safeguards, *, approved_version=None):
+def review(record, registry, games, safeguards, *, approved_version=None, approved_conditions_sha256=None):
     report = {"gate_version": VERSION, "verdict": "blocked", "reasons": [],
               "metrics": {}, "investigations": []}
     try:
         if record["promotion_gate"]["gate_version"] != VERSION:
             report.update(verdict="diagnostic_only", reasons=["requires full-game evidence"])
             return report
-        digest = preflight(record, registry, approved_version=approved_version)
+        digest = preflight(record, registry, approved_version=approved_version,
+                           approved_conditions_sha256=approved_conditions_sha256)
         groups = _groups(record, games, digest)
+        _require(safeguards.get("conditions_sha256") == digest, "safeguards belong to another freeze")
         failures = _check_safeguards(report, record, games, safeguards)
         _evaluate(report, record, groups, games)
         if failures:

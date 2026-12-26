@@ -32,17 +32,21 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(result["verdict"], "blocked")
             self.assertIn("owner", str(result["reasons"]))
         for rows in [games[:-1], []]:
-            result = gate.review(record, registry, rows, checks, approved_version=gate.VERSION)
+            result = gate.review(record, registry, rows, checks, approved_version=gate.VERSION,
+                                 approved_conditions_sha256=checks["conditions_sha256"])
             self.assertEqual(result["verdict"], "inconclusive")
         self.assertEqual(assess(record, registry, games, checks)["verdict"], "pass")
 
 
-def assess(*args):
-    return gate.review(*args, approved_version=gate.VERSION)
+def assess(record, registry, games, checks):
+    return gate.review(record, registry, games, checks, approved_version=gate.VERSION,
+                       approved_conditions_sha256=checks.get("conditions_sha256"))
 
 
 def sample(outcomes=("win", "win"), openings=4):
     plan = json.loads((ROOT / "docs/ai/t06-plan.json").read_text())
+    plan["benchmark"] = gate.SNAPSHOT["benchmark"]
+    plan["comparison"] = "search"
     record = handwritten_arena.freeze(plan, "a" * 40)
     seeds = list(range(900000, 900000 + openings))
     plan.update(seeds=seeds, repeats=len(outcomes) // 2, game_cap=len(outcomes) * openings)
@@ -54,13 +58,70 @@ def sample(outcomes=("win", "win"), openings=4):
     games = [dict(seed=seed, repeat=i // 2, faction=("terran", "zerg")[i % 2],
                   conditions_sha256=digest, outcome=result, max_decision_ms=125)
              for seed in seeds for i, result in enumerate(outcomes)]
-    checks = dict(unfamiliar_improvement=True, no_critical_failures=True,
+    checks = dict(conditions_sha256=digest, unfamiliar_improvement=True, no_critical_failures=True,
                   no_major_league_weakness=True, fair_information=True, legal_play=True,
                   family_deltas={"rush": 0.0}, material_faction_regressions={"terran": False, "zerg": False})
     return record, registry, games, checks
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_approval_pins_the_exact_experiment_and_resource_plan(self):
+        record, registry, games, checks = sample()
+        self.assertEqual(gate.review(record, registry, games, checks,
+                                     approved_version=gate.VERSION)["verdict"], "blocked")
+        record["frozen_conditions"]["plan"]["seconds_cap"] += 1
+        with self.assertRaisesRegex(ValueError, "approval"):
+            gate.preflight(record, registry, approved_version=gate.VERSION,
+                           approved_conditions_sha256=checks["conditions_sha256"])
+
+    def test_even_rehashed_incompatible_plans_are_blocked_before_dispatch(self):
+        for key, value in [
+            ("benchmark", "micro"), ("map_profile", "compact_v1"), ("preset", "micro"),
+            ("champion", dict(name="other", own=4, replies=4)),
+            ("champion", dict(name="balanced", own=2, replies=2)),
+            ("experiment_id", "exp-other"), ("rules_version", "b" * 40),
+            ("decision_time_budget_ms", 5001), ("comparison", "evaluator_only"),
+            ("evidence_quality", "recorded_summary"), ("ended_at", "2099-01-01T00:00:00Z"),
+        ]:
+            with self.subTest(key=key):
+                record, registry, *_ = sample()
+                frozen = record["frozen_conditions"]
+                plan = frozen["plan"]
+                target = {"rules_version": frozen, "preset": frozen["execution"], "decision_time_budget_ms": frozen["execution"],
+                          "evidence_quality": record, "ended_at": record["pipeline"]}.get(key, plan)
+                target[key] = value
+                frozen["handwritten_evaluator"] = handwritten_arena.identity(plan["champion"])
+                with self.assertRaises(ValueError):
+                    gate.preflight(record, registry, approved_version=gate.VERSION,
+                                   approved_conditions_sha256=gate.conditions_digest(record))
+
+    def test_audit_must_belong_to_this_run_even_when_games_match(self):
+        record, registry, games, checks = sample()
+        digest = checks["conditions_sha256"]
+        checks["conditions_sha256"] = "b" * 64
+        result = gate.review(record, registry, games, checks, approved_version=gate.VERSION,
+                             approved_conditions_sha256=digest)
+        self.assertEqual(result["verdict"], "blocked")
+
+    def test_evaluator_only_accepts_equal_search_and_blocks_wider_search(self):
+        record, registry, *_ = sample()
+        frozen = record["frozen_conditions"]
+        plan = frozen["plan"]
+        plan["comparison"] = "evaluator_only"
+        for width in (4, 5):
+            candidate = dict(name="model", own=width, replies=4)
+            plan["challenger"] = candidate
+            frozen["challenger"] = dict(handwritten_arena.identity(candidate), kind="neural",
+                                        model_or_checkpoint="synthetic-checkpoint")
+            digest = gate.conditions_digest(record)
+            if width == 4:
+                self.assertEqual(gate.preflight(record, registry, approved_version=gate.VERSION,
+                                                approved_conditions_sha256=digest), digest)
+            else:
+                with self.assertRaisesRegex(ValueError, "same search"):
+                    gate.preflight(record, registry, approved_version=gate.VERSION,
+                                   approved_conditions_sha256=digest)
+
     def test_contamination_drift_and_missing_provenance_block_review(self):
         record, registry, games, checks = sample()
         for bad in [{**registry, "retired": ["synthetic"]},
@@ -143,4 +204,5 @@ class EvidenceTests(unittest.TestCase):
         record, registry, *_ = sample()
         registry["datasets"][0]["trace_sha256"] = ["a" * 64, "A" * 64]
         with self.assertRaisesRegex(ValueError, "trace"):
-            gate.preflight(record, registry, approved_version=gate.VERSION)
+            gate.preflight(record, registry, approved_version=gate.VERSION,
+                           approved_conditions_sha256=gate.conditions_digest(record))
