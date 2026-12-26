@@ -27,7 +27,7 @@ Start the fixture with `controller.start(reason)`. Call
 synthetic completion, decision, wake or periodic tick. Both times must carry
 a UTC offset. Pass `research_resources.Conditions` for the synthetic machine
 state. Use the same start throughout. The first committed check freezes the
-seven-day deadline. Checks earlier than the last committed check fail closed.
+seven-day deadline. Until then, admission refuses reservations. Checks earlier than the last committed check fail closed.
 Check time is stored as `checked` in UTC. Journal `at` is the write timestamp.
 
 The controller serializes checks with reservations, worker settlement and

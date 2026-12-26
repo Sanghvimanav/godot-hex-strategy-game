@@ -81,8 +81,7 @@ today's trial games and reservations against targets of 40% weakness, 20%
 exploration, 20% validation, 10% exploit and 10% regression.
 
 The supervised runner supports only public development sets of at most 29
-openings per plan, sufficient here for smoke. Later stages require an
-independent trusted report/replay provider. Their tests use synthetic runs.
+openings per plan, sufficient here for smoke. Use the offline import below for larger samples. Its tests use synthetic runs.
 A local plan may declare additional nonsealed cases. Pool checks cover the
 built-in catalog and declared identities. They cannot certify external
 provenance. Verify the complete registry independently before any measurement.
@@ -129,6 +128,76 @@ Prioritize gains of five points. Ten or more requires independent openings
 at the next stage, including a second validation if necessary. Development
 gains become Promising. Independent gains with regression clearance become
 Validated and produce a local consolidated PR draft for owner review.
-Promotion-ready stays unavailable here. Only the independent
+Only the independent
 [full-game gate](full-game-gate.md) can establish eligibility. No command
 opens a PR, promotes a candidate, changes playable settings or launches work.
+
+## Closing a failed comparison
+
+After a failed or stopped execution settles, pass
+`{"trial":"exp-defense-trial","finalize_failed":true}` to `iterate`.
+At least one arm must have a failed accounting receipt and neither may have
+an open reservation. This records an inconclusive result and closes both
+arms, including an unplayed opponent. The link allows a new smoke plan.
+It cannot justify advancement or satisfy a new measured evidence requirement.
+Worker reconciliation remains mandatory for outstanding receipts.
+
+## Import reviewed measurements without executing
+
+Queue both plans before measurement. Reserve a separate control for each
+comparison. Keep pending validation cases out of all development plans.
+After independent verification, import one bundle per unused arm into a
+private controller directory outside Git. Review both digests independently.
+The controller cannot authenticate a reviewer or attest to how a bundle
+was produced. Never derive approval from the submitted file itself.
+
+```sh
+python3 "$tool" --root "$root" import-evidence exp-defense-baseline control.json --approved-sha256 "$control_digest"
+python3 "$tool" --root "$root" import-evidence exp-defense-trial trial.json --approved-sha256 "$trial_digest"
+python3 "$tool" --root "$root" iterate review.json
+python3 -m unittest ml.tests.test_research_offline
+```
+
+The approved SHA-256 covers the exact file bytes. Each JSON bundle contains
+
+* `plan_sha256` over the entire queued plan using UTF-8 Python
+  `json.dumps(plan, sort_keys=True, allow_nan=False)`
+* `registry` with the #111 supplemental datasets for the public development
+  or fresh validation openings, excluding built-in catalog entries
+* `started_at` with UTC offset and positive integer `elapsed_seconds`
+* `matches` in frozen seed order, Terran then Zerg, each with the Arena v4
+  single-game `manifest` and `trace` objects from the supervised protocol.
+
+Use the [synthetic bundle](../../ml/tests/test_research_offline.py) as a
+format example. The reviewer must check provenance, registry completeness,
+nonsealed status, prior freeze, timing, budget compliance and zero cost.
+The controller checks plan binding, registration, settings, outcomes,
+search totals, mirrored starts, conduct and reviewability. Report and replay
+reads recheck the archived digest. External measurements create no local
+worker, accounting receipt, completion event or authorization to dispatch.
+Store the private bundle under the same protection as replay evidence.
+
+## Record independent confirmation for owner review
+
+Only after a Validated decision and a separately authorized and verified
+[full-game pass](full-game-gate.md), an independent reviewer may prepare a
+compact JSON receipt with exactly these fields.
+
+* `gate_version` equal to `full-game-v1` and `verdict` equal to `pass`
+* `validation` equal to the immutable validation decision link
+* `candidate_sha256` over the decision's candidate using the plan encoding above
+* `conditions_sha256` from the independently approved confirmation freeze
+
+The reviewer verifies the candidate, gate eligibility, conditions digest and
+actual verdict against the private audit. Supply the approved receipt digest
+through a separate trusted channel. Never submit games, pool identifiers,
+logs or notes. The controller checks receipt integrity and candidate binding.
+It cannot independently authenticate the external audit.
+
+```sh
+python3 "$tool" --root "$root" confirmation receipt.json --approved-sha256 "$approved_receipt_digest"
+```
+
+This adds a single `qualification` event with maturity `Promotion-ready` for
+the owner alert. The original validation decision stays immutable. No sealed
+pool is read and no promotion, approval or playable change follows.

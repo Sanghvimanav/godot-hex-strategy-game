@@ -7,17 +7,16 @@ from datetime import datetime, timezone
 from math import sqrt
 from pathlib import Path
 
-import experiment_records
 import weakness_report
 from research_evidence import policy
 from research_resources import budget_summary
-from research_execution import ROOT, digest, encode
+from research_execution import ROOT, digest, encode, match
 
 STAGES = dict(smoke=(16, 32), development=(64, 128), screening=(256, 512), validation=(1000, 2000))
 TARGETS = dict(weakness=40, exploration=20, validation=20, exploit=10, regression=10)
 
 
-def validate(plan):
+def registry_for(plan):
     spec = plan["iteration"]
     stage = spec["stage"]
     low, high = STAGES[stage]
@@ -40,8 +39,13 @@ def validate(plan):
     if dataset and (stage == "validation" or not set(seeds) <= set(dataset["seeds"])):
         raise ValueError("Inspected or unregistered cases")
     extra = [] if dataset else [dict(source_id=source, pool=plan["pool"], seeds=seeds)]
-    experiment_records.check_pools(plan["record"], dict(datasets=extra),
-                                   "selection" if stage == "validation" else "diagnosis")
+    match(plan, registry=dict(datasets=extra))
+    return dict(datasets=extra)
+
+
+def validate(plan):
+    registry_for(plan)
+    spec = plan["iteration"]
     exception = spec.get("exception")
     if exception is not None:
         key = {"targeted": "min_captures_prevented", "efficiency": "min_savings_ms"}.get(exception)
@@ -69,6 +73,24 @@ def candidate(plan):
                 criteria={k: spec.get(k) for k in ("target_pp", "exception", "min_savings_ms", "min_captures_prevented")})
 
 
+def protect_validation(state, plan):
+    if plan["pool"] != "development":
+        return
+    reviewed = set()
+    for event in state["events"]:
+        if event["action"] == "iteration" and event["decision"]["stage"] == "validation":
+            trial = event["experiment_id"]
+            reviewed.update((trial, state["experiments"][trial]["plan"]["iteration"]["control"]))
+    current = plan["record"]["frozen_conditions"]
+    for exp, item in state["experiments"].items():
+        if exp in reviewed or item["plan"]["pool"] != "validation":
+            continue
+        frozen = item["plan"]["record"]["frozen_conditions"]
+        if (current["fixture_or_seed_source"] == frozen["fixture_or_seed_source"]
+                or set(current.get("seeds", [])).intersection(frozen.get("seeds", []))):
+            raise ValueError("Openings reserved for pending validation")
+
+
 def freeze(state, plan):
     spec = plan["iteration"]
     control = state["experiments"].get(spec["control"])
@@ -91,7 +113,7 @@ def freeze(state, plan):
                 continue
             if (d["approach"] == spec["approach"] or
                     d["hypothesis"].casefold() == plan["record"]["hypothesis"].strip().casefold()):
-                if not any(spec.get("new_evidence") == x["link"] and set(x["evidence"]).isdisjoint(d["evidence"])
+                if not any(x["evidence"] and spec.get("new_evidence") == x["link"] and set(x["evidence"]).isdisjoint(d["evidence"])
                            for x in prior[index+1:]):
                     raise ValueError("Rejected approach requires new measured evidence")
     elif "predecessor" in spec:
@@ -108,6 +130,8 @@ def freeze(state, plan):
         if exp == spec["control"]:
             continue
         other = item["plan"]
+        if other.get("iteration", {}).get("control") == spec["control"]:
+            raise ValueError("Control already claimed by another comparison")
         frozen = other["record"]["frozen_conditions"]
         current = plan["record"]["frozen_conditions"]
         overlap = set(current["seeds"]).intersection(frozen.get("seeds", []))
@@ -121,6 +145,7 @@ def freeze(state, plan):
     if control["evidence"] or any(e.get("experiment") == spec["control"] for e in state["events"]):
         raise ValueError("Freeze the comparison before play")
     baseline = control["plan"]
+    match(baseline, registry=registry_for(plan))
     a, b = [p["record"]["frozen_conditions"] for p in (baseline, plan)]
     settings = [policy(json.loads(f["challenger"]["configuration"])) for f in (a, b)]
     work = [(s["own"], s["replies"], "selective_depth" in s["flags"]) for s in settings]
@@ -246,7 +271,59 @@ def previous(state, identity, key):
             return event["decision"]
 
 
+def finalize_failed(controller, review):
+    """Close the comparison only after an arm failed and neither arm is active."""
+    from research_resources import _Ledger
+    identity = review["trial"]
+    key = digest(encode(review))
+    with controller.locked_status() as state:
+        if prior := previous(state, identity, key):
+            return prior
+        item = state["experiments"][identity]
+        plan = item["plan"]
+        spec = plan["iteration"]
+        arms = [spec["control"], identity]
+        ledger = _Ledger(state["events"], datetime.now(timezone.utc))
+        blocks = []
+        for arm, exp in zip(("control", "trial"), arms):
+            row = ledger.rows.get(state["experiments"][exp]["attempt_id"])
+            if row:
+                if "failed" not in row or row["experiment"] != exp:
+                    raise ValueError("Settle both attempts before finalization")
+                if row["failed"]:
+                    blocks.append(arm + "_failed")
+        if not blocks:
+            raise ValueError("Expected a failed or stopped attempt")
+        prior = history(state, spec["direction"])
+        failures = (prior[-1]["unsuccessful"] if prior else 0) + 1
+        action = plateau_action(failures, "diagnose")
+        decision = dict(hypothesis=plan["record"]["hypothesis"], unsuccessful=failures,
+                        direction=spec["direction"], approach=spec["approach"], stage=spec["stage"],
+                        outcome="inconclusive", maturity="Experimental", blocks=blocks,
+                        next_action=action, recommendation=None, owner_review=False, promotion_ready=False,
+                        evidence=[], uncertainty=None, overall=None, closed_arms=arms,
+                        predecessor=spec.get("predecessor"))
+        if spec["stage"] == "validation":
+            decision["retired_to_development"] = plan["record"]["frozen_conditions"]["seeds"]
+        decision["link"] = identity + ":" + digest(encode(decision))
+        state._append("iteration", "Inconclusive after failed execution", experiment_id=identity,
+                      attempt_id=item["attempt_id"], review_sha256=key, decision=decision)
+        return decision
+
+
+def plateau_action(failures, default):
+    if failures >= 10:
+        return "pause_direction"
+    if failures >= 5:
+        return "change_approach"
+    if failures >= 3:
+        return "reassess"
+    return default
+
+
 def iterate(controller, review):
+    if set(review) == {"trial", "finalize_failed"} and review["finalize_failed"] is True:
+        return finalize_failed(controller, review)
     historical = "t20_screen" in review
     expected = {"t20_screen"} if historical else {"trial", "findings", "replays", "tradeoffs", "regression_review"}
     if set(review) != expected:
@@ -288,12 +365,7 @@ def iterate(controller, review):
             action = "review_replays"
         prior = history(state, spec["direction"])
         failures = 0 if outcome == "gain" else (prior[-1]["unsuccessful"] if prior else 0) + 1
-        if failures >= 10:
-            action = "pause_direction"
-        elif failures >= 5:
-            action = "change_approach"
-        elif failures >= 3:
-            action = "reassess"
+        action = plateau_action(failures, action)
         hypothesis = "Selective depth" if historical else state["experiments"][identity]["plan"]["record"]["hypothesis"]
         decision = dict(hypothesis=hypothesis.strip(), unsuccessful=failures,
                         replays=review.get("replays", {}), direction=spec["direction"],

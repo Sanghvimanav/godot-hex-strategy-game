@@ -103,13 +103,23 @@ class _Ledger:
         since = datetime.fromisoformat(row["since"])
         return self.now < since or self.now >= since + timedelta(seconds=row["seconds"])
 
+    def stale_attempts(self, state):
+        from research_recovery import _summary
+        stale = {row["attempt"] for row in self.open if self.expired(row)}
+        active = {row["attempt"] for row in self.open}
+        for experiment in state["experiments"]:
+            worker = _summary(state, experiment)
+            attempt = worker["attempt_id"]
+            if worker["pending"] and worker["worker"] and (
+                    attempt in worker["abandoned"] or attempt not in active):
+                stale.add(attempt)
+        return sorted(stale)
+
     def check(self, request):
         if reason := request.invalid_reason():
             return reason
         if request.attempt in self.rows:
             return "duplicate_attempt"
-        if any(self.expired(r) for r in self.open):
-            return "reconciliation_required"
         if len({r["experiment"] for r in self.open} | {request.experiment}) > 2:
             return "concurrency"
         total = sum(r["seconds"] for r in self.rows.values() if r["experiment"] == request.experiment)
@@ -245,7 +255,17 @@ class Admission:
         sample = self._sample()
         with self.controller.locked_status() as state:
             ledger = _Ledger(state["events"], self.clock())
-            reason = self._blocked(state, ledger, sample) or ledger.check(request)
+            if state.get("simulation") and not state.get("schedule"):
+                return "campaign_uninitialized"
+            reason = self._blocked(state, ledger, sample)
+            if state["experiments"].get(request.experiment, {}).get("offline"):
+                return "duplicate_attempt"
+            if not reason and any(request.experiment in event["decision"].get("closed_arms", [])
+                                  for event in state["events"] if event["action"] == "iteration"):
+                return "comparison_closed"
+            if not reason and ledger.stale_attempts(state):
+                return "reconciliation_required"
+            reason = reason or ledger.check(request)
             if not reason and (schedule := state.get("schedule")):
                 if ledger.now + timedelta(seconds=request.seconds) > datetime.fromisoformat(schedule["end"]):
                     return "campaign_expired"
