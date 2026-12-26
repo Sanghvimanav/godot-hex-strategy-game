@@ -115,6 +115,20 @@ class _Transaction(dict):
             self["experiments"][event["experiment_id"]] = {
                 "plan": event["plan"], "attempt_id": event["attempt_id"], "evidence": []
             }
+        elif event["action"] == "simulation":
+            self.update(simulation=True, pending={}, delivery_failures=[])
+        elif event["action"] == "schedule":
+            self["schedule"] = event
+            for report in event["reports"]:
+                self["pending"][report["id"]] = report
+        elif event["action"] == "delivery":
+            key = event["report_id"]
+            if event["success"]:
+                del self["pending"][key]
+                if key in self["delivery_failures"]:
+                    self["delivery_failures"].remove(key)
+            else:
+                self["delivery_failures"].append(key)
         elif event["action"] in {"pause", "stop", "resume", "start"}:
             if self["mode"] in {"running", "idle"}:
                 self.previous = self["mode"]
@@ -240,6 +254,8 @@ class Controller:
 
     def resume(self, reason):
         with self.locked_status() as state:
+            if state.get("schedule", {}).get("expired"):
+                raise ValueError("Campaign expired")
             if state["mode"] in {"paused", "stopped"}:
                 state._append("resume", reason, mode=state.previous)
             return dict(state)
@@ -257,6 +273,8 @@ class Controller:
             return dict(state)
 
     def execute(self, experiment_id, *, godot="godot", probe=None):
+        if self.status().get("simulation"):
+            raise ValueError("Execution unavailable in simulations")
         import research_execution
         return research_execution.execute(self, experiment_id, godot, probe)
 
@@ -284,6 +302,35 @@ class Controller:
                 ))
             os.replace(snapshot, self.root / snapshot.name)
             return dict(state)
+
+    @classmethod
+    def new_simulation(cls, root):
+        controller = cls(root)
+        controller.root.mkdir(mode=0o700)
+        with controller.locked_status() as state:
+            state._append("simulation", "Synthetic fixtures only")
+        return controller
+
+    def schedule(self, now, *, simulation_start=None, conditions=None):
+        if simulation_start is None:
+            return {"status": "disabled"}
+        if not self.history.exists():
+            raise ValueError("Requires a fresh simulation directory")
+        from research_schedule import check
+        with self.locked_status() as state:
+            return check(state, now, simulation_start, conditions)
+
+    def delivery(self, report_id, *, success):
+        """Record a simulated receipt, without sending anything."""
+        with self.locked_status() as state:
+            if type(success) is not bool or not state.get("simulation"):
+                raise ValueError("Expected simulated receipt")
+            if report_id not in state["pending"]:
+                if any(e["action"] == "delivery" and e["report_id"] == report_id for e in state["events"]):
+                    return
+                raise ValueError("Unknown report")
+            if success or report_id not in state["delivery_failures"]:
+                state._append("delivery", "Simulated receipt", report_id=report_id, success=success)
 
     def dry_run(self, plan):
         identity = _validate_plan(plan)
