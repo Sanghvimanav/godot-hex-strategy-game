@@ -171,6 +171,16 @@ class OfflineTests(unittest.TestCase):
         roster["rules_version"] = validation["record"]["frozen_conditions"]["rules_version"]
         self.assertEqual(leaderboard(roster, [validation])["pool"], "validation")
         self.assertNotIn("Development only", json.dumps(validation))
+        from research_dashboard import Dashboard
+        snapshot = Dashboard(root=controller.root, roster=roster).summary()
+        self.assertEqual(snapshot["pool"], "mixed")
+        validation_ids = {"exp-control-validation", "exp-trial-validation"}
+        self.assertEqual({row["id"] for row in snapshot["experiments"] if row["pool"] == "validation"},
+                         validation_ids)
+        self.assertEqual(set(snapshot["leagues"]["validation"]["experiments"]), validation_ids)
+        self.assertEqual(set(snapshot["leagues"]["development"]["experiments"]),
+                         {f"exp-{arm}-{stage}" for arm in ("control", "trial")
+                          for stage in ("smoke", "development", "screening")})
         receipt = dict(gate_version="full-game-v1", verdict="pass", validation=previous,
                        candidate_sha256=sha(decision["candidate"]), conditions_sha256="d"*64)
         path = controller.root / "receipt.json"
