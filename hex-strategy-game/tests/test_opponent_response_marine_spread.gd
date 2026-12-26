@@ -3,6 +3,7 @@ extends RefCounted
 ## plausible simultaneous Zergling destinations instead of stacking every shot
 ## on the Zergling's planning-time cell.
 
+const TraceParity = preload("res://tests/trace_parity.gd")
 const PureStateOpponentResponseSearch = preload("res://src/simulation/pure_state_opponent_response_search.gd")
 const PureStatePlans = preload("res://src/simulation/pure_state_plans.gd")
 const PureStateSimulator = preload("res://src/simulation/pure_state_simulator.gd")
@@ -31,11 +32,7 @@ static func _test_frozen_proposals(tests: Node) -> bool:
 	if info.get("added") != revised.diagnostics.ranked_results[2].worst_response_actions or info.get("removed", []).is_empty() or info.added == info.removed:
 		tests._fail("expected the added reply to be worst for rank two")
 		return false
-	traced.diagnostics.erase("replacement_trace")
-	for decision in [traced, revised]:
-		decision.diagnostics.erase("elapsed_ms")
-	if traced.actions != revised.actions or traced.diagnostics != revised.diagnostics:
-		tests._fail("tracing changed distinct threats search or selection")
+	if not TraceParity.check(tests, revised, traced, "distinct_threats"):
 		return false
 	if balanced.diagnostics.distinct_threat_replaced or not revised.diagnostics.distinct_threat_replaced:
 		tests._fail("experimental GameplayAI should replace one redundant Marine reply")

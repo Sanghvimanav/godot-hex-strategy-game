@@ -7,7 +7,7 @@ edits. Keep the plan and JSON output together outside Git.
 
 This example builds a supervised plan from the pilot template. It uses
 a known active development opening to check the instrument. It cannot
-estimate how often joint edits helps in play.
+estimate how often joint edits help in play.
 
 ```sh
 umask 077
@@ -49,8 +49,9 @@ launch and no queue or campaign is opened.
 | 1 | Invalid plan, engine failure, incomplete diagnostics or different reruns. |
 
 For the inactive example use `[25458, 33377]` and `"distinct_threats"`.
-Joint edits records whether the new plan was selected. Distinct threats
-records whether the new reply was worst for the selected plan. Either can
-activate without changing orders. Opening checks miss later opportunities
-and give no playing-strength or dispatch approval. See the
+For joint edits, the report shows whether search selected the new plan.
+For distinct threats, it shows whether the new reply was worst for the
+selected plan. Either mechanism can activate without changing orders.
+Opening checks miss later opportunities. They cannot establish playing
+strength or authorize dispatch. See the
 [pilot replay](pilot-trace.md) for a multi-turn diagnosis.

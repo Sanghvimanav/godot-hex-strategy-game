@@ -1,6 +1,7 @@
 extends RefCounted
 ## End-to-end tests for bounded simultaneous opponent-response search.
 
+const TraceParity = preload("res://tests/trace_parity.gd")
 const PureStateOpponentResponseSearch = preload("res://src/simulation/pure_state_opponent_response_search.gd")
 const PureStateOneTurnSearch = preload("res://src/simulation/pure_state_one_turn_search.gd")
 const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
@@ -383,13 +384,7 @@ static func _test_joint_trace(tests: Node) -> bool:
 	if traced.actions != plain.diagnostics.joint_edit.added or plain.diagnostics.has("replacement_trace"):
 		tests._fail("expected opt-in trace of the actual selected edit")
 		return false
-	traced.diagnostics.erase("replacement_trace")
-	for decision in [plain, traced]:
-		decision.diagnostics.erase("elapsed_ms")
-	if plain.actions != traced.actions or plain.diagnostics != traced.diagnostics:
-		tests._fail("tracing changed joint search or selection")
-		return false
-	return true
+	return TraceParity.check(tests, plain, traced, "joint_edits")
 
 
 static func _test_unchanged_orders(tests: Node) -> bool:
@@ -406,11 +401,7 @@ static func _test_unchanged_orders(tests: Node) -> bool:
 		if trace.get("considered") != {"own": 2, "opponent": 4} or trace.simulations_run != plain.diagnostics.simulations_run:
 			tests._fail("expected bounded candidates and actual search work for %s" % flag)
 			return false
-		trial.diagnostics.erase("replacement_trace")
-		for decision in [plain, trial]:
-			decision.diagnostics.erase("elapsed_ms")
-		if trial.diagnostics != plain.diagnostics or trace.selected_actions != plain.actions:
-			tests._fail("tracing changed an inert decision for %s" % flag)
+		if not TraceParity.check(tests, plain, trial, flag):
 			return false
 		if trial.actions != control.actions or info.replaced:
 			tests._fail("expected unchanged orders for a lone Marine with %s" % flag)

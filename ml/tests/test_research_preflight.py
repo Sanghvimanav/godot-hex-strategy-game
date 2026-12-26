@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "hex-strategy-game/tools"))
 from handwritten_arena import identity
 from research_pilot import plan
+from research_preflight import check_trace
 
 
 def example(flag="joint_edits", root=ROOT):
@@ -19,6 +20,62 @@ def example(flag="joint_edits", root=ROOT):
     item.update(control_revision="git:" + sha, opponents=["fixed@git:" + sha])
     item["record"]["frozen_conditions"].update(code_revision="git:" + sha, rules_version=sha)
     return item
+
+
+class TraceTests(unittest.TestCase):
+    def setUp(self):
+        self.profile = dict(own=2, replies=4)
+        self.trace = dict(
+            generated=dict(own=3, opponent=5), considered=dict(own=2, opponent=4),
+            simulations_run=8, selected_rank=0, selected_score=1, selected_actions=[1],
+            ranked=[dict(actions=[i], proposal_score=1, worst_case_score=1, average_score=2,
+                         pruned=False, worst_response_actions=[i+2]) for i in (1, 2)])
+        self.decision = dict(trace=self.trace, simulations=8, actions=[1])
+
+    def test_requires_complete_unselected_row(self):
+        row = self.trace["ranked"][1]
+        for key in list(row):
+            value = row.pop(key)
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                check_trace(self.decision, self.profile)
+            row[key] = value
+
+    def test_idle_fallback_requires_empty_replies(self):
+        self.trace["generated"]["opponent"] = 0
+        self.trace["considered"]["opponent"] = 1
+        self.trace["simulations_run"] = self.decision["simulations"] = 2
+        self.trace["ranked"][0]["worst_response_actions"] = []
+        with self.assertRaises(ValueError):
+            check_trace(self.decision, self.profile)
+        self.trace["ranked"][1]["worst_response_actions"] = []
+        check_trace(self.decision, self.profile)
+
+    def check_replacement(self, flag, valid, invalid):
+        self.profile["flags"] = {flag: True}
+        self.trace[flag] = valid
+        check_trace(self.decision, self.profile)
+        for changes in invalid:
+            self.trace[flag] = valid | changes
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                check_trace(self.decision, self.profile)
+        self.trace[flag] = valid.copy()
+        del self.trace[flag]["slot"]
+        with self.assertRaises(ValueError):
+            check_trace(self.decision, self.profile)
+
+    def test_joint_edit_requires_ranked_plan_and_matching_selection(self):
+        event = dict(reason="replaced", eligible=True, replaced=True, added=[1], removed=[9],
+                     slot=1, selected=True)
+        self.check_replacement("joint_edits", event, [
+            dict(slot=-1), dict(slot=0), dict(slot=2), dict(selected=False),
+            dict(added=[2]), dict(added=[9, 8], selected=False)])
+
+    def test_distinct_threat_requires_matching_worst_ranks(self):
+        event = dict(reason="replaced", eligible=True, replaced=True, added=[3], removed=[9],
+                     slot=3, worst_ranks=[0], worst_for_selected=True)
+        self.check_replacement("distinct_threats", event, [
+            dict(slot=-1), dict(slot=4), dict(worst_for_selected=False),
+            dict(worst_ranks=[0, 1]), dict(worst_ranks=[], worst_for_selected=False)])
 
 
 @unittest.skipUnless(os.getenv("GODOT"), "set GODOT for offline opening diagnostics")

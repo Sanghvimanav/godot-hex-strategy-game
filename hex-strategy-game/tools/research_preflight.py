@@ -1,6 +1,7 @@
 """Offline activation check for one local, supervised development plan."""
 import argparse
 import json
+import math
 import os
 import time
 from pathlib import Path
@@ -12,20 +13,67 @@ from research_controller import Controller
 from research_execution import PROJECT, ROOT, digest, encode, match, run, snapshot
 
 
+def check_mechanism(trace, flag):
+    joint = flag == "joint_edits"
+    selection = "selected" if joint else "worst_for_selected"
+    event = trace[flag]
+    if not isinstance(event, dict):
+        raise ValueError("Missing mechanism trace")
+    slot = event.get("slot")
+    width = trace["considered"]["own" if joint else "opponent"]
+    allowed_slots = range(1 if joint else 0, width) if event.get("eligible") else (-1,)
+    if (not event.get("reason")
+            or any(type(event.get(key)) is not bool for key in ("eligible", "replaced", selection))
+            or (not joint and event["eligible"] and width != 4)
+            or type(slot) is not int or slot not in allowed_slots
+            or event["replaced"] != (event["reason"] == "replaced")):
+        raise ValueError("Missing or inconsistent mechanism trace")
+    if not event["replaced"]:
+        if event[selection] or event.get("worst_ranks") or "added" in event or "removed" in event:
+            raise ValueError("Unexpected replacement evidence")
+        return
+    added = event.get("added")
+    if (not event["eligible"] or not isinstance(added, list)
+            or not isinstance(event.get("removed"), list) or added == event["removed"]):
+        raise ValueError("Invalid replacement actions")
+    if joint:
+        if (not any(row["actions"] == added for row in trace["ranked"])
+                or event["selected"] != (trace["selected_actions"] == added)):
+            raise ValueError("Joint edit disagrees with ranked actions")
+    else:
+        ranks = [i for i, row in enumerate(trace["ranked"]) if row["worst_response_actions"] == added]
+        if event.get("worst_ranks") != ranks or event["worst_for_selected"] != (trace["selected_rank"] in ranks):
+            raise ValueError("Distinct threat disagrees with ranked replies")
+
+
 def check_trace(decision, profile):
     trace = decision.get("trace")
     if not trace:
         raise ValueError("Missing replacement trace")
     own, replies = trace["considered"]["own"], trace["considered"]["opponent"]
     rank = trace["selected_rank"]
+    generated = trace["generated"]["opponent"]
+    for row in trace["ranked"]:
+        if (not isinstance(row, dict) or not isinstance(row.get("actions"), list)
+                or not isinstance(row.get("worst_response_actions"), list)
+                or type(row.get("pruned")) is not bool
+                or any(type(row.get(key)) not in (int, float) or not math.isfinite(row[key])
+                       for key in ("proposal_score", "worst_case_score", "average_score"))
+                or (generated == 0 and row["worst_response_actions"])):
+            raise ValueError("Incomplete or inconsistent ranked trace")
     if (not 0 < own <= profile["own"] or not 0 < replies <= profile["replies"]
-            or trace["generated"]["own"] < own or not 0 <= trace["generated"]["opponent"] or max(1, trace["generated"]["opponent"]) < replies
+            or trace["generated"]["own"] < own or generated < 0 or max(1, generated) < replies
             or not 0 < trace["simulations_run"] == decision["simulations"] <= own * replies
             or len(trace["ranked"]) != own or not 0 <= rank < own
             or trace["ranked"][rank]["actions"] != trace["selected_actions"]
             or trace["selected_actions"] != decision["actions"]
             or trace["ranked"][rank]["worst_case_score"] != trace["selected_score"]):
         raise ValueError("Inconsistent decision trace")
+    for flag in ("joint_edits", "distinct_threats"):
+        if (flag in trace) != profile.get("flags", {}).get(flag, False):
+            raise ValueError("Unexpected or missing mechanism trace")
+        if flag in trace:
+            check_mechanism(trace, flag)
     return trace
 
 
@@ -66,15 +114,10 @@ def validate(plan, work):
     decisions = []
     for row in rows:
         control, trial = row["champion"], row["challenger"]
-        baseline = check_trace(control, profiles["champion"])
+        check_trace(control, profiles["champion"])
         trace = check_trace(trial, profiles["challenger"])
-        event = trace.get(flag)
+        event = trace[flag]
         selection = "selected" if flag == "joint_edits" else "worst_for_selected"
-        if (flag in baseline or not event or not event.get("reason")
-                or any(type(event.get(key)) is not bool for key in ("eligible", "replaced", selection))
-                or (event[selection] and not event["replaced"])
-                or (event["replaced"] and (not event["eligible"] or event["added"] == event["removed"]))):
-            raise ValueError("Missing or inconsistent mechanism trace")
         decisions.append(dict(seed=row["seed"], seat=row["seat"], start_sha256=row["start_sha256"],
                               eligible=event["eligible"], replaced=event["replaced"], reason=event["reason"],
                               changed_orders=control["actions"] != trial["actions"],
