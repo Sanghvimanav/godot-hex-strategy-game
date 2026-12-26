@@ -344,7 +344,9 @@ def report(controller, exp):
         if event["action"] == "recovery" and event["attempt_id"] == attempt:
             receipts.update(event["data"].get("results", {}))
     refs = [v[6:] for v in item["evidence"] if re.fullmatch("arena:[a-f0-9]{64}", v)]
-    if not refs:
+    accounting = [e for e in state["events"] if e.get("attempt") == attempt]
+    finish = next((e for e in accounting if e["action"] == "finish"), None)
+    if not finish or finish["failed"]:
         games = []
         for game_id, receipt in receipts.items():
             data = read(controller, attempt, receipt["sha256"])
@@ -352,10 +354,13 @@ def report(controller, exp):
             if OUTCOME[game["winner_agent"]] != receipt["outcome"]:
                 raise ValueError("Inconsistent receipt")
             games.append(dict(game, attempt=attempt, replay=receipt["sha256"]))
-        if any(e.get("attempt") == attempt and e["action"] == "reserve" for e in state["events"]):
-            return dict(record=dict(plan["record"], status="in_progress"), games=games)
-        return dict(record=plan["record"], games=[])
-    if len(refs) != 1:
+        record = deepcopy(plan["record"])
+        if finish:
+            record.update(status="invalidated", invalidation_reason="Arena attempt failed or stopped.")
+        elif any(e["action"] == "reserve" for e in accounting):
+            record.update(status="in_progress")
+        return dict(record=records.validate_record(record), games=games)
+    if len(refs) != 1 or finish["games"] != len(jobs):
         raise ValueError("Expected one complete Arena manifest")
     data = read(controller, attempt, refs[0])
     record = records.validate_record(data["record"])

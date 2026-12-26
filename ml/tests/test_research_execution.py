@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOLS = ROOT / "hex-strategy-game/tools"
 sys.path.insert(0, str(TOOLS))
 from research_controller import Controller
-from research_resources import Conditions, Admission
+from research_resources import Conditions, Admission, Request
 from handwritten_arena import identity
 from experiment_records import validate_record
 
@@ -138,7 +138,7 @@ class ResearchExecutionTests(unittest.TestCase):
         self.assertEqual(Admission(controller.root, probe=safe).report()["seconds"]["reserved"], 0)
         partial = controller.report(exp)
         self.assertEqual(partial["games"], [])
-        self.assertEqual(partial["record"]["status"], "in_progress")
+        self.assertEqual(validate_record(partial["record"])["status"], "invalidated")
 
     def test_time_cap_settles_even_when_no_game_fits(self):
         plan = fixture()
@@ -210,3 +210,17 @@ class ResearchExecutionTests(unittest.TestCase):
         self.assertEqual(usage["games"]["used"], 1)
         self.assertEqual(usage["games"]["reserved"], 0)
         self.assertEqual(controller.report(exp)["games"], [])
+
+    def test_manifest_is_provisional_until_successful_settlement(self):
+        plan = fixture()
+        controller = self.queue(plan)
+        exp = plan["record"]["experiment_id"]
+        attempt = exp + ":1"
+        admission = Admission(controller.root, probe=safe)
+        admission.reserve(Request(exp, attempt, 180, 2, 0))
+        controller.link_evidence(exp, attempt, "arena:" + "a"*64, "Pending settlement")
+        self.assertEqual(controller.report(exp)["record"]["status"], "in_progress")
+        admission.finish(attempt, seconds=181, games=2, failed=True, settle_overrun=True)
+        result = Controller(controller.root).report(exp)
+        self.assertEqual(validate_record(result["record"])["status"], "invalidated")
+        self.assertNotIn("sha256", result)
