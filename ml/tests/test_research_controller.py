@@ -49,3 +49,33 @@ class ResearchControllerTests(unittest.TestCase):
         with restarted.locked_status() as state:
             state.record_recovery(self.identity, attempt, "Retry", {"kind": "retry"}, retry=True)
         self.assertEqual(restarted.status()["experiments"][self.identity]["attempt_id"], self.identity + ":2")
+
+    def test_rebuild_and_restart_preserve_evidence_and_pending_work(self):
+        self.controller.queue(self.plan, "Review")
+        attempt = self.identity + ":1"
+        before = self.controller.link_evidence(self.identity, attempt, "manifest.json", "Archive")
+        restarted = Controller(self.root)
+        self.assertEqual(restarted.link_evidence(self.identity, attempt, "manifest.json", "Replay"), before)
+        self.assertEqual(restarted.rebuild(), before)
+        (self.root / "queue.sqlite").write_text("broken")
+        self.assertEqual(restarted.rebuild(), before)
+        self.assertEqual(before["experiments"][self.identity]["evidence"], ["manifest.json"])
+        with self.assertRaises(ValueError):
+            restarted.link_evidence(self.identity, self.identity + ":8", "missing.json", "Stale")
+
+    def test_interrupted_reservation_and_corrupt_history_fail_closed(self):
+        with self.controller.locked_status() as state:
+            state.append("reserve", "Fixture", reservation_id="r1")
+        with self.assertRaises(InterruptedError):
+            with self.controller.locked_status() as state:
+                state.append("finish", "Interrupted", reservation_id="r1")
+                raise InterruptedError
+        restarted = Controller(self.root)
+        self.assertEqual([event["action"] for event in restarted.status()["events"]], ["reserve"])
+        history = self.root / "queue.json"
+        history.write_text(history.read_text().replace("r1", "r2"))
+        with self.assertRaises(ValueError):
+            restarted.status()
+        history.unlink()
+        with self.assertRaises(ValueError):
+            restarted.start("Recover")
