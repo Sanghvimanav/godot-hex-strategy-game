@@ -22,9 +22,11 @@ def _summary(status, experiment_id):
         data, attempt = event["data"], event["attempt_id"]
         if data["kind"] == "assigned":
             assigned[attempt] = data
-        elif data["kind"] in {"progress", "interrupted"}:
+        elif data["kind"] in {"progress", "interrupted", "returned"}:
             if data["kind"] == "interrupted":
                 abandoned[attempt] = assigned[attempt]["worker"]
+            elif data["kind"] == "returned":
+                abandoned.pop(attempt)
             results.update(data["results"])
     games = next(iter(assigned.values()))["games"] if assigned else []
     return {
@@ -36,24 +38,73 @@ def _summary(status, experiment_id):
     }
 
 
+def _validate_receipt(item):
+    if (not isinstance(item, dict) or set(item) != {"game_id", "outcome", "sha256"}
+            or not isinstance(item["game_id"], str)
+            or item["outcome"] not in ("win", "loss", "draw", "unresolved")
+            or not isinstance(item["sha256"], str)
+            or not re.fullmatch("[0-9a-f]{64}", item["sha256"])):
+        raise ValueError("Invalid compact game receipt")
+
+
+def validate_recovery_event(status, experiment_id, attempt_id, data, retry):
+    """Guard the journal extension even when a caller bypasses Recovery."""
+    if not isinstance(data, dict) or not isinstance(data.get("kind"), str):
+        raise ValueError("Invalid recovery event")
+    kind = data["kind"]
+    if retry is not (kind == "retry"):
+        raise ValueError("Invalid retry flag")
+    summary = _summary(status, experiment_id)
+    plan = status["experiments"][experiment_id]["plan"]
+    abandoned = attempt_id in summary["abandoned"]
+    if kind == "assigned":
+        worker, games = data.get("worker"), data.get("games")
+        if status["mode"] != "running" or summary["worker"] is not None:
+            raise ValueError("Worker assignment blocked")
+        if (plan["pool"] not in ("development", "validation") or not _identifier(worker)
+                or not isinstance(games, list) or not games
+                or not all(map(_identifier, games)) or len(set(games)) != len(games)):
+            raise ValueError("Invalid worker, game list or pool")
+        if not summary["pending"] and len(games) != plan["budget"]["games"]:
+            raise ValueError("First assignment must identify every planned game")
+        if summary["pending"] and games != summary["pending"]:
+            raise ValueError("Retry only pending games")
+    elif kind in {"progress", "interrupted", "returned"}:
+        results = data.get("results")
+        if not summary["worker"] or not isinstance(results, dict):
+            raise ValueError("Expected worker assignment and results")
+        pending = set(summary["pending"])
+        for game, receipt in results.items():
+            _validate_receipt(receipt)
+            if game != receipt["game_id"] or game not in pending:
+                raise ValueError("Unexpected game result")
+            pending.remove(game)
+        if kind == "interrupted" and (abandoned or not pending):
+            raise ValueError("No active pending work")
+        if kind == "returned" and not abandoned:
+            raise ValueError("Worker was not missing")
+    elif kind == "retry":
+        if not abandoned or not summary["pending"]:
+            raise ValueError("No interrupted work")
+    elif kind in {"artifact", "released", "expired"}:
+        digest = data.get("sha256")
+        if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
+            raise ValueError("Expected SHA-256 digest")
+        if kind == "artifact":
+            if data.get("class") not in ("trace", "important", "retained_checkpoint"):
+                raise ValueError("Unknown retention class")
+        elif not isinstance(data.get("source"), str):
+            raise ValueError("Invalid artifact source")
+    else:
+        raise ValueError("Unknown recovery event")
+
+
 class Recovery:
     def __init__(self, controller):
         self.controller = controller
 
     def assign(self, experiment_id, attempt_id, worker, games):
         with self.controller.locked_status() as status:
-            summary = _summary(status, experiment_id)
-            if status["mode"] != "running" or summary["worker"] is not None:
-                raise ValueError("Worker assignment blocked")
-            plan = status["experiments"][experiment_id]["plan"]
-            if (plan["pool"] not in ("development", "validation") or not _identifier(worker)
-                    or not isinstance(games, list) or not games
-                    or not all(map(_identifier, games)) or len(set(games)) != len(games)):
-                raise ValueError("Invalid worker, game list or pool")
-            if not summary["pending"] and len(games) != plan["budget"]["games"]:
-                raise ValueError("First assignment must identify every planned game")
-            if summary["pending"] and games != summary["pending"]:
-                raise ValueError("Retry only pending games")
             status.record_recovery(experiment_id, attempt_id, "Assigned local worker",
                                    {"kind": "assigned", "worker": worker, "games": games})
 
@@ -69,31 +120,28 @@ class Recovery:
             results = {}
             pending = set(summary["pending"])
             for item in receipts:
-                if (not isinstance(item, dict) or set(item) != {"game_id", "outcome", "sha256"}
-                        or not isinstance(item["game_id"], str)
-                        or item["outcome"] not in ("win", "loss", "draw", "unresolved")
-                        or not isinstance(item["sha256"], str)
-                        or not re.fullmatch("[0-9a-f]{64}", item["sha256"])):
-                    raise ValueError("Invalid compact game receipt")
+                _validate_receipt(item)
                 game = item["game_id"]
                 if game in pending:
                     results[game] = item
                     pending.remove(game)
                 elif results.get(game, summary["results"].get(game)) != item:
                     raise ValueError("Unknown or conflicting game")
-            interrupted = (pending and attempt_id not in summary["abandoned"]
-                           and summary["worker"] not in live_workers)
-            if interrupted or results:
-                reason = "Worker absent from inventory" if interrupted else "Received completed games"
-                data = {"kind": "interrupted" if interrupted else "progress", "results": results}
+            missing = summary["worker"] not in live_workers
+            abandoned = attempt_id in summary["abandoned"]
+            if missing and pending and not abandoned:
+                kind, reason = "interrupted", "Worker absent from inventory"
+            elif not missing and abandoned:
+                kind, reason = "returned", "Worker present again in inventory"
+            else:
+                kind, reason = "progress", "Received completed games"
+            if kind != "progress" or results:
+                data = {"kind": kind, "results": results}
                 status.record_recovery(experiment_id, attempt_id, reason, data)
             return _summary(status, experiment_id)
 
     def retry(self, experiment_id, attempt_id, reason):
         with self.controller.locked_status() as status:
-            summary = _summary(status, experiment_id)
-            if attempt_id not in summary["abandoned"] or not summary["pending"]:
-                raise ValueError("No interrupted work")
             status.record_recovery(experiment_id, attempt_id, reason, {"kind": "retry"}, retry=True)
             return _summary(status, experiment_id)
 

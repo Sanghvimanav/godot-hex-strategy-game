@@ -14,6 +14,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from research_recovery import validate_recovery_event
 from experiment_records import COMMIT_SHA_PATTERN, validate_record
 
 
@@ -130,6 +131,7 @@ class _Transaction(dict):
             raise ValueError("Unknown or stale attempt")
         if retry and (self["mode"] != "running" or item["plan"]["allow_retry"] is not True):
             raise ValueError("Retry blocked by controller or plan")
+        validate_recovery_event(self, experiment_id, attempt_id, data, retry)
         self._append("recovery", reason, experiment_id=experiment_id, attempt_id=attempt_id,
                     data=data, retry=retry)
 

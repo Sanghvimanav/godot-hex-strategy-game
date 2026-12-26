@@ -35,6 +35,16 @@ class InterruptedWorker(unittest.TestCase):
     def restart(self):
         return Recovery(Controller(self.root))
 
+    def test_returning_worker_cancels_retry_until_absence_is_reconfirmed(self):
+        first = self.interrupt()
+        self.restart().reconcile(self.experiment, first, set(), [])
+        self.restart().reconcile(self.experiment, first, {"worker-1"}, [])
+        with self.assertRaises(ValueError):
+            self.restart().retry(self.experiment, first, "Stale observation")
+        self.restart().reconcile(self.experiment, first, set(), [])
+        retry = self.restart().retry(self.experiment, first, "Lost again")
+        self.assertEqual(retry["pending"], ["g1", "g2"])
+
     def test_restart_twice_after_first_game(self):
         first = self.interrupt()
         receipt = {"game_id": "g1", "outcome": "draw", "sha256": "a" * 64}
