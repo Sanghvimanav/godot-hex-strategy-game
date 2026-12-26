@@ -102,6 +102,14 @@ class _Transaction(dict):
         for event in events:
             self._apply(event)
 
+    def _validate_recovery(self, experiment_id, attempt_id, data, retry):
+        item = self["experiments"].get(experiment_id)
+        if not item or item["attempt_id"] != attempt_id:
+            raise ValueError("Unknown or stale attempt")
+        if retry and (self["mode"] != "running" or item["plan"]["allow_retry"] is not True):
+            raise ValueError("Retry blocked by controller or plan")
+        validate_recovery_event(self, experiment_id, attempt_id, data, retry)
+
     def _apply(self, event):
         if event["action"] == "queue":
             self["experiments"][event["experiment_id"]] = {
@@ -114,6 +122,9 @@ class _Transaction(dict):
         elif event["action"] == "evidence":
             self["experiments"][event["experiment_id"]]["evidence"].append(event["reference"])
         elif event["action"] == "recovery":
+            # Replay with the same prerequisites as new events. An older writer
+            # may have recorded a release before its evidence was linked.
+            self._validate_recovery(event["experiment_id"], event["attempt_id"], event["data"], event["retry"])
             if event["retry"]:
                 item = self["experiments"][event["experiment_id"]]
                 identity, number = item["attempt_id"].split(":")
@@ -141,12 +152,6 @@ class _Transaction(dict):
 
     def record_recovery(self, experiment_id, attempt_id, reason, data, *, retry=False):
         """Extension for recovery, which verifies worker loss and reconciles evidence."""
-        item = self["experiments"].get(experiment_id)
-        if not item or item["attempt_id"] != attempt_id:
-            raise ValueError("Unknown or stale attempt")
-        if retry and (self["mode"] != "running" or item["plan"]["allow_retry"] is not True):
-            raise ValueError("Retry blocked by controller or plan")
-        validate_recovery_event(self, experiment_id, attempt_id, data, retry)
         self._append("recovery", reason, experiment_id=experiment_id, attempt_id=attempt_id,
                     data=data, retry=retry)
 

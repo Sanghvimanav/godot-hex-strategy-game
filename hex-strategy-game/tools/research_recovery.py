@@ -90,11 +90,23 @@ def validate_recovery_event(status, experiment_id, attempt_id, data, retry):
         digest = data.get("sha256")
         if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
             raise ValueError("Expected SHA-256 digest")
+        artifacts, expired, released = _inventory(status, experiment_id)
         if kind == "artifact":
             if data.get("class") not in ("trace", "important", "retained_checkpoint"):
                 raise ValueError("Unknown retention class")
-        elif not isinstance(data.get("source"), str):
-            raise ValueError("Invalid artifact source")
+            if (attempt_id, digest) in artifacts:
+                raise ValueError("Artifact already classified")
+        else:
+            source = data.get("source")
+            key = (source, digest)
+            if (not isinstance(source, str) or key not in artifacts or key in expired
+                    or artifacts[key]["data"]["class"] != "trace" or plan["pool"] != "development"
+                    or summary["pending"] or not summary["results"]):
+                raise ValueError("Trace protected or outstanding")
+            if kind == "released" and data.get("manifest") not in status["experiments"][experiment_id]["evidence"]:
+                raise ValueError("Linked evidence manifest required")
+            if kind == "expired" and key not in released:
+                raise ValueError("Trace not released")
     else:
         raise ValueError("Unknown recovery event")
 
