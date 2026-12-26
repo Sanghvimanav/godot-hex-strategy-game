@@ -8,9 +8,10 @@ import os
 from pathlib import Path
 import re
 import shutil
+import statistics
 import subprocess
 import tempfile
-from threading import Timer
+import sys
 import time
 import uuid
 
@@ -93,6 +94,7 @@ def match(plan):
         profiles[role] = profile
     control, trial = profiles["champion"], profiles["challenger"]
     if (plan["opponents"] != [control["name"] + "@" + plan["control_revision"]]
+            or control.get("flags", {}).get("selective_depth", False) != trial.get("flags", {}).get("selective_depth", False)
             or control["name"] == trial["name"] or any(control[k] != trial[k] for k in ("own", "replies"))):
         raise ValueError("Expected pinned control opponent with equal work limits")
     return profiles, {f"{FAMILIES[s%8]}-s{s}-challenger-{side}": (s, side) for s in seeds for side in SIDES}
@@ -139,14 +141,15 @@ def run(command, work, poll, deadline, launch=None):
     log = work / "output.log"
     env = {"HOME": str(work), "PATH": os.defpath, "XDG_DATA_HOME": str(work / "data"),
            "XDG_CONFIG_HOME": str(work / "config"), "XDG_CACHE_HOME": str(work / "cache")}
-    remaining(deadline)
-    with log.open("w") as out, subprocess.Popen(command, cwd=work, env=env,
-                                               stdout=out, stderr=subprocess.STDOUT) as process:
-        # A slow queue lock must never extend a live simulation.
-        watchdog = Timer(max(0, deadline - time.monotonic()), process.kill)
+    # CLOCK_MONOTONIC has the same epoch across processes on macOS and Linux.
+    cutoff = time.clock_gettime(time.CLOCK_MONOTONIC) + remaining(deadline)
+    supervisor = Path(__file__).with_name("research_supervisor.py")
+    with log.open("w") as out, subprocess.Popen(
+            [sys.executable, "-I", "-S", supervisor, str(cutoff), *command],
+            cwd=work, env=env, start_new_session=True, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=out) as process:
         try:
-            watchdog.start()
-            if launch:
+            if process.stdout.readline() == b"started\n" and launch:
                 launch()
             while process.poll() is None:
                 try:
@@ -154,10 +157,7 @@ def run(command, work, poll, deadline, launch=None):
                 except subprocess.TimeoutExpired:
                     poll()
         finally:
-            watchdog.cancel()
-            if process.poll() is None:
-                process.kill()
-                process.wait()
+            process.stdin.close()
     remaining(deadline)
     if process.returncode or "SCRIPT ERROR" in log.read_text():
         raise ValueError("Godot execution failed")
@@ -199,7 +199,16 @@ def verify(plan, game_id, manifest, trace):
     pair = game_id.split("-challenger-")[0]
     winner = game["winner_agent"]
     unresolved = winner == "unresolved"
-    if (game["status"] != ("turn_limit" if unresolved else "terminal")
+    reason = game["termination_reason"]
+    if reason == "elimination":
+        alive = game["final_alive_counts"]
+        survivors = [seat for seat in SIDES if alive[seat] > 0]
+        if len(survivors) > 1 or game["winner_group"] != next(iter(survivors), ""):
+            raise ValueError("Invalid elimination result")
+    if (trace.get("termination_reason") != reason
+            or (reason == "simultaneous_command_hex_capture" and winner != "draw")
+            or (reason == "command_hex_capture" and winner not in arena.ROLES)
+            or game["status"] != ("turn_limit" if unresolved else "terminal")
             or (unresolved and (game["termination_reason"] != "turn_limit"
                                 or game["turns_played"] != game["max_turns"]))
             or (not unresolved and game["termination_reason"] not in
@@ -219,18 +228,25 @@ def verify(plan, game_id, manifest, trace):
     return dict(game, metrics=metrics)
 
 
-def complete(plan, games, elapsed):
+def complete(plan, games, started_at, elapsed):
     record = deepcopy(plan["record"])
     ended = arena.now()
     counts = Counter(OUTCOME[g["winner_agent"]] for g in games)
     resolved = len(games) - counts["unresolved"]
     points = counts["win"] + counts["draw"]/2
-    metrics = dict(counts=dict(counts), resolved=resolved, score=points/resolved if resolved else None,
+    # Both seats share one opening. Count it once, even when both games cap.
+    scores = Counter()
+    for game in games:
+        scores[game["pair_id"]] += {"challenger": 0.5, "draw": 0.25}.get(game["winner_agent"], 0)
+    n = len(scores)
+    uncertainty = dict(unit="opening", n=n, status="descriptive" if n > 1 else "insufficient_sample",
+                       caps_as_losses_standard_error=statistics.stdev(scores.values())/math.sqrt(n) if n > 1 else None)
+    metrics = dict(uncertainty=uncertainty, counts=dict(counts), resolved=resolved, score=points/resolved if resolved else None,
                    caps_as_losses=points/len(games), games=games, incremental_usd=0)
-    cycle = dict(cycle_id="local", started_at=record["pipeline"]["started_at"], ended_at=ended,
+    cycle = dict(cycle_id="local", started_at=started_at, ended_at=ended,
                  elapsed_seconds=elapsed, data_volume={"games": len(games)}, diagnostics=dict(counts=counts),
                  interim_result="Development only")
-    record["pipeline"].update(ended_at=ended, total_experiment_elapsed_seconds=elapsed,
+    record["pipeline"].update(started_at=started_at, ended_at=ended, total_experiment_elapsed_seconds=elapsed,
                               candidate_pipeline_elapsed_seconds=0, final_evaluation_elapsed_seconds=elapsed,
                               cycles=[cycle])
     reason = "Development openings cannot confirm promotion."
@@ -288,6 +304,7 @@ def execute(controller, exp, godot, probe):
 
     admission.reserve(Request(exp, attempt, cap, len(jobs), 0))
     start = time.monotonic()
+    started_at = arena.now()
     deadline = start + cap - 2
     try:
         recovery = Recovery(controller)
@@ -318,7 +335,7 @@ def execute(controller, exp, godot, probe):
                 recovery.reconcile(exp, attempt, {worker}, [receipt])
                 games.append(game)
         poll()
-        record = complete(plan, games, time.monotonic()-start)
+        record = complete(plan, games, started_at, time.monotonic()-start)
         sha = store(controller, exp, attempt, dict(record=record, plan_sha256=digest(encode(plan))), "important")
         controller.link_evidence(exp, attempt, "arena:" + sha, "Verified paired results")
         failed = False
@@ -344,7 +361,9 @@ def report(controller, exp):
         if event["action"] == "recovery" and event["attempt_id"] == attempt:
             receipts.update(event["data"].get("results", {}))
     refs = [v[6:] for v in item["evidence"] if re.fullmatch("arena:[a-f0-9]{64}", v)]
-    if not refs:
+    accounting = [e for e in state["events"] if e.get("attempt") == attempt]
+    finish = next((e for e in accounting if e["action"] == "finish"), None)
+    if not finish or finish["failed"]:
         games = []
         for game_id, receipt in receipts.items():
             data = read(controller, attempt, receipt["sha256"])
@@ -352,10 +371,13 @@ def report(controller, exp):
             if OUTCOME[game["winner_agent"]] != receipt["outcome"]:
                 raise ValueError("Inconsistent receipt")
             games.append(dict(game, attempt=attempt, replay=receipt["sha256"]))
-        if any(e.get("attempt") == attempt and e["action"] == "reserve" for e in state["events"]):
-            return dict(record=dict(plan["record"], status="in_progress"), games=games)
-        return dict(record=plan["record"], games=[])
-    if len(refs) != 1:
+        record = deepcopy(plan["record"])
+        if finish:
+            record.update(status="invalidated", invalidation_reason="Arena attempt failed or stopped.")
+        elif any(e["action"] == "reserve" for e in accounting):
+            record.update(status="in_progress")
+        return dict(record=records.validate_record(record), games=games)
+    if len(refs) != 1 or finish["games"] != len(jobs):
         raise ValueError("Expected one complete Arena manifest")
     data = read(controller, attempt, refs[0])
     record = records.validate_record(data["record"])

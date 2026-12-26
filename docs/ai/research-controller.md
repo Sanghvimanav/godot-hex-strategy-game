@@ -89,7 +89,7 @@ development, use a fresh unbound planned record with the following conditions.
   Set decision_time_budget_ms to 5000, the observed latency target for
   fixed-work search. Include import time in the compute budget.
 * Pin control_revision as git: plus a full SHA containing the single-game
-  Arena runner. Use its bare SHA for rules_version. Pin code_revision as
+  Arena runner that records replay termination reasons. Use its bare SHA for rules_version. Pin code_revision as
   git: plus the Challenger SHA. The project trees must match except for
   pure_state_opponent_response_search.gd and pure_state_evaluator.gd under
   src/simulation. The runner extracts the control project and loads the
@@ -97,7 +97,8 @@ development, use a fresh unbound planned record with the following conditions.
 * Use handwritten_arena.identity(profile) for handwritten_evaluator and
   challenger. A profile has name, own and replies (1 through 8), and optional
   boolean flags joint_edits, selective_depth and distinct_threats. Use distinct
-  names and identical own and replies limits. Set opponents to the single
+  names and identical own, replies and selective_depth limits. Actual
+  simulations and latency can vary. Set opponents to the single
   control name followed by @ and control_revision.
 
 After checking the no-game preview, queuing and starting, the explicit commands
@@ -110,12 +111,20 @@ python3 "$tool" --root "$root" replay "$experiment_id" "$game_id"
 ```
 
 Each Godot process plays one game and verifies its orders through the canonical
-rollout. A game launch consumes one slot even if interrupted. Elapsed worker
-seconds round up. A stop ends the worker and retains prior verified receipts.
-Report returns partial games or the completed diagnostic-only record and
-manifest digest. Scores exclude unresolved games and include separate
-cap-as-loss sensitivity. Replay verifies the private artifact digest and
-returns recorded orders without another simulation. Keep replay output local.
+rollout, including winner and termination reason. A separate supervisor
+kills Godot at the deadline or when the controller exits. If the controller
+crashes, reconcile outstanding reservations before resuming. A game launch
+consumes one slot even if interrupted. Elapsed worker seconds round up for
+accounting. The evaluation cycle starts at execution after reservation.
+
+Report returns verified receipts while settlement is pending. A failed or
+stopped attempt is invalidated at settlement and retains those receipts.
+Only successful settlement exposes the completed diagnostic record and
+manifest digest. Scores exclude unresolved games. The separate cap-as-loss
+score includes every game and reports a descriptive standard error across
+opening means (both factions together). One opening is insufficient to
+estimate that error. Replay verifies the private artifact digest and returns
+recorded orders without another simulation. Keep replay output local.
 The linked compact manifest is stored under artifacts/ATTEMPT/DIGEST. Review
 the versioned record and compact evidence for consolidation before releasing
 development traces through [recovery](research-recovery.md). No automatic
