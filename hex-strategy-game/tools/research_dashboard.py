@@ -11,7 +11,7 @@ import sqlite3
 
 from arena_dashboard import BAD_INPUT
 from research_controller import Controller
-from research_evidence import load_screen, verify_conduct
+from research_evidence import load_controller, load_screen, verify_conduct
 from research_execution import OUTCOME, private_root
 from research_league import DOCS, leaderboard, summary
 from research_resources import budget_summary
@@ -79,6 +79,38 @@ def experiment(run):
                 at=record["measurements"][0]["recorded_at"] if record["measurements"] else None)
 
 
+def reviewed_weaknesses(pairs, controller, runs):
+    state = controller.status()
+    items = state["experiments"]
+    reviews = {e["experiment_id"]: e for e in state["events"] if e["action"] == "iteration"}
+    findings = []
+    failed = False
+    for control, trial in pairs:
+        item = items[trial]
+        if trial not in reviews or item["plan"].get("iteration", {}).get("control") != control:
+            continue
+        event = reviews[trial]
+        decision = event["decision"]
+        refs = []
+        for arm in (control, trial):
+            sha = runs[arm]["sha256"]
+            if "arena:" + sha not in items[arm]["evidence"]:
+                raise ValueError("Unlinked review evidence")
+            refs.append(items[arm]["attempt_id"] + ":" + sha)
+        if event["attempt_id"] != item["attempt_id"] or decision["evidence"] != refs:
+            raise ValueError("Stale review evidence")
+        # The matched reader validates finding codes and emits only game references and flags.
+        for finding in decision["findings"]:
+            if finding["experiment_id"] != trial:
+                raise ValueError("Finding belongs to a different trial")
+            findings.append(finding)
+        failed |= decision["regression_review"] == "Failed"
+    report = weakness_report.report(pairs, controller, findings)
+    if failed:
+        report["blocks"].append("regression_failed")
+    return report
+
+
 class Dashboard:
     def __init__(self, root=None, screens=(), roster=None, pairs=()):
         if root and screens:
@@ -110,13 +142,18 @@ class Dashboard:
                 if self.root:
                     attempt = item["attempt_id"]
                     row.update(limit=item["plan"]["budget"]["games"])
-                    if not any(e.get("attempt") == attempt for e in events):
+                    actions = {e["action"] for e in events if e.get("attempt") == attempt}
+                    if not actions:
                         row.update(status="planned")
                         continue
-                    run = controller.report(exp)
-                    for game in run["games"]:
-                        trace = controller.replay(exp, game["game_id"])
-                        verify_conduct(run["record"], game, trace, *trace["history"])
+                    if "offline" in actions:
+                        run, _ = load_controller(controller, exp)
+                    else:
+                        # Live Arena attempts may still be in progress.
+                        run = controller.report(exp)
+                        for game in run["games"]:
+                            trace = controller.replay(exp, game["game_id"])
+                            verify_conduct(run["record"], game, trace, *trace["history"])
                 else:
                     run, _ = screen_run(item)
                 row.update(experiment(run))
@@ -134,11 +171,11 @@ class Dashboard:
             pass
         if self.pairs:
             try:
-                verified = {r["record"]["experiment_id"] for r in runs}
+                verified = {r["record"]["experiment_id"]: r for r in runs}
                 if any(exp not in verified for pair in self.pairs for exp in pair):
                     raise ValueError("Missing pair")
                 if self.root:
-                    data["weaknesses"] = weakness_report.report(self.pairs, controller)
+                    data["weaknesses"] = reviewed_weaknesses(self.pairs, controller, verified)
                 else:
                     paths = [(self.screens[a], self.screens[b]) for a, b in self.pairs]
                     data["weaknesses"] = weakness_report.report(paths)
