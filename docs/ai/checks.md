@@ -35,3 +35,8 @@ copies the archive into a private temporary directory, rejects symlinks,
 checks all receipts and compares the result with [the index](pilot140/audit.json)
 before printing JSON. It never resumes the queue. Keep the archive outside
 the worktree and leave the campaign stopped.
+
+## Check an experiment
+
+Run [the offline preflight](preflight.md) with `scripts/ai experiment validate PLAN`.
+The integration suite and relevant Godot Tests runs cover this CLI alongside the mirrored fixture.
