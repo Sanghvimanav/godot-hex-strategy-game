@@ -25,12 +25,12 @@ def identity(profile):
             "configuration": json.dumps(profile, sort_keys=True)}
 
 
-def freeze(plan, revision):
+def local_conditions(plan, revision, source):
     if not records.COMMIT_SHA_PATTERN.fullmatch(revision):
         raise ValueError("missing code lineage")
     seeds = plan.get("seeds")
     if not seeds or any(type(seed) is not int or not 0 < seed < 2**31 for seed in seeds) or len(set(seeds)) != len(seeds):
-        raise ValueError("declare distinct validation seeds")
+        raise ValueError("declare distinct opening seeds")
     if type(plan.get("incremental_usd")) is not int or plan["incremental_usd"] != 0:
         raise ValueError("only known zero incremental cost is allowed")
     for key, required in (("game_cap", 2 * len(seeds)), ("seconds_cap", 1)):
@@ -54,23 +54,27 @@ def freeze(plan, revision):
             raise ValueError("expected boolean search flags")
     if plan["champion"]["name"] == plan["challenger"]["name"]:
         raise ValueError("distinct policy names required")
+    return {
+        "code_revision": "git:" + revision, "rules_version": revision,
+        "fixture_or_seed_source": source, "plan": plan,
+        "challenger": identity(plan["challenger"]),
+        "handwritten_evaluator": identity(plan["champion"]),
+        "execution": {"runner_type": "local CPU", "worker_count": 1,
+                      "hardware": platform.platform(), "decision_time_budget_ms": TARGET_MS,
+                      "timing": "observed target only, fixed work"},
+    }
+
+
+def freeze(plan, revision):
     started = now()
-    source = "compact-v4-" + "-".join(map(str, plan["seeds"]))
+    source = "compact-v4-" + "-".join(map(str, plan.get("seeds") or []))
     record = {
         "record_schema_version": 1, "experiment_id": plan["experiment_id"],
         "status": "planned", "created_at": started, "hypothesis": plan["hypothesis"],
         "controlled_change": "Swap named handwritten search settings across both factions.",
         "interpretation": "Pending", "next_decision": "Inspect validation evidence.",
         "authorship": dict.fromkeys(["hypothesis", "interpretation", "next_decision"], "agent"),
-        "frozen_conditions": {
-            "code_revision": "git:" + revision, "rules_version": revision,
-            "fixture_or_seed_source": source, "plan": plan,
-            "challenger": identity(plan["challenger"]),
-            "handwritten_evaluator": identity(plan["champion"]),
-            "execution": {"runner_type": "local CPU", "worker_count": 1,
-                          "hardware": platform.platform(), "decision_time_budget_ms": TARGET_MS,
-                          "timing": "observed target only, fixed work"},
-        },
+        "frozen_conditions": local_conditions(plan, revision, source),
         "data_sources": [{"source_id": source, "role": "familiar_evaluation"}],
         "pipeline": {"started_at": started, "cycles": [], "training_source_ids": []},
         "raw_evidence": [], "measurements": [], "amendments": [],
@@ -102,6 +106,11 @@ def verified_run(plan, manifest, traces, revision, rules, expected):
     if (manifest["code_revision"] != revision or manifest["rules_version"] != rules
             or manifest["arena_suite_version"] != 4 or manifest["map_profile"] != "compact_v1"):
         raise ValueError("arena lineage mismatch")
+    return verified_games(plan, manifest, traces, expected)
+
+
+def verified_games(plan, manifest, traces, expected):
+    """Check mirrored results after the caller verifies its own suite and revision."""
     games = manifest["games"]
     if len(traces) != len(games) or [(g["scenario_seed"], g["challenger_group"]) for g in games] != expected:
         raise ValueError("missing mirrored games or traces")
@@ -191,7 +200,7 @@ def complete(record, manifest, traces):
     return record
 
 
-def run(plan, root, godot):
+def clean_revision():
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=PROJECT, text=True).strip()
 
@@ -200,7 +209,11 @@ def run(plan, root, godot):
     # Include ignored runtime inputs too. Godot cache and generated sidecars are local.
     if git("ls-files", "--others", "--", ".", ":!*.uid", ":!.godot", ":!*.pyc"):
         raise ValueError("remove or commit untracked project inputs before measurement")
-    revision = git("rev-parse", "HEAD")
+    return git("rev-parse", "HEAD")
+
+
+def run(plan, root, godot):
+    revision = clean_revision()
     record = freeze(plan, revision)
     experiment = record["experiment_id"]
     out = root / experiment
