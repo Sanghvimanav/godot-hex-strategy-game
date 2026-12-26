@@ -41,6 +41,44 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(dashboard.summary()["mode"], "unavailable")
             self.assertFalse((root / "queue.json").exists())
 
+    def test_weaknesses_include_only_the_verified_pairs_review_flags(self):
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+        from ml.tests.test_research_iteration import Fixture, pair
+        from ml.tests.test_research_resources import idle
+        from research_dashboard import Snapshot
+        from research_resources import Admission, Request
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            controller = Fixture(root)
+            controller.runs = {}
+            admission = Admission(root, probe=idle, clock=lambda: datetime(2026, 12, 25, 22, tzinfo=timezone.utc))
+            plans = pair()
+            other_control = pair("other")[0]
+            for plan in (*plans, other_control):
+                controller.queue(plan, "fixture")
+            for plan in (*plans, other_control):
+                exp = plan["record"]["experiment_id"]
+                admission.reserve(Request(exp, exp + ":1", 30, 16, 0))
+                admission.finish(exp + ":1", seconds=15, games=16)
+            controller.measure([other_control])
+            review = controller.measure(plans)
+            game = controller.report(review["trial"])["games"][0]["game_id"]
+            finding = dict(experiment_id=review["trial"], game_id=game, finding="critical_tactical_failure")
+            controller.iterate(dict(review, findings=[finding], tradeoffs="PRIVATE", regression_review="Failed"))
+
+            with patch.object(Snapshot, "report", controller.report), patch.object(Snapshot, "replay", controller.replay):
+                data = Dashboard(root=root, pairs=[("exp-control-a", "exp-trial-a")]).summary()
+                self.assertEqual(data["weaknesses"]["blocking_findings"], [finding])
+                self.assertCountEqual(data["weaknesses"]["blocks"], ["critical_tactical_failure", "regression_failed"])
+                self.assertNotIn("PRIVATE", json.dumps(data))
+                other = Dashboard(root=root, pairs=[("exp-control-other", "exp-trial-a")]).summary()
+                self.assertEqual(other["weaknesses"]["blocks"], [])
+                controller.runs["exp-trial-a"]["sha256"] = "0" * 64
+                stale = Dashboard(root=root, pairs=[("exp-control-a", "exp-trial-a")]).summary()
+                self.assertEqual(stale["weaknesses"], "unavailable")
+
     def test_known_screen_and_removed_replay(self):
         from ml.tests.test_research_league import screen
         with tempfile.TemporaryDirectory() as tmp:
