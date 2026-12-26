@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arena research</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="arena.css">
+<link rel="stylesheet" href="dashboard.css">
+<script defer src="dashboard.js"></script>
+</head>
+<body>
+<header>
+  <div class="bar"><strong><svg aria-hidden="true" viewBox="0 0 32 32" width="30" height="30"><path fill="#116752" fill-rule="evenodd" d="M16 0L30 8V24L16 32L2 24V8ZM16 5L7 10V22L16 27L25 22V10ZM16 10L21 13V19L16 22L11 19V13Z"/></svg>Arena research</strong>
+  <div class="tools"><a download="arena-summary.json" href="summary.json">Export summary</a><button id="refresh">Refresh</button></div></div>
+  <nav aria-label="Research">
+    <a href="#overview">Overview</a><a href="#arena">Live Arena</a><a href="#experiments">Experiments</a>
+    <a href="#league">League</a><a href="#weaknesses">Weaknesses</a><a href="#resources">Resources</a>
+  </nav>
+</header>
+<div id="source" role="status">Checking local evidence…</div>
+<main></main>
+</body>
+</html>

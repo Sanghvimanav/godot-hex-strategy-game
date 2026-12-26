@@ -161,6 +161,18 @@ class Controller:
         self.root = Path(root)
         self.history = self.root / "queue.json"
 
+    def _read_events(self):
+        journal = json.loads(self.history.read_text())
+        events = journal.get("events") if isinstance(journal, dict) else None
+        if (not isinstance(events, list) or journal.get("version") != 1
+                or journal.get("sha256") != _checksum(events)):
+            raise ValueError("Invalid research journal, restore from backup")
+        return events
+
+    def read_snapshot(self):
+        """Read one atomically published journal without initializing or changing it."""
+        return _Transaction(self._read_events())
+
     @contextmanager
     def locked_status(self):
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -168,17 +180,12 @@ class Controller:
             fcntl.flock(lock, fcntl.LOCK_EX)
             lock.seek(0, os.SEEK_END)
             try:
-                journal = json.loads(self.history.read_text())
+                events = self._read_events()
             except FileNotFoundError:
                 if lock.tell() or (self.root / "queue.sqlite").exists():
                     raise ValueError("Missing research journal, restore from backup")
                 self._commit([])
                 events = []
-            else:
-                events = journal.get("events") if isinstance(journal, dict) else None
-                if (not isinstance(events, list) or journal.get("version") != 1
-                        or journal.get("sha256") != _checksum(events)):
-                    raise ValueError("Invalid research journal, restore from backup")
             if not lock.tell():
                 lock.write("initialized")
                 lock.flush()
