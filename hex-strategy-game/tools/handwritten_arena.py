@@ -12,6 +12,7 @@ import experiment_records as records
 PROJECT = Path(__file__).resolve().parents[1]
 ROLES = ("champion", "challenger")
 TARGET_MS = 5000
+FLAGS = {"distinct_threats", "joint_edits", "selective_depth"}
 
 
 def now():
@@ -46,7 +47,10 @@ def freeze(plan, revision):
         for key in ("own", "replies"):
             if type(profile.get(key)) is not int or not 1 <= profile[key] <= 8:
                 raise ValueError("expected bounded plan counts")
-        if any(type(flag) is not bool for flag in profile.get("flags", {}).values()):
+        flags = profile.get("flags", {})
+        if not isinstance(flags, dict) or set(flags) - FLAGS:
+            raise ValueError("unsupported search flags")
+        if any(type(flag) is not bool for flag in flags.values()):
             raise ValueError("expected boolean search flags")
     if plan["champion"]["name"] == plan["challenger"]["name"]:
         raise ValueError("distinct policy names required")
@@ -118,7 +122,7 @@ def verified_metrics(record, manifest, traces):
                         fixed_other_group_actions={}, own_max_plans=profile["own"],
                         opponent_max_plans=profile["replies"], **profile.get("flags", {}))
         # Earlier runs predate the flags. Missing flags were disabled.
-        for flag in ("distinct_threats", "joint_edits", "selective_depth", "paired_forecast"):
+        for flag in FLAGS:
             if settings.get(flag, False) != profile.get("flags", {}).get(flag, False):
                 raise ValueError("policy flag mismatch")
         if manifest[role + "_profile"] != profile["name"] or any(settings.get(k) != v for k, v in required.items()):

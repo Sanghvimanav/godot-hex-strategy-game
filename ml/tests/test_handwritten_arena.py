@@ -70,6 +70,12 @@ class HandwrittenArenaTest(unittest.TestCase):
                 arena.run(self.plan, root / "results", "unused")
             self.assertFalse((root / "results").exists())
 
+    def test_screening_rejects_unsupported_search_flags(self):
+        for flags in ({"paired_forecast": True}, ["selective_depth"]):
+            challenger = {**self.plan["challenger"], "flags": flags}
+            with self.subTest(flags=flags), self.assertRaisesRegex(ValueError, "unsupported search flags"):
+                arena.freeze({**self.plan, "challenger": challenger}, self.revision)
+
     def test_screening_policy_and_seed_reservations(self):
         script = {"name": "pred", "specialist": "predictive"}
         plan = {**self.plan, "champion": script, "game_cap": 16, "seeds": list(range(630000, 630008))}
