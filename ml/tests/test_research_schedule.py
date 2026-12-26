@@ -221,3 +221,13 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(self.check()["reports"], [])
         weekly = self.check(START + timedelta(days=7))["reports"][-1]
         self.assertEqual(weekly["directions"], {"defense": {"rejected": 1, "next_action": "diagnose"}})
+
+        from research_dashboard import Dashboard
+        self.controller.rebuild()
+        before = self.controller.history.read_bytes()
+        snapshot = Dashboard(root=self.root).summary()
+        self.assertEqual(snapshot["mode"], "stopped")
+        self.assertEqual(snapshot["index"], "fresh")
+        self.assertEqual({row["id"] for row in snapshot["experiments"]},
+                         {plan["record"]["experiment_id"] for plan in plans})
+        self.assertEqual(self.controller.history.read_bytes(), before)
