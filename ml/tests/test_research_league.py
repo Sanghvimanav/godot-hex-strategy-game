@@ -51,6 +51,48 @@ class ResearchLeagueTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unmatched starts"):
                 load_screen(folder)
 
+    def test_unpinned_screens_require_recorded_starts_and_consistent_outcomes(self):
+        from research_evidence import load_screen
+        for change in ("empty", "null", "reason", "survivors", "capture"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp:
+                folder = screen(Path(tmp))
+                path = folder / "traces.jsonl"
+                traces = [json.loads(row) for row in path.read_text().splitlines()]
+                if change in ("empty", "null"):
+                    for trace in traces:
+                        trace["history"][0]["state_before"] = {} if change == "empty" else None
+                elif change == "reason":
+                    traces[0]["termination_reason"] = "elimination"
+                elif change == "capture":
+                    traces[1]["history"][-1]["command_hex_capture_completed"] = dict(terran=False, zerg=True)
+                else:
+                    manifest = json.loads((folder / "manifest.json").read_text())
+                    manifest["games"][1].update(termination_reason="elimination",
+                                                final_alive_counts=dict(terran=0, zerg=1))
+                    manifest["termination_counts"]["elimination"] = manifest["termination_counts"].pop("command_hex_capture")
+                    (folder / "manifest.json").write_text(json.dumps(manifest))
+                path.write_text("".join(json.dumps(t) + "\n" for t in traces))
+                with self.assertRaises(ValueError):
+                    load_screen(folder)
+
+    def test_screen_rejects_recorded_conduct_violations(self):
+        from research_evidence import load_screen
+        for level, flag, value in [("game", "legal_play", False),
+                                   ("trace", "hidden_information_leak", True),
+                                   ("history", "illegal_action", True),
+                                   ("history", "fair_information", False)]:
+            with self.subTest(flag=flag), tempfile.TemporaryDirectory() as tmp:
+                folder = screen(Path(tmp))
+                path = folder / "traces.jsonl"
+                traces = [json.loads(row) for row in path.read_text().splitlines()]
+                manifest = json.loads((folder / "manifest.json").read_text())
+                row = dict(game=manifest["games"][0], trace=traces[0], history=traces[0]["history"][0])[level]
+                row[flag] = value
+                (folder / "manifest.json").write_text(json.dumps(manifest))
+                path.write_text("".join(json.dumps(t) + "\n" for t in traces))
+                with self.assertRaisesRegex(ValueError, "conduct"):
+                    load_screen(folder)
+
     def test_cli_reports_archived_draw_and_missing_opponents_without_ranking(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = screen(Path(tmp))

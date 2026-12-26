@@ -23,7 +23,11 @@ on registered validation openings use Arena record and trace consistency
 checks without a published digest. For [controller](research-controller.md)
 development results, repeat `--experiment` with explicit IDs in one private
 root and use a roster pinned to that control revision. The CLI verifies each
-completed report and replay. Keep pools and rules revisions separate. The
+completed report and replay. The league and weakness report reject conduct
+violations recorded on the experiment, game, trace or any turn. Validation
+screens require a nonempty starting state, consistent survivors and matching
+capture evidence and trace termination reasons where recorded. Historical
+T20 traces omit the reason on the trace itself. Keep pools and rules revisions separate. The
 Python function `leaderboard(roster, reports)` expects already verified
 reports. Use the CLI for files. Rebuilding reads canonical evidence directly,
 independent of the disposable controller index.

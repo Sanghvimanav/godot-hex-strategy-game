@@ -4,7 +4,27 @@ from pathlib import Path
 
 import arena_comparison
 import handwritten_arena as arena
-from research_execution import FAMILIES, CAPS, ROOT, digest, encode
+from research_execution import FAMILIES, CAPS, ROOT, digest, encode, verify_outcome
+
+
+def verify_conduct(*rows):
+    if any(row.get("illegal_action") or row.get("hidden_information_leak")
+           or row.get("legal_play", True) is not True
+           or row.get("fair_information", True) is not True for row in rows):
+        raise ValueError("Invalid research conduct")
+
+
+def load_controller(controller, exp):
+    run = controller.report(exp)
+    record, games = run["record"], run["games"]
+    if record["experiment_id"] != exp or record["status"] != "completed":
+        raise ValueError("Expected completed controller evidence")
+    traces = []
+    for game in games:
+        trace = controller.replay(exp, game["game_id"])
+        verify_conduct(record, game, trace, *trace["history"])
+        traces.append(trace)
+    return run, traces
 
 
 def load_screen(folder: Path):
@@ -48,21 +68,17 @@ def load_screen(folder: Path):
         seed = game["scenario_seed"]
         family = FAMILIES[seed % 8]
         pair = f"{family}-s{seed}"
-        winner = game["winner_agent"]
-        reason = game["termination_reason"]
-        cap = winner == "unresolved"
+        verify_conduct(record, game, trace, *trace["history"])
+        verify_outcome(game, trace, legacy_screen=True)
         if (game["base_scenario_id"] != family or game["max_turns"] != CAPS[seed % 8]
                 or game["turns_played"] > game["max_turns"]
                 or game["pair_id"] != pair or trace["pair_id"] != pair
-                or game["game_id"] != pair + "-challenger-" + game["challenger_group"]
-                or game["winner_group"] != (game[winner + "_group"] if winner in arena.ROLES else "")
-                or game["status"] != ("turn_limit" if cap else "terminal")
-                or (cap and (reason != "turn_limit" or game["turns_played"] != game["max_turns"]))
-                or (not cap and reason not in ("command_hex_capture", "simultaneous_command_hex_capture", "elimination"))
-                or (reason == "simultaneous_command_hex_capture" and winner != "draw")
-                or (reason == "command_hex_capture" and winner not in arena.ROLES)):
+                or game["game_id"] != pair + "-challenger-" + game["challenger_group"]):
             raise ValueError("Inconsistent screen game")
-        game["start_sha256"] = digest(encode(trace["history"][0]["state_before"]))
+        start = trace["history"][0].get("state_before")
+        if not isinstance(start, dict) or not start:
+            raise ValueError("Missing recorded opening")
+        game["start_sha256"] = digest(encode(start))
     for first, second in zip(games[::2], games[1::2]):
         arena_comparison.verify_pair(first, second)
     return record, manifest, traces

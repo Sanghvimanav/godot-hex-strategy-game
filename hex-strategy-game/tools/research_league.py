@@ -12,7 +12,7 @@ import sys
 import arena_comparison
 import handwritten_arena as arena
 from research_controller import Controller
-from research_evidence import load_screen
+from research_evidence import load_controller, load_screen, verify_conduct
 from research_execution import FAMILIES, SIDES, ROOT, digest, encode
 
 DOCS = ROOT / "docs/ai"
@@ -211,6 +211,7 @@ def leaderboard(roster, reports):
         key = digest(encode(candidate))
         candidates[key] = candidate
         games = report["games"]
+        verify_conduct(record, *games)
         if not games or len(games) % 2:
             raise ValueError("expected complete mirrored games")
         for a, b in zip(games[::2], games[1::2]):
@@ -246,11 +247,7 @@ def sources(args):
             raise ValueError("controller root required")
         controller = Controller(args.root)
         for exp in args.experiment:
-            report = controller.report(exp)
-            if report["record"]["status"] != "completed":
-                raise ValueError("incomplete experiment")
-            for game in report["games"]:
-                controller.replay(exp, game["game_id"])
+            report, _ = load_controller(controller, exp)
             yield report
 
 

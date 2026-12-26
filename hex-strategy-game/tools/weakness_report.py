@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 from arena_comparison import opening, signature
-from research_evidence import load_screen
+from research_evidence import load_controller, load_screen
 from handwritten_arena import TARGET_MS
 from specialist_report import retreats
 
@@ -27,23 +27,16 @@ def read_run(ref, controller):
         record, manifest, traces = load_screen(Path(ref))
         games = manifest["games"]
     else:
-        run = controller.report(ref)
+        run, traces = load_controller(controller, ref)
         record, games = run["record"], run["games"]
-        if record["experiment_id"] != ref or record["status"] != "completed":
-            raise ValueError("Expected completed controller evidence")
-        traces = [controller.replay(ref, g["game_id"]) for g in games]
     exp = record["experiment_id"]
     if not re.fullmatch(r"exp-[a-z0-9-]+", exp) or not games or len(games) != len(traces):
         raise ValueError("Invalid experiment")
     for g, t in zip(games, traces):
         history = t["history"]
-        evidence = (record, g, t, *history)
         if (g["valid"] is not True or len(history) != g["turns_played"]
                 or len(t["decision_times_ms"]) != len(history)
                 or any(g[k] != t[k] for k in ("game_id", "pair_id", "winner_agent"))
-                or any(row.get("illegal_action") or row.get("hidden_information_leak")
-                       or row.get("legal_play", True) is not True
-                       or row.get("fair_information", True) is not True for row in evidence)
                 or any(turn["turn"] != i for i, turn in enumerate(history, 1))
                 or any(type(ms) not in (int, float) or not math.isfinite(ms) or ms < 0
                        for timing in t["decision_times_ms"] for ms in timing.values())):
