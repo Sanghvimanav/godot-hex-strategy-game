@@ -1,0 +1,127 @@
+{
+  "arms": {
+    "exp-p140-control-distinct-threats:1": {
+      "launches": 16,
+      "manifest": "51d1ce1b3b86f263d4654ea2d0451b46faf9226429d4db9347f45ba55e99ff0b",
+      "receipts": {
+        "attrition-s57134-challenger-terran": "8241dcf1366b84011687a26373cc547526783240551e559c07cdd44c18301cac",
+        "attrition-s57134-challenger-zerg": "200c4269f0a9502a4ef6847ef961386703ece7027f2bb62740552dfd8624c6f0",
+        "baneling_flank-s65053-challenger-terran": "9543dd78b0d65457116a59a4ebfe9601e318e70f161769723e30211ca0117a5f",
+        "baneling_flank-s65053-challenger-zerg": "4a523fe9c6a9ae03f2ab3b1d14ca02f61ce4dad45170be8c988b927c89d579d1",
+        "fester_siege-s49215-challenger-terran": "3f6db7508c67c39bf59deb1c0e76dd770184982d12562ccc0d6bb52099672ab0",
+        "fester_siege-s49215-challenger-zerg": "2a7dd5f66c0643c90eb70a247a4446c54f82c0bc202e2fbb1e4381978c59be1f",
+        "hydra_crossfire-s33377-challenger-terran": "70d9405ad06ff31de0d373a01fcdb0977a50a42c01f24c149e562283c0f60de4",
+        "hydra_crossfire-s33377-challenger-zerg": "2bd14199ba9f77b8a5276fd85bea7bf432f78680481eb8f112374927aad5f163",
+        "medic_hold-s25458-challenger-terran": "11a5d816eac13511e3ccd1ddd2699eb2f5f295b37fa42ac0cc6dd38dda381f0a",
+        "medic_hold-s25458-challenger-zerg": "1e6ad424dd3f878a3365822257da1a7de19a5d01fde17634d647022a73d2b646",
+        "mixed_force-s41296-challenger-terran": "bbba86822bd4b426aa54a4736885df9a550d0e3d5e7150e8de76abfcb52149bf",
+        "mixed_force-s41296-challenger-zerg": "c0f861b223347e35defb75a9f8c396843a58c847618714a7c90f92b8d15a099f",
+        "scout_kite-s80891-challenger-terran": "782cc1a99a067155e1d0d3995c4c6dd4d299c52a7d7ee74fb6c76dabfc58e13c",
+        "scout_kite-s80891-challenger-zerg": "7b469a4997744f46bbddf15d03df10cca5214231269235f66abdf09cc3ca970c",
+        "worker_screen-s72972-challenger-terran": "aaf516f528249a65969edcc7d8c99f65911d95eaa94167df544c71baa62e100e",
+        "worker_screen-s72972-challenger-zerg": "3edb20399820893573a1efc9e93b487232697e8c862cf736361fb36bce4ed5d7"
+      },
+      "seconds": 44
+    },
+    "exp-p140-control-joint-edits:1": {
+      "launches": 16,
+      "manifest": "0890811a6ce4d557723bbb83db1770a5f6b3b90433f8c1254aab412d90a42c0f",
+      "receipts": {
+        "attrition-s120486-challenger-terran": "0d3327be7d4421a160be27ded8978f25c8a42d0cb893197a963a0409887286ec",
+        "attrition-s120486-challenger-zerg": "a843d5c68e4c9f8c5ed0603b5bc240cebb8827dc7f8151eb8807246f542f5499",
+        "baneling_flank-s128405-challenger-terran": "c39892bcf92c63dced4a0cd2d25302bb81eaa344834f86723673f678df209b91",
+        "baneling_flank-s128405-challenger-zerg": "8fedcdd30acc013c6a36fc5903dc5f17c9eef2952093e0668cccd8645662c96e",
+        "fester_siege-s112567-challenger-terran": "f85c25a2b5210dc9c381eee4685d3d2215d9df4a6c7afaef42c09fd0dcd506d8",
+        "fester_siege-s112567-challenger-zerg": "4f871b6aba4a1e0a5b7f44fa810f2c7d043bdea041a08cf70a9b8fb75cca789b",
+        "hydra_crossfire-s96729-challenger-terran": "ae5ab6e294f62c25bc87653bd0b39efbf72d39c5cc09f1c5058ca7fbfd723850",
+        "hydra_crossfire-s96729-challenger-zerg": "9e59c7922c7bf995aa7eb6e68dfb6e9f047e23cfeeb0e3e3ed4591915cdda27b",
+        "medic_hold-s88810-challenger-terran": "b1c5deb07e2ef74af4c759d72331fd020b91a8bd7d9eae55845f2a2f27c58f92",
+        "medic_hold-s88810-challenger-zerg": "f136fcd501c853dc7da210fd417c57da439cf95cc1c4cc8789223526d1adc738",
+        "mixed_force-s104648-challenger-terran": "58896be23a6cc55d118e2d3d9512ddd7454de6c4a6cce597a5af4f646499c1b9",
+        "mixed_force-s104648-challenger-zerg": "264bbd7de1dc1a1bc27c5e2bcec6d3320289d4e67ce5dc39c67eb45bf312e1e3",
+        "scout_kite-s144243-challenger-terran": "59f9a553f5347f2e55cef5545c50e09448de996898a38adaae9ec1ac935dbb34",
+        "scout_kite-s144243-challenger-zerg": "11133dd01776098bbbf082249d352777574254c980bd35daf0f43d56911cb6e0",
+        "worker_screen-s136324-challenger-terran": "cd3dd9fc802676a0f46f5c0b572f89dfe3570f76aa0d0044eb92563702887acf",
+        "worker_screen-s136324-challenger-zerg": "a5ea2f10e2824e02cda3a1538cc72593f58a9a535469d106c73d4086a7c57e79"
+      },
+      "seconds": 44
+    },
+    "exp-p140-stop:1": {
+      "launches": 2,
+      "manifest": null,
+      "receipts": {
+        "medic_hold-s152162-challenger-terran": "02c083cf3420d457ab5fff55315c454a17787c40cd7820deba9e33adf54f68e0"
+      },
+      "seconds": 27
+    },
+    "exp-p140-trial-distinct-threats:1": {
+      "launches": 16,
+      "manifest": "530c8e78371467607cce96b8792565cc515e2400d11d4f9bc14b981a47e868ef",
+      "receipts": {
+        "attrition-s57134-challenger-terran": "c1e4aaaec213ed5efd951398cdd03f446aaa777ff0d60ce192d84fcd07cfc813",
+        "attrition-s57134-challenger-zerg": "dc3e2ddf1c24865e06291f15a5a7f69419228f8589bb495a3ab97b76d5176973",
+        "baneling_flank-s65053-challenger-terran": "0feb0eab68b7ff4e92aa4eda2b6396dfa586b8becf1bde0d277aecc940a4f33f",
+        "baneling_flank-s65053-challenger-zerg": "d12d9e638487e59e3bd81d3cfa6f83ed8c556a68b99e9bd35eb48a51036a1221",
+        "fester_siege-s49215-challenger-terran": "1dc08bbfbe377afd5f5852e29008f2f410fe5bc031e6cf6477dc6185fc9f57db",
+        "fester_siege-s49215-challenger-zerg": "b06a39691fb1d9713efc82c33c483e8b351ec5673d60c5f40eddbe41ea2d7b46",
+        "hydra_crossfire-s33377-challenger-terran": "508598d9a184b9410bca3554522c664820a3a4c209e499ea6da1d98f7b7ce20d",
+        "hydra_crossfire-s33377-challenger-zerg": "cc58927ca2b79aef20ab8c2e00b085d9bf7d4a6a90fd32e9c7f584bd8b203f4a",
+        "medic_hold-s25458-challenger-terran": "eb2c4f6781fa158f6a7d8b02d970cc9e320bda3ca188266ee456ea29b432cf23",
+        "medic_hold-s25458-challenger-zerg": "0aa55148adf61862134ee1b9a6d289e32cf056b83a780877f054cee7f0fe112d",
+        "mixed_force-s41296-challenger-terran": "e76d502a4cb2cac31ff2c87506ca92b9d50162ed3f07d9fdaf8bdceb5614135c",
+        "mixed_force-s41296-challenger-zerg": "b461d1321e4049358218303dee40b660d028897365d48541b0bba6bd9d695cec",
+        "scout_kite-s80891-challenger-terran": "cd7332eb5e082a4ce6da46c70e75d443ef608e4bfdcc1747e85282cd6c8e659e",
+        "scout_kite-s80891-challenger-zerg": "7097a8ba4071c1228fa146d4496b4dfd9e5fa46c6def75b671024c52d601c4d3",
+        "worker_screen-s72972-challenger-terran": "6a87db3df61bf102c126de4576a28672497753d13d395cb7cfed748f69bfd218",
+        "worker_screen-s72972-challenger-zerg": "59e1d1e4251e2dbb29c623a0f3cea551eb344d38131b51de3c5988f4f8698510"
+      },
+      "seconds": 43
+    },
+    "exp-p140-trial-joint-edits:1": {
+      "launches": 16,
+      "manifest": "ba02097a8029f36619183e02c2482af29357827290dfc184c6a6c31ff18b2cfc",
+      "receipts": {
+        "attrition-s120486-challenger-terran": "13818ab9fd5c7f667cf18d0408fec993d4da27ed4874b4135a6617f0426ce1f9",
+        "attrition-s120486-challenger-zerg": "f8bc360be597b60e8231e63f70202c3eedd1190ce458822bc230cd6ff7e341cd",
+        "baneling_flank-s128405-challenger-terran": "5bcb3c258184fea45f7d2f7628c9b00a2bfd42e172dbf14bf7b914a2fdc83139",
+        "baneling_flank-s128405-challenger-zerg": "4087d2ce8fd4d72aeb8eb242d48cd0df52328fe9ec94b7b9f47fe9245350a4ec",
+        "fester_siege-s112567-challenger-terran": "631527337bb14d3f2d465b8a9112544d7b151ba733aacdbe64e4f96bbec1e81d",
+        "fester_siege-s112567-challenger-zerg": "60de87a4c57c944edb27d2f5c7c70afc98f09e0bb397b652d7505e72771e7533",
+        "hydra_crossfire-s96729-challenger-terran": "d1b38301ed04bab77413b60779606fc7ac4d5a287f30ecd65b17c43dc9a32711",
+        "hydra_crossfire-s96729-challenger-zerg": "572aaa4034dee500f6b6d4a1ad049c9bb9573ea54facf5d647190073ca125d9b",
+        "medic_hold-s88810-challenger-terran": "86eb01cf242c33156140aa8e353bd63e7b9f39db6eebaeecb0b86c132d449c91",
+        "medic_hold-s88810-challenger-zerg": "b45c6d51678d83e519c13e31659a9712aaee6453f909bb36552d70979fd4daf9",
+        "mixed_force-s104648-challenger-terran": "4f4b0818c6d03db0d45e7a1e42ba41a70a6893103f3593f5b38b452c61be57d0",
+        "mixed_force-s104648-challenger-zerg": "bd394eccfeb6d5e4a69d92f0da8454ac65fe0cf722574acffbdbdb10cfea4751",
+        "scout_kite-s144243-challenger-terran": "e1e96ee88e41a36e20897d010183822ddcead0540ef30c51155411b1dae21601",
+        "scout_kite-s144243-challenger-zerg": "bff119a35eb56595956c125a2dd92242ff9c074207eecb5148f2ef005d93a659",
+        "worker_screen-s136324-challenger-terran": "e3cbff92b290c9dfb27b5d0a80d6ec9757120ca57e2dcc710cad6a639d22e26d",
+        "worker_screen-s136324-challenger-zerg": "42ff2a9a48ebd5a3d9c4dfc7512ee9eca913ed9d117e394e18456959331f4485"
+      },
+      "seconds": 43
+    }
+  },
+  "daily": {
+    "day": "2026-12-25",
+    "games": {
+      "remaining": 9934,
+      "reserved": 0,
+      "used": 66
+    },
+    "incremental_usd": {
+      "remaining": 0,
+      "reserved": 0,
+      "used": 0
+    },
+    "seconds": {
+      "remaining": 21399,
+      "reserved": 0,
+      "used": 201
+    }
+  },
+  "outcomes": [
+    "inconclusive",
+    "inconclusive"
+  ],
+  "verified": 65
+}

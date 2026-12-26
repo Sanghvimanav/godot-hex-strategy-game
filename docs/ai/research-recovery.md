@@ -62,3 +62,17 @@ corrupt, unreadable or unsafe files separately. If interrupted between deletion
 and journal commit, a subsequent audit reports the file as missing. Never infer
 successful expiry from absence. Keep the private artifact tree stable during
 audit and run maintenance separately from active worker dispatch.
+
+## Retire a failed no-retry attempt
+
+After the worker has exited and all launched games and elapsed seconds have
+been charged in a failed settlement, reconcile a verified absent worker and
+all known completions. An absence recorded before settlement is insufficient.
+Reconcile again after settlement even if the worker was already missing.
+Inspect each outstanding ID and the saved receipts.
+If no retry was authorized, call
+`recovery.acknowledge_failure(experiment_id, attempt_id, pending, reason)`
+with the entire ordered missing list. This permits unrelated work after an
+explicit resume where required. It preserves the missing IDs, failed result,
+original charges and protected traces. A worker return or new partial progress
+requires renewed reconciliation. Never acknowledge uncertain worker state.

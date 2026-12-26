@@ -110,7 +110,7 @@ class _Ledger:
         for experiment in state["experiments"]:
             worker = _summary(state, experiment)
             attempt = worker["attempt_id"]
-            if worker["pending"] and worker["worker"] and (
+            if worker["pending"] and worker["worker"] and not worker["acknowledged_failure"] and (
                     attempt in worker["abandoned"] or attempt not in active):
                 stale.add(attempt)
         return sorted(stale)
@@ -270,6 +270,9 @@ class Admission:
                 if ledger.now + timedelta(seconds=request.seconds) > datetime.fromisoformat(schedule["end"]):
                     return "campaign_expired"
                 reason = ledger.campaign_limit(request.seconds, request.games)
+            if not reason and any(e["action"] == "recovery" and e["experiment_id"] == request.experiment
+                                  and e["data"]["kind"] == "acknowledged_failure" for e in state["events"]):
+                return "failed_attempt_closed"
             if not reason and reserve:
                 state.append("reserve", "simulated local worker", day=ledger.day,
                              since=ledger.now.isoformat(), **asdict(request))

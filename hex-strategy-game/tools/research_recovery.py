@@ -16,13 +16,17 @@ def _summary(status, experiment_id):
         raise ValueError("Unknown experiment")
     current = status["experiments"][experiment_id]["attempt_id"]
     assigned, results, abandoned = {}, {}, {}
+    acknowledged = False
     for event in status["events"]:
         if event["action"] != "recovery" or event["experiment_id"] != experiment_id:
             continue
         data, attempt = event["data"], event["attempt_id"]
-        if data["kind"] == "assigned":
+        if data["kind"] == "acknowledged_failure":
+            acknowledged = True
+        elif data["kind"] == "assigned":
             assigned[attempt] = data
         elif data["kind"] in {"progress", "interrupted", "returned"}:
+            acknowledged = False
             if data["kind"] == "interrupted":
                 abandoned[attempt] = assigned[attempt]["worker"]
             elif data["kind"] == "returned":
@@ -33,9 +37,21 @@ def _summary(status, experiment_id):
         "attempt_id": current,
         "worker": assigned.get(current, {}).get("worker"),
         "abandoned": abandoned,
+        "acknowledged_failure": acknowledged,
         "results": results,
         "pending": [game for game in games if game not in results],
     }
+
+
+def _needs_absence_check(status, attempt):
+    """An older interruption cannot certify absence after failed settlement."""
+    for event in reversed(status["events"]):
+        if event["action"] == "finish" and event["attempt"] == attempt:
+            return event["failed"]
+        if (event["action"] == "recovery" and event["attempt_id"] == attempt
+                and event["data"]["kind"] == "interrupted"):
+            return False
+    return False
 
 
 def _validate_receipt(item):
@@ -79,10 +95,21 @@ def validate_recovery_event(status, experiment_id, attempt_id, data, retry):
             if game != receipt["game_id"] or game not in pending:
                 raise ValueError("Unexpected game result")
             pending.remove(game)
-        if kind == "interrupted" and (abandoned or not pending):
+        if kind == "interrupted" and (not pending or (abandoned and not _needs_absence_check(status, attempt_id))):
             raise ValueError("No active pending work")
         if kind == "returned" and not abandoned:
             raise ValueError("Worker was not missing")
+    elif kind == "acknowledged_failure":
+        # Only an absent, failed, fully charged no-retry attempt can be retired.
+        # Keep its outstanding IDs in the history and protect all its receipts.
+        events = [e for e in status["events"] if e.get("attempt") == attempt_id]
+        reserved = next((e for e in events if e["action"] == "reserve"), {})
+        settled = next((e for e in events if e["action"] == "finish"), {})
+        if (not abandoned or not summary["pending"] or summary["acknowledged_failure"]
+                or data.get("pending") != summary["pending"] or plan["allow_retry"]
+                or reserved.get("experiment") != experiment_id or not settled.get("failed")
+                or _needs_absence_check(status, attempt_id) or settled["games"] < len(summary["results"])):
+            raise ValueError("Require a reconciled failed attempt and exact missing IDs")
     elif kind == "retry":
         if not abandoned or not summary["pending"]:
             raise ValueError("No interrupted work")
@@ -141,7 +168,7 @@ class Recovery:
                     raise ValueError("Unknown or conflicting game")
             missing = summary["worker"] not in live_workers
             abandoned = attempt_id in summary["abandoned"]
-            if missing and pending and not abandoned:
+            if missing and pending and (not abandoned or _needs_absence_check(status, attempt_id)):
                 kind, reason = "interrupted", "Worker absent from inventory"
             elif not missing and abandoned:
                 kind, reason = "returned", "Worker present again in inventory"
@@ -151,6 +178,12 @@ class Recovery:
                 data = {"kind": kind, "results": results}
                 status.record_recovery(experiment_id, attempt_id, reason, data)
             return _summary(status, experiment_id)
+
+    def acknowledge_failure(self, experiment_id, attempt_id, pending, reason):
+        """After verified absence and settlement, permit independent work only."""
+        with self.controller.locked_status() as status:
+            status.record_recovery(experiment_id, attempt_id, reason,
+                                   {"kind": "acknowledged_failure", "pending": pending})
 
     def retry(self, experiment_id, attempt_id, reason):
         with self.controller.locked_status() as status:

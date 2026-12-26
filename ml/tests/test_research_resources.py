@@ -247,3 +247,53 @@ class ResourcesTest(unittest.TestCase):
                           seconds=5, games=1, failed=False)
         with self.assertRaisesRegex(ValueError, "invalid_accounting"):
             self.book.reserve(Request("e", "b", 60, 4, 0))
+
+
+class FailedArenaRecovery(unittest.TestCase):
+    def test_acknowledgment_after_verified_absence_unlocks_only_other_work(self):
+        self.check_retirement({"local"})
+
+    def test_absence_before_later_usage_and_settlement_is_stale_after_restart(self):
+        self.check_retirement(set())
+
+    def check_retirement(self, initial_inventory):
+        import json
+        from research_controller import Controller
+        from research_recovery import Recovery
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            controller = Controller(root)
+            ledger = Admission(root, probe=idle, clock=lambda: datetime(2026, 12, 25, 22, tzinfo=timezone.utc))
+            recovery = Recovery(controller)
+            plan = json.loads((Path(__file__).resolve().parents[2] / "docs/ai/research-plan.json").read_text())
+            exp = plan["record"]["experiment_id"]
+            attempt = exp + ":1"
+            controller.queue(plan, "fixture")
+            controller.start("fixture")
+            request = Request(exp, attempt, 900, 16, 0)
+            other = Request("other", "other:1", 60, 1, 0)
+            ledger.reserve(request)
+            games = [f"g{i}" for i in range(16)]
+            recovery.assign(exp, attempt, "local", games)
+            receipt = dict(game_id="g0", outcome="win", sha256="a" * 64)
+            recovery.reconcile(exp, attempt, initial_inventory, [receipt])
+            ledger.poll(attempt, games=2)
+            ledger.finish(attempt, seconds=7, games=2, failed=True)
+            recovery = Recovery(Controller(root))
+            with self.assertRaises(ValueError):
+                recovery.acknowledge_failure(exp, attempt, games[1:], "Review")
+            recovery.reconcile(exp, attempt, set(), [receipt])
+            self.assertEqual(ledger.check(other), "reconciliation_required")
+            with self.assertRaises(ValueError):
+                recovery.acknowledge_failure(exp, attempt, games[2:], "Review")
+            recovery.acknowledge_failure(exp, attempt, games[1:], "Worker reaped, all missing IDs reviewed")
+            self.assertIsNone(ledger.check(other))
+            self.assertEqual(ledger.check(request), "duplicate_attempt")
+            self.assertEqual(ledger.check(Request(exp, exp + ":2", 30, 1, 0)), "failed_attempt_closed")
+            self.assertEqual(ledger.report()["games"]["used"], 2)
+            snapshot = Recovery(Controller(root)).reconcile(exp, attempt, set(), [receipt])
+            self.assertEqual(snapshot["pending"], games[1:])
+            self.assertEqual(snapshot["results"], {"g0": receipt})
+            recovery.reconcile(exp, attempt, {"local"}, [])
+            self.assertEqual(ledger.check(other), "reconciliation_required")
