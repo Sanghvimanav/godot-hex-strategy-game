@@ -2,17 +2,76 @@
 
 from __future__ import annotations
 
+import argparse
 import fcntl
 import hashlib
 import json
 import os
 import sqlite3
+import sys
 import tempfile
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from experiment_records import validate_record
+from experiment_records import COMMIT_SHA_PATTERN, validate_record
+
+
+def _validate_plan(plan):
+    if not isinstance(plan, dict):
+        raise ValueError("Expected a research plan object")
+    try:
+        json.dumps(plan, allow_nan=False)
+        record = validate_record(plan.get("record"))
+    except TypeError as error:
+        raise ValueError("Malformed research record") from error
+    if record["status"] != "planned" or "backfill" in record:
+        raise ValueError("Expected a fresh planned Experiment record")
+    for field in ("observation", "metric", "success", "failure"):
+        if not isinstance(plan.get(field), str) or not plan[field].strip():
+            raise ValueError(f"Missing {field}")
+    if plan["success"].strip().casefold() == plan["failure"].strip().casefold():
+        raise ValueError("Conflicting success and failure criteria")
+    frozen = record["frozen_conditions"]
+    for revision in (frozen["code_revision"], plan.get("control_revision")):
+        if not (isinstance(revision, str) and revision.startswith("git:")
+                and COMMIT_SHA_PATTERN.fullmatch(revision[4:])):
+            raise ValueError("Challenger and control require git:<full SHA>")
+    if frozen["execution"]["runner_type"] != "local":
+        raise ValueError("Only local plans allowed")
+    opponents = plan.get("opponents")
+    if (not isinstance(opponents, list) or not opponents
+            or any(not isinstance(name, str) or not name.strip() for name in opponents)
+            or len({name.strip() for name in opponents}) != len(opponents)):
+        raise ValueError("Expected distinct frozen opponent identifiers")
+    roles = {"development": "familiar_evaluation", "validation": "unfamiliar_evaluation"}
+    pool = plan.get("pool")
+    sources = record["data_sources"]
+    if (not isinstance(pool, str) or pool not in roles or len(sources) != 1
+            or sources[0]["role"] != roles[pool]
+            or sources[0]["source_id"] != frozen["fixture_or_seed_source"]
+            or record["pipeline"].get("training_source_ids") != []):
+        raise ValueError("Expected one matching development or validation source without training")
+    if type(plan.get("allow_retry")) is not bool:
+        raise ValueError("Declare allow_retry explicitly")
+
+    budget = plan.get("budget")
+    if not isinstance(budget, dict):
+        raise ValueError("Missing budget")
+    games = budget.get("games")
+    seconds = budget.get("compute_seconds")
+    rate = plan.get("seconds_per_game")
+    if (type(games) is not int or not 0 < games <= 10000
+            or type(seconds) is not int or not 0 < seconds <= 3600
+            or type(rate) not in (int, float) or not 0 < rate <= seconds / games
+            or type(budget.get("usd")) not in (int, float) or budget["usd"] != 0):
+        raise ValueError("Invalid or infeasible game, time or cost budget")
+    stops = plan.get("stop_points")
+    if (not isinstance(stops, list) or not stops or stops[-1] != games
+            or any(type(n) is not int or n <= 0 or n % 2 for n in stops)
+            or stops != sorted(set(stops))):
+        raise ValueError("Increasing paired-game stop points must end at game budget")
+    return record["experiment_id"]
 
 
 def _checksum(events):
@@ -25,9 +84,9 @@ class _Transaction(dict):
         super().__init__(mode="idle", experiments={}, events=[])
         self.previous = "idle"
         for event in events:
-            self.apply(event)
+            self._apply(event)
 
-    def apply(self, event):
+    def _apply(self, event):
         if event["action"] == "queue":
             self["experiments"][event["experiment_id"]] = {
                 "plan": event["plan"], "attempt_id": event["attempt_id"], "evidence": []
@@ -48,14 +107,21 @@ class _Transaction(dict):
         self["events"].append(event)
 
     def append(self, action, reason, **details):
+        """Resource accounting extension. Finishing remains legal during a stop."""
+        if action not in {"reserve", "finish"}:
+            raise ValueError("Expected a resource event")
+        if action == "reserve" and self["mode"] in {"paused", "stopped"}:
+            raise ValueError("Admission blocked by controller")
+        self._append(action, reason, **details)
+
+    def _append(self, action, reason, **details):
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("reason required")
-        self.apply(dict(action=action, reason=reason, at=datetime.now(timezone.utc).isoformat(), **details))
-
+        self._apply(dict(action=action, reason=reason, at=datetime.now(timezone.utc).isoformat(), **details))
 
     def pause(self, reason):
         if self["mode"] in {"idle", "running"}:
-            self.append("pause", reason, mode="paused")
+            self._append("pause", reason, mode="paused")
 
     def record_recovery(self, experiment_id, attempt_id, reason, data, *, retry=False):
         """Extension for recovery, which verifies worker loss and reconciles evidence."""
@@ -64,7 +130,7 @@ class _Transaction(dict):
             raise ValueError("Unknown or stale attempt")
         if retry and (self["mode"] != "running" or item["plan"]["allow_retry"] is not True):
             raise ValueError("Retry blocked by controller or plan")
-        self.append("recovery", reason, experiment_id=experiment_id, attempt_id=attempt_id,
+        self._append("recovery", reason, experiment_id=experiment_id, attempt_id=attempt_id,
                     data=data, retry=retry)
 
 
@@ -122,16 +188,19 @@ class Controller:
             return dict(state)
 
     def queue(self, plan, reason):
-        identity = validate_record(plan["record"])["experiment_id"]
+        identity = _validate_plan(plan)
         with self.locked_status() as state:
-            if identity not in state["experiments"]:
-                state.append("queue", reason, experiment_id=identity, attempt_id=identity + ":1", plan=plan)
+            if identity in state["experiments"]:
+                if state["experiments"][identity]["plan"] != plan:
+                    raise ValueError("Frozen plan conflict for " + identity)
+            else:
+                state._append("queue", reason, experiment_id=identity, attempt_id=identity + ":1", plan=plan)
             return dict(state)
 
     def start(self, reason):
         with self.locked_status() as state:
             if state["mode"] == "idle":
-                state.append("start", reason, mode="running")
+                state._append("start", reason, mode="running")
             elif state["mode"] != "running":
                 raise ValueError("Explicit resume required")
             return dict(state)
@@ -144,13 +213,13 @@ class Controller:
     def stop(self, reason):
         with self.locked_status() as state:
             if state["mode"] != "stopped":
-                state.append("stop", reason, mode="stopped")
+                state._append("stop", reason, mode="stopped")
             return dict(state)
 
     def resume(self, reason):
         with self.locked_status() as state:
             if state["mode"] in {"paused", "stopped"}:
-                state.append("resume", reason, mode=state.previous)
+                state._append("resume", reason, mode=state.previous)
             return dict(state)
 
     def link_evidence(self, experiment_id, attempt_id, reference, reason):
@@ -161,7 +230,7 @@ class Controller:
             if not isinstance(reference, str) or not reference.strip():
                 raise ValueError("Evidence reference required")
             if reference not in item["evidence"]:
-                state.append("evidence", reason, experiment_id=experiment_id,
+                state._append("evidence", reason, experiment_id=experiment_id,
                              attempt_id=attempt_id, reference=reference)
             return dict(state)
 
@@ -181,3 +250,40 @@ class Controller:
                 ))
             os.replace(snapshot, self.root / snapshot.name)
             return dict(state)
+
+    def dry_run(self, plan):
+        identity = _validate_plan(plan)
+        games = plan["budget"]["games"]
+        return {"experiment_id": identity, "games": games, "usd": 0,
+                "estimated_compute_seconds": games * plan["seconds_per_game"], "games_launched": 0}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True, help="Private local controller directory")
+    commands = parser.add_subparsers(dest="action", required=True)
+    for action in ("dry-run", "queue", "status", "start", "pause", "resume", "stop", "rebuild"):
+        command = commands.add_parser(action)
+        if action in ("dry-run", "queue"):
+            command.add_argument("plan", type=Path)
+        if action not in ("dry-run", "status", "rebuild"):
+            command.add_argument("--reason", required=True)
+    args = parser.parse_args()
+    controller = Controller(args.root)
+    try:
+        if args.action in ("dry-run", "queue"):
+            plan = json.loads(args.plan.read_text())
+            result = controller.dry_run(plan) if args.action == "dry-run" else controller.queue(plan, args.reason)
+        elif args.action in ("status", "rebuild"):
+            result = getattr(controller, args.action)()
+        else:
+            result = getattr(controller, args.action)(args.reason)
+    except (OSError, ValueError, sqlite3.Error) as error:
+        print(json.dumps({"error": str(error)}), file=sys.stderr)
+        return 1
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
