@@ -1,6 +1,6 @@
 extends Node
 ## Multiplayer game server using ENet (Godot MultiplayerAPI).
-## Phase 1: one game, create_game / join_game, turn execution, broadcast state.
+## Broadcast public status. Project every position for the receiving seat.
 ## Run this scene to host. Clients connect via ENet and send protocol messages via server_receive_packet().
 ## On client, connect to server_message_received to handle incoming messages.
 
@@ -123,29 +123,18 @@ func _generate_short_code() -> String:
 	return code
 
 
-func _serialize_game_state(game: Dictionary) -> Dictionary:
-	var groups_ser: Array = []
-	for g in game.groups:
-		groups_ser.append({
-			name = g.name,
-			ai = g.get("ai", false),
-			player_id = g.get("player_id"),
-			units = g.units.duplicate(true),
-			resources = g.get("resources", {}).duplicate(true)
-		})
-	return {
-		game_id = game.game_id,
-		instance_id = game.instance_id,
-		hex_radius = game.hex_radius,
-		short_code = game.short_code,
-		scenario_id = game.scenario_id,
-		phase = game.phase,
-		turn = game.turn,
-		groups = groups_ser,
-		tile_resources = game.get("tile_resources", {}).duplicate(true),
-		ready_groups = game.player_actions.keys(),
-		roster = _build_roster(game)
-	}
+func _send_positions(game: Dictionary, kind := "game_state", previous := "") -> void:
+	var deliveries := {}
+	var position: Dictionary = game.session.state()
+	for group in game.groups:
+		if group.player_id == null:
+			continue
+		var view := PlayerTurnView.snapshot(position, group.name)
+		var packet := {type = kind, state = _player_state(game, view)}
+		if not previous.is_empty():
+			packet.previous_instance_id = previous
+		deliveries[group.player_id] = packet
+	_deliver_messages(deliveries)
 
 
 func _build_roster(game: Dictionary) -> Array:
@@ -201,26 +190,15 @@ func _auto_fill_game_with_waiting_players(game: Dictionary) -> void:
 	if assigned.size() > 0:
 		game.status = "playing"
 		game.phase = "planning"
-		_broadcast_to_game(game, { type = "game_state", state = _serialize_game_state(game) })
+		_send_positions(game)
 
 
 func _broadcast_to_game(game: Dictionary, msg: Dictionary) -> void:
-	var player_ids: Array = []
-	for g in game.groups:
-		var pid = g.get("player_id")
-		if pid != null:
-			player_ids.append(pid)
-	# Send to remote clients first; then deliver to host. Otherwise the host's
-	# scene change on launch_battle would leave the tree before RPCs reach clients.
-	for pid in player_ids:
-		var peer_id: int = _player_id_to_peer_id.get(pid, -1)
-		if peer_id > 0:
-			client_receive_message.rpc_id(peer_id, msg)
-	for pid in player_ids:
-		var peer_id: int = _player_id_to_peer_id.get(pid, -1)
-		if peer_id == HOST_PEER_ID:
-			host_message_received.emit(msg)
-			break
+	var deliveries := {}
+	for group in game.groups:
+		if group.player_id != null:
+			deliveries[group.player_id] = msg
+	_deliver_messages(deliveries)
 
 
 func _send_to_player(player_id: int, msg: Dictionary) -> void:
@@ -234,18 +212,13 @@ func _send_to_player(player_id: int, msg: Dictionary) -> void:
 
 
 func _all_human_groups_ready(game: Dictionary) -> bool:
-	print("[READY_CHECK] game_id=%s" % game.game_id)
 	for group in game.groups:
 		if group.get("ai", false):
 			continue
 		var gname: String = str(group.get("name", ""))
 		var active_units: Array = group.units.filter(func(u): return u.get("health", 0) > 0)
 		var actions: Array = game.player_actions.get(gname, [])
-		var ready: bool = true
 		if not active_units.is_empty() and actions.is_empty():
-			ready = false
-		print("  group=%s active_units=%d actions=%d ready=%s" % [gname, active_units.size(), actions.size(), str(ready)])
-		if not ready:
 			return false
 	return true
 
@@ -340,7 +313,7 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 				scenario_id = game.scenario_id,
 				your_group = game.groups[0].name
 			})
-			_send_to_player(player_id, { type = "game_state", state = _serialize_game_state(game) })
+			_send_positions(game)
 			_auto_fill_game_with_waiting_players(game)
 		"join_game":
 			if _player_game_id.get(player_id, "") != "":
@@ -370,7 +343,7 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 				your_group = open_group.name,
 				scenario_id = game.scenario_id
 			})
-			_broadcast_to_game(game, { type = "game_state", state = _serialize_game_state(game) })
+			_send_positions(game)
 		"request_snapshot":
 			var game: Dictionary = _games.get(_player_game_id.get(player_id, ""), {})
 			if game.is_empty() or game.game_id != msg.get("game_id") or game.instance_id != msg.get("instance_id"):
@@ -396,7 +369,7 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 			for group in game.groups:
 				seats[group.name] = group.player_id
 			_initialize_match(game, seats)
-			_broadcast_to_game(game, {type = "game_state", previous_instance_id = previous, state = _serialize_game_state(game)})
+			_send_positions(game, "game_state", previous)
 		"launch_battle":
 			if player_id != 1:
 				_send_to_player(player_id, { type = "error", message = "Only the host can start the game" })
@@ -408,7 +381,7 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 			var game = _games.get(gid)
 			if game == null:
 				return
-			_broadcast_to_game(game, { type = "launch_battle", state = _serialize_game_state(game) })
+			_send_positions(game, "launch_battle")
 		_:
 			_send_to_player(player_id, { type = "error", message = "Unknown message type: %s" % msg_type })
 
@@ -481,6 +454,8 @@ func _validate_orders(game: Dictionary, group: Dictionary, actions: Variant) -> 
 	var alive: int = group.units.filter(func(u): return u.health > 0).size()
 	if not actions is Array or actions.is_empty() or actions.size() != alive:
 		return "Choose one action per active unit"
+	# Rejection details must not reveal whether a guessed ID exists in fog.
+	var position := PlayerTurnView.snapshot(game, group.name)
 	var seen := {}
 	for action in actions:
 		if not action is Dictionary or not action.get("unit_id") is int or seen.has(action.unit_id) \
@@ -488,7 +463,7 @@ func _validate_orders(game: Dictionary, group: Dictionary, actions: Variant) -> 
 				or not action.get("path") is Array or not action.path.all(_valid_cell):
 			return "Invalid unit or action"
 		seen[action.unit_id] = true
-		var result := ServerTurnExecutor.validate_action(game, action, group.name)
+		var result := ServerTurnExecutor.validate_action(position, action, group.name)
 		if not result.valid:
 			return result.error
 	return ""
@@ -528,6 +503,11 @@ func _execute_if_ready(game: Dictionary) -> void:
 		deliveries[group.player_id] = {
 			type = "game_state", state = state, turn_result = PlayerTurnView.to_dict(view)
 		}
+	_deliver_messages(deliveries)
+
+
+# Host callbacks may leave the scene synchronously. Send all RPCs first.
+func _deliver_messages(deliveries: Dictionary) -> void:
 	for player_id in deliveries:
 		if _player_id_to_peer_id.get(player_id) != HOST_PEER_ID:
 			_send_to_player(player_id, deliveries[player_id])
@@ -535,9 +515,14 @@ func _execute_if_ready(game: Dictionary) -> void:
 		if _player_id_to_peer_id.get(player_id) == HOST_PEER_ID:
 			_send_to_player(player_id, deliveries[player_id])
 
+
 func _player_state(game: Dictionary, view: Dictionary) -> Dictionary:
-	var state := _serialize_game_state(game)
-	state.merge(view.duplicate(true), true)
+	var state := view.duplicate(true)
+	state.merge({
+		game_id = game.game_id, instance_id = game.instance_id, short_code = game.short_code,
+		scenario_id = game.scenario_id, phase = game.phase,
+		ready_groups = game.player_actions.keys(), roster = _build_roster(game)
+	})
 	for side in state.groups:
 		for seat in game.groups:
 			if seat.name == side.name:

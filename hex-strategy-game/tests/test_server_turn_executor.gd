@@ -13,6 +13,7 @@ static func run_all(tests: Node) -> bool:
 		tests._fail("Automatic passive triggers cannot be submitted as a player order")
 		ok = false
 	ok = _test_submission(tests) and ok
+	ok = await _test_remote_submission(tests, true) and ok
 	ok = await _test_remote_submission(tests) and ok
 	ok = _test_validate_action_valid_move(tests) and ok
 	ok = _test_validate_action_invalid_path(tests) and ok
@@ -416,7 +417,7 @@ static func _waiting_messages(tests: Node, server: Node, host: MultiplayerAPI, c
 	return _poll_until(host, client, func(): return not messages.is_empty()) and ok
 
 
-static func _test_remote_submission(tests: Node) -> bool:
+static func _test_remote_submission(tests: Node, privacy := false) -> bool:
 	var root := Node.new()
 	tests.add_child(root)
 	var host := SceneMultiplayer.new()
@@ -438,14 +439,33 @@ static func _test_remote_submission(tests: Node) -> bool:
 		client.multiplayer_peer = peer
 		ok = _poll_until(host, client, func(): return server.get_connected_players().size() == 2)
 	if ok:
-		server.receive_host_packet({type = "create_game", scenario_id = "eval_phase_fastmove_contact_zergling_vs_scout_hp1"})
-		ok = _poll_until(host, client, func(): return messages.size() == 2)
+		if privacy:
+			ok = _private_match(tests, server, host, client, messages, host_messages)
+		else:
+			ok = await _play_remote(tests, server, host, client, messages, host_messages, peer)
+	GameServer.server_message_received.disconnect(capture)
+	client.multiplayer_peer = original
+	peer.close()
+	tests.get_tree().set_multiplayer(null, root.get_path())
+	root.free()
+	if not ok:
+		tests._fail("ENet privacy or submission lifecycle failed. Got %s" % [messages.map(func(m): return m.type)])
+		return false
+	tests._pass("Private multiplayer positions" if privacy else "Remote board submits only once, even with delayed delivery")
+	return true
+
+
+static func _play_remote(tests: Node, server: Node, host: MultiplayerAPI, client: MultiplayerAPI,
+		messages: Array, host_messages: Array, peer: ENetMultiplayerPeer) -> bool:
+	server.receive_host_packet({type = "create_game", scenario_id = "eval_phase_fastmove_contact_zergling_vs_scout_hp1"})
+	var ok := _poll_until(host, client, func(): return messages.size() == 2)
 	for remote in [false, true]:
 		for move in [false, true]:
 			if ok:
 				ok = _waiting_messages(tests, server, host, client, messages, host_messages, remote, move)
 	if ok:
 		var state: Dictionary = messages.back().state
+		var host_state: Dictionary = host_messages.back().state
 		MultiplayerState.is_multiplayer = true
 		MultiplayerState.pending_battle_state = state
 		MultiplayerState.my_group = "zerg"
@@ -507,7 +527,7 @@ static func _test_remote_submission(tests: Node) -> bool:
 					or view.has("orders") or view.outcome.status != "playing":
 				tests._fail("Each seat needs its own authoritative turn after JSON transport")
 				ok = false
-			elif not await _watch_turn(tests, state, packets.back(), view):
+			elif not await _watch_turn(tests, host_state if pair[1] == "terran" else state, packets.back(), view):
 				ok = false
 		var resolved: Dictionary = messages[1]
 		for loss in ["missing snapshot", "missing result", "gap during playback"]:
@@ -546,16 +566,135 @@ static func _test_remote_submission(tests: Node) -> bool:
 				or host_messages.back() != {type = "interrupted", game_id = state.game_id, instance_id = state.instance_id}:
 			tests._fail("Notify the host when a seated peer disconnects")
 			ok = false
-	GameServer.server_message_received.disconnect(capture)
-	client.multiplayer_peer = original
-	peer.close()
-	tests.get_tree().set_multiplayer(null, root.get_path())
-	root.free()
-	if not ok:
-		tests._fail("Remote submit should freeze the draft before delivery, then wait. Got %s" % [messages.map(func(m): return m.type)])
-		return false
-	tests._pass("Remote board submits only once, even with delayed delivery")
+	return ok
+
+
+static func _private_match(tests: Node, server: Node, host: MultiplayerAPI, client: MultiplayerAPI,
+		messages: Array, host_messages: Array) -> bool:
+	var scenario := Scenarios.get_scenario_by_id("eval_phase_fastmove_contact_zergling_vs_scout_hp1")
+	scenario.id = "fog_test"
+	scenario.groups[1].units[0].cell = Vector2i(5, 0)
+	scenario.groups[1].units[0].unit_id = 2
+	scenario.groups[0].resources = {people = 7}
+	scenario.groups[1].resources = {people = 12}
+	scenario.objectives = {center = [2, 0]}
+	scenario.tile_resources = {HexGrid.get_cell_key(5, 0): {amount = 3, max_amount = 3, resource_type = "people"}}
+	scenario.max_turns = 1
+	Scenarios.available_scenarios.append(scenario)
+	server.receive_host_packet({type = "create_game", scenario_id = scenario.id})
+	server.receive_host_packet({type = "launch_battle"})
+	var ok := _poll_until(host, client, func(): return messages.size() >= 3)
+	if ok:
+		ok = _check_private_positions(messages, host_messages, scenario)
+	if ok:
+		ok = _compare_hidden_turns(tests, server, host, client, messages, host_messages, scenario)
+	Scenarios.available_scenarios.pop_back()
+	return ok
+
+
+static func _check_private_positions(messages: Array, host_messages: Array, scenario: Dictionary) -> bool:
+	for index in 2:
+		var packets := host_messages if index == 0 else messages
+		for packet in packets.slice(1):
+			var state: Dictionary = packet.state
+			var enemy: Dictionary = state.groups[1 - index]
+			if not enemy.units.is_empty() or not enemy.resources.is_empty() or state.get("objectives") != scenario.objectives \
+					or state.groups[index].resources != scenario.groups[index].resources or state.groups[index].units.size() != 1 \
+					or state.tile_resources.size() != index or state.get("observer_group") != scenario.groups[index].name:
+				return false
 	return true
+
+
+static func _compare_hidden_turns(tests: Node, server: Node, host: MultiplayerAPI, client: MultiplayerAPI,
+		messages: Array, host_messages: Array, scenario: Dictionary) -> bool:
+	var previous := []
+	for round_index in 3:
+		var state: Dictionary = messages.back().state
+		var scope := {game_id = state.game_id, instance_id = state.instance_id}
+		var local_state: Dictionary = host_messages.back().state
+		messages.clear()
+		host_messages.clear()
+		if round_index > 0:
+			var changed: Dictionary = scenario.groups[round_index - 1]
+			changed.units[0].unit_id = 8100 + round_index
+			changed.resources.people += 30
+			if round_index == 2:
+				scenario.tile_resources.clear()
+			server.receive_host_packet(scope.merged({type = "restart"}))
+			if not _poll_until(host, client, func(): return not messages.is_empty()):
+				return false
+			if not _restart_board(tests, state, messages.back(), false) \
+					or not _restart_board(tests, local_state, host_messages.back(), true):
+				return false
+			scope.instance_id = messages.back().state.instance_id
+			messages.clear()
+			host_messages.clear()
+		server.receive_host_packet({type = "launch_battle"})
+		var request := scope.merged({type = "request_snapshot"})
+		server.receive_host_packet(request)
+		GameServer.server_receive_packet.rpc_id(1, request)
+		if not _poll_until(host, client, func(): return messages.size() == 2):
+			return false
+		var orders := []
+		for index in 2:
+			var packets := host_messages if index == 0 else messages
+			var snapshot: Dictionary = packets.back().state
+			if packets.back().type != "snapshot" or snapshot != packets.front().state:
+				return false
+			var side: Dictionary = snapshot.groups[index]
+			var unit: Dictionary = side.units[0]
+			orders.append(scope.merged({type = "submit_actions", player_id = side.player_id, group = side.name,
+				turn = snapshot.turn, actions = [{unit_id = unit.unit_id, path = [], end_point = unit.cell,
+				action_key = "rest_no_energy" if index == 0 else "reload"}]}))
+		# Rejected guesses must not distinguish a hidden unit ID from a nonexistent one.
+		for guess in [orders[0].actions[0].unit_id, 99999]:
+			var probe: Dictionary = orders[1].duplicate(true)
+			probe.actions[0].unit_id = guess
+			GameServer.server_receive_packet.rpc_id(1, probe)
+		if not _poll_until(host, client, func(): return messages.size() == 4) \
+				or messages[2].type != "submission_rejected" or messages[2] != messages[3]:
+			return false
+		server.receive_host_packet(orders[0])
+		GameServer.server_receive_packet.rpc_id(1, orders[1])
+		if not _poll_until(host, client, func(): return messages.back().has("turn_result")):
+			return false
+		server.receive_host_packet(request)
+		GameServer.server_receive_packet.rpc_id(1, request)
+		if not _poll_until(host, client, func(): return messages.back().type == "snapshot"):
+			return false
+		var current := []
+		for packets in [host_messages, messages]:
+			if packets.back().state.outcome.status != "turn_limit" or packets.back().state != packets[-2].state:
+				return false
+			current.append(JSON.stringify(packets).replace(scope.instance_id, "instance"))
+		if round_index > 0:
+			var observer := 2 - round_index
+			if current[observer] != previous[observer] or current[1 - observer] == previous[1 - observer]:
+				return false
+		previous = current
+	return true
+
+
+static func _restart_board(tests: Node, prior: Dictionary, restart: Dictionary, local: bool) -> bool:
+	MultiplayerState.is_multiplayer = true
+	MultiplayerState.is_host = local
+	MultiplayerState.pending_battle_state = prior
+	MultiplayerState.my_group = prior.observer_group
+	var battle := preload("res://src/battle/battle.tscn").instantiate()
+	tests.add_child(battle)
+	var incoming := GameServer.host_message_received if local else GameServer.server_message_received
+	incoming.emit(restart)
+	var board: UnitsContainer = battle.units
+	var own: Dictionary = restart.state.groups[0 if local else 1]
+	var ok: bool = board.get_all_units().size() == 1 and board.get_active_units().size() == 1 \
+			and board.get_active_units()[0].get_meta("unit_id") == own.units[0].unit_id \
+			and battle.hex_map.get_tile_resource_state() == restart.state.tile_resources \
+			and board.battle_phase == BattlePhase.Phase.PLANNING
+	battle.free()
+	MultiplayerState.clear()
+	if not ok:
+		tests._fail("Restart should replace all units and deposits with the new seat's planning view")
+	return ok
 
 
 static func _test_last_survivor(tests: Node) -> bool:

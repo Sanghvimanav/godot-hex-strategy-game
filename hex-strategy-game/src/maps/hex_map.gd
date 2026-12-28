@@ -263,8 +263,15 @@ func get_tile_resource_state() -> Dictionary:
 
 ## Applies serialized tile resource state (from server/core turn resolution) to current map.
 func apply_tile_resource_state(state: Dictionary) -> void:
-	if state.is_empty():
-		return
+	# A multiplayer checkpoint replaces the entire visible set, even when empty.
+	if MultiplayerState.is_multiplayer:
+		for key in grid:
+			var old: Dictionary = grid[key]
+			if old.resource_max_amount > 0 and not state.has(key):
+				old.resource_type = ""
+				old.resource_amount = 0
+				old.resource_max_amount = 0
+				_refresh_tile_visual(key)
 	for key in state:
 		if not grid.has(key):
 			continue
