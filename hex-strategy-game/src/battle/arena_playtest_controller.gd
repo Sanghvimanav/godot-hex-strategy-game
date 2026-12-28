@@ -9,8 +9,6 @@ signal turn_committed(decision: Dictionary, state_after: Dictionary)
 
 const GameplayAI = preload("res://src/battle/ai/gameplay_ai.gd")
 const PureStateArenaSuite = preload("res://src/simulation/pure_state_arena_suite.gd")
-const PureStateCommandHexRules = preload("res://src/simulation/pure_state_command_hex_rules.gd")
-const PureStateSimulator = preload("res://src/simulation/pure_state_simulator.gd")
 const PureStateNeuralEvaluator = preload("res://src/simulation/pure_state_neural_evaluator.gd")
 const ArenaPlaytestData = preload("res://src/battle/arena_playtest_data.gd")
 const ArenaPlaytestScenario = preload("res://src/battle/arena_playtest_scenario.gd")
@@ -24,18 +22,13 @@ var _ai_group := ""
 var _ai_variant := ArenaPlaytestScenario.DEFAULT_AI_VARIANT
 var _ai_settings: Dictionary = {}
 var _planner := GameplayAI.new()
-var _current_state: Dictionary = {}
 var _command_hexes: Dictionary = {}
 var _history: Array = []
 var _game_id := ""
 var _finished := false
 
 var _planned_turn_number := -1
-var _pending_state_before: Dictionary = {}
 var _pending_ai_decision: Dictionary = {}
-var _pending_player_actions: Dictionary = {}
-var _pending_simulation: Dictionary = {}
-var _pending_ready := false
 
 var _hud_canvas: CanvasLayer
 var _hud_label: Label
@@ -87,10 +80,9 @@ func setup(scenario: Dictionary, units: UnitsContainer, hex_map: Node) -> bool:
 
 	if _arena_config.get("initial_state", {}).is_empty():
 		return false
-	if units.opening == null:
-		units.opening = MatchOpening.new(scenario)
-	_current_state = units.opening.state()
-	_command_hexes = _current_state.command_hexes.duplicate(true)
+	if units.match_session == null:
+		return false
+	_command_hexes = units.match_session.state().command_hexes
 	_game_id = "arena-playtest-s%d-%s-%s-%d" % [
 		int(_arena_config.get("scenario_seed", 0)),
 		_human_group,
@@ -100,16 +92,13 @@ func setup(scenario: Dictionary, units: UnitsContainer, hex_map: Node) -> bool:
 
 	EventBus.planning_started.connect(_on_planning_started)
 	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
-		# Subscribe after this controller so the immutable Arena state is ready first.
 		var offline := preload("res://src/battle/offline_match.gd").new()
 		get_parent().add_child(offline)
 		_units.offline_match = offline
 		_units.multiplayer_my_group = _human_group
-		offline.setup(_units, _ai_settings, _arena_config.budget_ms, func(): return _pending_state_before)
-		offline.turn_resolved.connect(_resolve_preview)
-	else:
-		EventBus.planning_complete.connect(_on_planning_complete)
-	EventBus.turn_changed.connect(_on_turn_changed)
+		offline.setup(_units, _ai_settings, _arena_config.budget_ms, true)
+	_units.turn_committed.connect(_on_turn_committed)
+	_units.turn_presented.connect(_on_turn_presented)
 	_build_hud()
 	_draw_command_hex_markers()
 	_update_hud(1)
@@ -119,20 +108,12 @@ func setup(scenario: Dictionary, units: UnitsContainer, hex_map: Node) -> bool:
 func _exit_tree() -> void:
 	if EventBus.planning_started.is_connected(_on_planning_started):
 		EventBus.planning_started.disconnect(_on_planning_started)
-	if EventBus.planning_complete.is_connected(_on_planning_complete):
-		EventBus.planning_complete.disconnect(_on_planning_complete)
-	if EventBus.turn_changed.is_connected(_on_turn_changed):
-		EventBus.turn_changed.disconnect(_on_turn_changed)
 
 
 func _on_planning_started() -> void:
-	if _finished or _units == null:
+	if _finished or _units == null or _units.match_session.closed:
 		return
-	var live_turn := int(_units.turn_number)
-	# Single-player currently begins planning once from the animation path and once
-	# from its authoritative state resync. GameplayAI variants reuse their exact
-	# hidden choice. The LLM batch path may be restarted by UnitsContainer, but its
-	# snapshot is still the same untouched start-of-turn scene.
+	var live_turn := _units.match_session.turn_number()
 	if live_turn == _planned_turn_number:
 		if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
 			return
@@ -141,11 +122,7 @@ func _on_planning_started() -> void:
 		return
 
 	_planned_turn_number = live_turn
-	_pending_ready = false
-	_pending_player_actions.clear()
-	_pending_simulation.clear()
-	_pending_state_before = _current_state.duplicate(true)
-	_pending_state_before["command_hexes"] = _command_hexes.duplicate(true)
+	var planning_state := _units.match_session.state()
 	_pending_ai_decision.clear()
 
 	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
@@ -155,12 +132,12 @@ func _on_planning_started() -> void:
 	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_LLM:
 		# ArenaUnitsContainer enables the existing deferred single-player LLM batch
 		# immediately after this planning_started signal returns. Do not run a second
-		# planner here; capture its validated live submission in planning_complete.
+		# planner here; capture its validated live submission at commitment.
 		_update_hud(live_turn)
 		return
 
 	_pending_ai_decision = _planner.plan_turn(
-		_pending_state_before,
+		planning_state,
 		_game_id,
 		live_turn,
 		_ai_group,
@@ -168,23 +145,23 @@ func _on_planning_started() -> void:
 		_ai_settings
 	)
 	if not bool(_pending_ai_decision.get("valid", false)):
-		_finish_session("search_failed", "", "ai_search_failed", _current_state)
+		_finish_session("search_failed", "", "ai_search_failed", planning_state)
 		return
 	if not _apply_ai_actions_to_scene(_pending_ai_decision.get("actions", []) as Array):
-		_finish_session("search_failed", "", "live_action_mapping_failed", _current_state)
+		_finish_session("search_failed", "", "live_action_mapping_failed", planning_state)
 		return
 	_update_hud(live_turn)
 
 
-func _on_planning_complete() -> void:
-	if _finished or _units == null or _pending_state_before.is_empty():
+func _on_turn_committed(result: TurnResult) -> void:
+	if _finished or result.resolved_turn != _planned_turn_number:
 		return
-	var submitted := _units._build_player_actions_from_units(_pending_state_before)
-	if not submitted.has(_human_group) or not submitted.has(_ai_group):
+	if not _history.is_empty() and _history.back().turn >= result.resolved_turn:
 		return
-	_pending_player_actions = submitted.duplicate(true)
-	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_LLM:
-		var submitted_ai_actions: Array = (_pending_player_actions.get(_ai_group, []) as Array).duplicate(true)
+	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+		_pending_ai_decision = _units.offline_match.committed_decision()
+	elif _ai_variant == ArenaPlaytestScenario.AI_VARIANT_LLM:
+		var submitted_ai_actions: Array = result.orders[_ai_group].duplicate(true)
 		_pending_ai_decision = {
 			"valid": true,
 			"error": "",
@@ -197,55 +174,16 @@ func _on_planning_complete() -> void:
 				"validated_llm_plan_seen_in_match": bool(_units.match_had_llm_validated_plan),
 			},
 		}
-	_simulate_submission()
 
-
-func _resolve_preview(turn: int, _state: Dictionary, actions: Dictionary, decision: Dictionary, _outcome: Dictionary) -> void:
-	if _finished or turn != _planned_turn_number:
-		return
-	_pending_ai_decision = decision.duplicate(true)
-	_pending_player_actions = actions.duplicate(true)
-	_simulate_submission()
-	_commit_pending_turn()
-
-
-func _simulate_submission() -> void:
-	_pending_simulation = PureStateSimulator.simulate_turn(_pending_state_before, _pending_player_actions)
-	var next_state_variant = _pending_simulation.get("next_state", {})
-	if not (next_state_variant is Dictionary) or (next_state_variant as Dictionary).is_empty():
-		_finish_session("simulation_failed", "", "pure_state_simulation_failed", _current_state)
-		return
-	_pending_ready = true
-
-
-func _on_turn_changed(new_turn: int) -> void:
-	if _finished:
-		return
-	if not _pending_ready:
-		_update_hud(new_turn)
-		return
-	# turn_changed is emitted after the submitted turn has resolved. Commit the
-	# already-computed pure-state result; duplicate turn_changed events are ignored
-	# because _pending_ready is cleared here.
-	_commit_pending_turn()
-
-
-func _commit_pending_turn() -> void:
-	if not _pending_ready:
-		return
-	_pending_ready = false
-	var state_after: Dictionary = (_pending_simulation.get("next_state", {}) as Dictionary).duplicate(true)
-	var capture: Dictionary = _pending_simulation.capture
-	var human_actions: Array = (_pending_player_actions.get(_human_group, []) as Array).duplicate(true)
-	var ai_actions: Array = (_pending_ai_decision.get("actions", []) as Array).duplicate(true)
+	var capture := result.capture
 	var turn_record := {
-		"turn": _history.size() + 1,
-		"state_before": _pending_state_before.duplicate(true),
-		"state_after": state_after.duplicate(true),
-		"human_actions": human_actions,
-		"ai_actions": ai_actions,
-		"submitted_actions": _pending_player_actions.duplicate(true),
-		"execution": (_pending_simulation.get("recording", {}) as Dictionary).duplicate(true),
+		"turn": result.resolved_turn,
+		"state_before": result.starting_state.duplicate(true) if _history.is_empty() else _history.back().state_after,
+		"state_after": result.final_state.duplicate(true),
+		"human_actions": result.orders[_human_group].duplicate(true),
+		"ai_actions": _pending_ai_decision.get("actions", []).duplicate(true),
+		"submitted_actions": result.orders.duplicate(true),
+		"outcome": result.outcome.duplicate(true),
 		"command_hexes": _command_hexes.duplicate(true),
 		"command_hex_occupants_after": capture.occupants.duplicate(true),
 		"command_hex_capture_completed": capture.completed.duplicate(true),
@@ -259,24 +197,16 @@ func _commit_pending_turn() -> void:
 		for field in ["budget_ms", "early_submit", "completed_stage", "completed_usec", "fallback"]:
 			turn_record[field] = _pending_ai_decision[field]
 	_history.append(turn_record)
-	_current_state = state_after
+	turn_committed.emit(result.outcome.duplicate(true), result.final_state.duplicate(true))
 
-	var decision := match_decision(state_after, _history.size(), int(_arena_config.get("max_turns", 12)))
-	turn_committed.emit(decision.duplicate(), state_after.duplicate(true))
-	if decision.status != "playing":
-		_finish_session(decision.status, decision.winner, decision.termination_reason, state_after)
+
+func _on_turn_presented() -> void:
+	if _finished or _history.is_empty():
 		return
-	_update_hud(_history.size() + 1)
-
-
-static func match_decision(state_after: Dictionary, turns: int, max_turns: int) -> Dictionary:
-	if state_after.has("turn_outcome"):
-		var outcome: Dictionary = state_after.turn_outcome.duplicate()
-		outcome.status = "terminal"
-		return outcome
-	if turns >= max_turns:
-		return {"status": "turn_limit", "winner": "", "draw": false, "termination_reason": "turn_limit"}
-	return {"status": "playing", "winner": "", "draw": false, "termination_reason": ""}
+	var last: Dictionary = _history.back()
+	var decision: Dictionary = last.outcome
+	if decision.status != "playing":
+		_finish_session(decision.status, decision.winner, decision.termination_reason, last.state_after)
 
 
 func _apply_ai_actions_to_scene(actions: Array) -> bool:
@@ -320,8 +250,6 @@ func _finish_session(status: String, winner: String, termination_reason: String,
 	if _finished:
 		return
 	_finished = true
-	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
-		_units.offline_match.outcome = {"winner": winner, "termination_reason": termination_reason}
 	var artifacts := ArenaPlaytestData.build_artifacts(
 		_game_id,
 		_human_group,

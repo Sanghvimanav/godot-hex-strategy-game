@@ -190,7 +190,7 @@ func _arena() -> bool:
 			EventBus.execute_turn_requested.emit()
 			for frame in range(400):
 				await get_tree().process_frame
-				if results.size() == turn:
+				if turns.size() == turn:
 					break
 			if results.size() != turn or turns.size() != turn:
 				return false
@@ -200,9 +200,14 @@ func _arena() -> bool:
 			if turn == 2 and choice.completed_stage == 0:
 				return false
 			world = PureStateSimulator.simulate_turn(world, turns.back()[0]).next_state
-			if results.back()[1] != world:
+			if turn == 1:
+				world.turn = 2
+			var history := units.match_session.history()
+			if history.size() != turn or history.back().orders != turns.back()[0] or history.back().diagnostics != choice.diagnostics:
 				return false
-		if results.back()[0].status == "playing":
+			if results.back()[1] != world or units.match_session.state() != world or history.back().outcome != results.back()[0]:
+				return false
+		if results.back()[0].status != "turn_limit" or results.back()[0].draw:
 			return false
 		battle.free()
 		Scenarios.available_scenarios.pop_back()
