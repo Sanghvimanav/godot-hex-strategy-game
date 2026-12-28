@@ -1,6 +1,8 @@
 """Reverify supervised Arena receipts including the historical 2eaeb7e track audit."""
 import math
 
+import arena_comparison
+import experiment_records
 import research_execution as arena
 from research_execution import SIDES, OUTCOME
 from research_recovery import _summary
@@ -52,17 +54,60 @@ def inventory(controller, state, arm, plan):
         if event["action"] == "queue" and event["attempt_id"] in attempts and "replaces" in event:
             attempts.add(event["replaces"])
     charges = [e for e in state["events"] if e["action"] == "finish" and e["attempt"] in attempts]
+    arm["charges"] = [{k: event[k] for k in ("attempt", "games", "seconds", "failed", "at")} for event in charges]
     arm.update(charged_games=sum(e["games"] for e in charges), charged_seconds=sum(e["seconds"] for e in charges))
+    results = {source: _summary(state, source.split(":")[0])["results"]
+               for source in set(arm["receipt_attempts"].values())}
     games = []
     for gid in arm["completed"]:
         source = arm["receipt_attempts"][gid]
-        receipt = _summary(state, source.split(":")[0])["results"][gid]
+        receipt = results[source][gid]
         data = arena.read(controller, source, receipt["sha256"])
         game = verify(plan, gid, data["manifest"], data["trace"])
         if OUTCOME[game["winner_agent"]] != receipt["outcome"]:
             raise ValueError("Conflicting game receipt")
         games.append(dict(game, replay=receipt["sha256"], attempt=source))
     return games
+
+
+def completed_record(state, arm, games):
+    attempt = arm["attempt_id"]
+    plan = state["experiments"][attempt.split(":")[0]]["plan"]
+    charges = arm["charges"]
+    finish = charges[-1]
+    if (finish["failed"] or finish["attempt"] != attempt or len(games) != plan["budget"]["games"]
+            or finish["games"] != sum(g["attempt"] == attempt for g in games)):
+        raise ValueError("Incomplete supervised settlement")
+    for left, right in zip(games[::2], games[1::2]):
+        arena_comparison.verify_pair(left, right)
+    started = next(e["at"] for e in state["events"] if e["action"] == "reserve"
+                   and e["attempt"] == charges[0]["attempt"])
+    record = arena.complete(plan, games, started, arm["charged_seconds"], ended=finish["at"])
+    record["measurements"][0]["raw_metrics"]["charges"] = charges
+    return dict(record=experiment_records.validate_record(record), plan_sha256=arena.digest(arena.encode(plan)))
+
+
+def persist_record(controller, plans, experiment_id):
+    from research_recovery import Recovery
+    view = Recovery(controller).preview(plans)
+    arm = next(row for row in view["arms"] if row["experiment_id"] == experiment_id)
+    state = controller.read_snapshot()
+    attempt = arm["attempt_id"]
+    exp = attempt.split(":")[0]
+    games = inventory(controller, state, arm, state["experiments"][exp]["plan"])
+    payload = completed_record(state, arm, games)
+    digest = arena.store(controller, exp, attempt, payload, "important")
+    controller.link_evidence(exp, attempt, "arena:" + digest, "Settled supervised development results")
+
+
+def verify_record(controller, state, arm, games):
+    attempt = arm["attempt_id"]
+    item = state["experiments"][attempt.split(":")[0]]
+    expected = completed_record(state, arm, games)
+    digest = arena.digest(arena.encode(expected))
+    if "arena:" + digest not in item["evidence"] or arena.read(controller, attempt, digest) != expected:
+        raise ValueError("Missing or inconsistent supervised Experiment record")
+    arm["record_sha256"] = digest
 
 
 def verify_track(row, side, timing, track):

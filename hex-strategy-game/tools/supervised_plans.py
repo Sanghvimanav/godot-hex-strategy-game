@@ -62,12 +62,16 @@ def _tracks(sha, block, track, seeds):
                 failure="Stop on failed replay, illegal play, unfair information or either seat above 5000 ms. "
                         "Investigate new losses and >5 pp family or faction declines. Caps inconclusive, "
                         "also score as losses. No retry, iteration or promotion.")
+    hypothesis = ("Measure cached Vanguard against Balanced." if track == "cached" else
+                  CHANGES[track] + " improves matched score against Balanced.")
+    return _record(plan, profiles, sha, CHANGES[track], hypothesis)
+
+
+def _record(plan, profiles, sha, change, hypothesis):
     record = plan["record"]
     record["data_sources"][0]["source_id"] = SOURCE
-    record.update(controlled_change=CHANGES[track],
-                  hypothesis=("Measure cached Vanguard against Balanced." if track == "cached" else
-                              CHANGES[track] + " improves matched score against Balanced."))
-    record["frozen_conditions"].update(code_revision=revision, rules_version=sha, fixture_or_seed_source=SOURCE,
+    record.update(controlled_change=change, hypothesis=hypothesis)
+    record["frozen_conditions"].update(code_revision="git:" + sha, rules_version=sha, fixture_or_seed_source=SOURCE,
         handwritten_evaluator=research_pilot.identity(profiles["champion"]),
         challenger=research_pilot.identity(profiles["challenger"]))
     return plan
@@ -101,13 +105,7 @@ def _depth(kind, sha, opponent, arm, seeds):
                          "Balanced without material regressions. League reported individually on shared openings."),
                 failure="Stop on failed replay, illegal play, hidden information or either seat above 5000 ms. "
                         "Inspect new losses and >5pp declines. Caps inconclusive, also count as losses. No promotion.")
-    record = plan["record"]
-    record["data_sources"][0]["source_id"] = SOURCE
-    record.update(controlled_change=change, hypothesis=hypothesis + opponent + ".")
-    record["frozen_conditions"].update(code_revision=rev, rules_version=sha, fixture_or_seed_source=SOURCE,
-        handwritten_evaluator=research_pilot.identity(profiles["champion"]),
-        challenger=research_pilot.identity(profiles["challenger"]))
-    return plan
+    return _record(plan, profiles, sha, change, hypothesis + opponent + ".")
 
 
 def resolve(spec):
@@ -135,6 +133,10 @@ def resolve(spec):
     for plan in plans:
         record = plan["record"]
         if current:
+            # checkout() verifies only Vanguard depth differs between builds.
+            record["frozen_conditions"]["rules_version"] = old
+            plan["control_revision"] = "git:" + old
+            plan["opponents"] = [match(plan)[0]["champion"]["name"] + "@git:" + old]
             record["experiment_id"] += "-v2"
             source = "track-a-v1" if "diagnostic" in record["experiment_id"] else "supervised-v2-development"
             record["data_sources"][0]["source_id"] = record["frozen_conditions"]["fixture_or_seed_source"] = source

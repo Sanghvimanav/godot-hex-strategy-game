@@ -96,6 +96,12 @@ unstarted IDs. Completed means reconciled compact receipts. Verify the original
 artifacts separately before accepting results. Unstarted arms need their ordinary
 supervised decision. Reconcile uncertain workers and late receipts first.
 
+If a trace was registered before interruption but its receipt is absent, the
+preview lists its digest under `pending_artifacts` and keeps outstanding IDs
+uncertain. Verify the artifact against the frozen plan, reconcile its receipt
+and review the remaining IDs again before acknowledging failure. Replacement
+approval stays unavailable while a registered trace lacks a receipt.
+
 ## Authorize one linked replacement
 
 After failure settlement, absence reconciliation and acknowledgment, review

@@ -115,9 +115,10 @@ class ReplayTests(unittest.TestCase):
         match, = self.replay("verify", path)
         self.assertEqual(match["state"], "fail")
         self.assertEqual(match["observation"], "fail")
+        self.assertEqual(match["first"], {"turn": 1, "seat": "zerg", "reason": "observation_or_feedback"})
 
     def test_zero_exit_is_not_a_receipt(self):
-        worker = self.folder / "godot"
+        worker = self.folder / "fake-godot-worker"
         for output in ("", "SCRIPT ERROR: broken", 'REPLAY {"first":{}}'):
             worker.write_text("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 4.6.0; "
                               f"else echo '{output}'; fi\n")

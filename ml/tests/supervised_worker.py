@@ -9,6 +9,10 @@ def main(mode, args):
     if "--import" in args:
         return
     options = dict(v[2:].split("=", 1) for v in args if "=" in v)
+    project = Path(args[args.index("--path") + 1])
+    if mode == "build":
+        expected_build = int(options["code-revision"] == args[0])
+        assert (project / "tools/vanguard_depth.gd").read_text() == str(expected_build)
     out = Path(options["out"])
     if mode == "partial" and "zerg" in out.name:
         return
@@ -47,7 +51,12 @@ def main(mode, args):
                 retention_audit=audit)
     trace = dict(game_id=out.name, pair_id=pair, winner_agent=winner, termination_reason="elimination",
                  history=[turn], decision_times_ms=[dict(terran=1, zerg=1)])
-    if plan["challenger"]["name"] == "tactical_vanguard_cached":
+    track = plan["challenger"]["name"].removeprefix("tactical_vanguard_")
+    if track in ("scoring", "both"):
+        audit["combined"].update(arm=track, eligible=dict(preserve_race=False, race_shot=False))
+        if track == "scoring":
+            audit["combined"]["depth"] = {}
+    if track == "cached":
         turn["retention_audit"] = dict(control_orders=[], changed=False, shadow_profile="tactical_vanguard",
                                        replacements=0, formation_reuses=0, cover_reuses=0)
         if mode == "no-time":

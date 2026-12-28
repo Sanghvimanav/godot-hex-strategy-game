@@ -75,6 +75,7 @@ class Supervised(unittest.TestCase):
         self.controller = Controller(self.root)
         self.controller.start("fixture")
         self.controller.pause("await operator")
+        self.baseline()
 
     def step(self, battery=False, success=False, extra=()):
         preview = self.cli(*(["--workers-absent"] if "--workers-absent" in extra else []))
@@ -120,7 +121,7 @@ sys.exit(supervised.main(sys.argv[3:], probe=lambda: Conditions(True, sys.argv[2
         self.assertIsNone(self.cli()["next"])
 
     def baseline(self):
-        sha = self.plan["challenger"]
+        sha = self.plan["control"]
         batch = dict(schema=1, protected_set="track-a-v1", pool="development", policy_revision="a"*40,
                      conditions=dict(rules_version=sha, opponent_revision=sha, opponent="balanced",
                                      own=4, replies=4, decision_time_budget_ms=5000),
@@ -134,7 +135,6 @@ sys.exit(supervised.main(sys.argv[3:], probe=lambda: Conditions(True, sys.argv[2
 
     def test_complete_verified_arm_survives_restart(self):
         self.prepare("survival", self.synthetic("complete"))
-        self.baseline()
         result = self.step(success=True)
         self.assertTrue(result["arms"][0]["complete"])
         self.assertEqual(result["verified"], 12)
@@ -147,7 +147,6 @@ sys.exit(supervised.main(sys.argv[3:], probe=lambda: Conditions(True, sys.argv[2
 
     def test_six_targets_cannot_hide_opposite_seat_regression(self):
         self.prepare("survival", self.synthetic("downgrade"))
-        self.baseline()
         result = self.step()
         self.assertTrue(result["arms"][0]["complete"])
         self.assertFalse(result["arms"][0]["mirrored"]["allow_progression"])
@@ -155,7 +154,6 @@ sys.exit(supervised.main(sys.argv[3:], probe=lambda: Conditions(True, sys.argv[2
 
     def test_separate_replacement_approval_only_runs_missing_games(self):
         self.prepare("race", self.synthetic("partial"))
-        self.baseline()
         arm = self.step()["arms"][0]
         from research_recovery import Recovery
         recovery = Recovery(self.controller)
@@ -170,7 +168,20 @@ sys.exit(supervised.main(sys.argv[3:], probe=lambda: Conditions(True, sys.argv[2
         self.assertIn("replacement", self.step(extra=[option])["error"])
         result = self.step(success=True, extra=[option, "--replacement", approved])
         self.assertEqual(result["verified"], 12)
-        self.assertEqual(result["arms"][0]["charged_games"], 13)
+        arm = result["arms"][0]
+        self.assertEqual(arm["charged_games"], 13)
+        attempt = arm["attempt_id"]
+        item = self.controller.rebuild()["experiments"][attempt.split(":")[0]]
+        self.assertEqual(item["evidence"], ["arena:" + arm["record_sha256"]])
+        data = json.loads((self.root / "artifacts" / attempt / arm["record_sha256"]).read_text())
+        from experiment_records import validate_record
+        record = validate_record(data["record"])
+        self.assertEqual(record["status"], "completed")
+        self.assertEqual(record["promotion_gate"]["state"], "diagnostic_only")
+        metrics = record["measurements"][0]["raw_metrics"]
+        self.assertEqual([row["games"] for row in metrics["charges"]], [2, 11])
+        self.assertEqual(metrics["games"][0]["attempt"], exp + ":1")
+        self.assertEqual(metrics["games"][1]["attempt"], attempt)
         self.assertEqual(result["mode"], "paused")
         self.assertEqual(result["next"], "exp-race-balanced-original-v2")
 
@@ -194,3 +205,66 @@ sys.exit(supervised.main(sys.argv[3:], probe=lambda: Conditions(True, sys.argv[2
     def test_cached_track_rejects_excess_opponent_work(self):
         self.prepare("tracks", self.synthetic("extra-work"))
         self.assertEqual(self.step()["verified"], 0)
+
+    def complete_roster(self, kind, total):
+        self.prepare(kind)
+        self.engine.write_text("#!/bin/sh\n" + self.synthetic("build " + self.plan["challenger"]))
+        for arm in self.cli()["arms"]:
+            report = self.step(success=True)
+            self.assertEqual(report["mode"], "paused")
+            self.assertTrue(next(row["complete"] for row in report["arms"]
+                                 if row["experiment_id"] == arm["experiment_id"]))
+        final = self.cli("--report")
+        self.assertTrue(final["complete"])
+        self.assertIsNone(final["next"])
+        self.assertEqual((final["verified"], final["expected"]), (total, total))
+        for plan in final["plans"]:
+            frozen = plan["record"]["frozen_conditions"]
+            original = "-original-" in plan["record"]["experiment_id"]
+            self.assertEqual(frozen["code_revision"], "git:" + self.plan["control" if original else "challenger"])
+            self.assertEqual(frozen["rules_version"], self.plan["control"])
+            self.assertEqual(plan["control_revision"], "git:" + self.plan["control"])
+
+    def test_complete_tracks(self):
+        self.complete_roster("tracks", 112)
+
+    def test_complete_race(self):
+        self.complete_roster("race", 204)
+
+    def test_complete_survival(self):
+        self.complete_roster("survival", 204)
+
+    def test_tracks_preserve_improvement_across_restarts(self):
+        self.prepare("tracks", self.synthetic("complete"))
+        path = self.root / "mirrored-history.json"
+        history = json.loads(path.read_text())
+        history["batches"][0]["games"][1]["outcome"] = "loss"
+        path.write_text(json.dumps(history))
+        first = self.step(success=True)["arms"][0]["mirrored"]
+        self.assertEqual(first["seats"][1]["verdict"], "improved")
+        # Publishing the accepted receipts must not cause self-comparison on resume.
+        games = [dict(row["current"]) for row in first["seats"]]
+        for game in games:
+            del game["policy_revision"]
+        history["batches"].append(dict(history["batches"][0], games=games,
+                                      policy_revision=self.plan["challenger"]))
+        path.write_text(json.dumps(history))
+        self.assertEqual(self.cli()["next"], "exp-three-diagnostic-depth-v2")
+        path.write_text(json.dumps(dict(schema=1, batches=history["batches"][:1])))
+        self.engine.write_text("#!/bin/sh\n" + self.synthetic("downgrade"))
+        second = self.step()
+        self.assertEqual(second["arms"][1]["mirrored"]["seats"][1]["verdict"], "regression")
+        self.assertIsNone(self.cli()["next"])
+
+    def test_missing_or_incompatible_history_stays_preview_only(self):
+        self.prepare("race")
+        path = self.root / "mirrored-history.json"
+        path.unlink()
+        self.assertEqual(self.cli()["expected"], 204)
+        self.assertIn("history", self.step()["error"])
+        self.baseline()
+        history = json.loads(path.read_text())
+        history["batches"][0]["conditions"]["opponent_revision"] = self.plan["challenger"]
+        path.write_text(json.dumps(history))
+        self.assertIn("history", self.step()["error"])
+        self.assertFalse(self.controller.status()["experiments"])

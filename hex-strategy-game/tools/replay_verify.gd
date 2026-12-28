@@ -58,7 +58,7 @@ func _mark(report: Dictionary, field: String, turn: int, seat: String, reason: S
 		report[field] = verdict
 	if reason not in report.reasons:
 		report.reasons.append(reason)
-	if report.first.is_empty():
+	if report.first.is_empty() or turn < report.first.turn:
 		report.first = {"turn": turn, "seat": seat, "reason": reason}
 
 

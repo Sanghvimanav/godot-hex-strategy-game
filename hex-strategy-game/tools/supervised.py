@@ -1,6 +1,5 @@
 """Preview or execute one explicitly approved local supervised arm."""
 import argparse
-from contextlib import contextmanager
 import json
 import math
 import shutil
@@ -17,9 +16,9 @@ import research_execution as arena
 from research_controller import Controller, _checksum
 from research_iteration import protect_validation
 from research_recovery import Recovery
-from research_resources import Admission, Request
+from research_resources import Admission
 from supervised_plans import resolve, match, targets
-from supervised_evidence import inventory, verify
+from supervised_evidence import inventory, persist_record, verify, verify_record
 
 
 def checkout(spec):
@@ -44,21 +43,28 @@ def checkout(spec):
             raise ValueError("Expected isolated depth change")
 
 
-def mirrored(history, plan, games):
+def comparison_conditions(plan):
     frozen = plan["record"]["frozen_conditions"]
     profiles, _ = match(plan)
     limits = profiles["challenger"]
-    conditions = dict(rules_version=frozen["rules_version"], opponent=profiles["champion"]["name"],
-                      opponent_revision=plan["control_revision"][4:], own=limits["own"], replies=limits["replies"],
-                      decision_time_budget_ms=frozen["execution"]["decision_time_budget_ms"])
-    batch = dict(schema=1, protected_set="track-a-v1", pool="development", conditions=conditions,
+    return dict(rules_version=frozen["rules_version"], opponent=profiles["champion"]["name"],
+                opponent_revision=plan["control_revision"][4:], own=limits["own"], replies=limits["replies"],
+                decision_time_budget_ms=frozen["execution"]["decision_time_budget_ms"])
+
+
+def mirrored(history, plan, games):
+    frozen = plan["record"]["frozen_conditions"]
+    batch = dict(schema=1, protected_set="track-a-v1", pool="development", conditions=comparison_conditions(plan),
                  policy_revision=frozen["code_revision"][4:],
                  games=[dict(scenario_seed=g["scenario_seed"], challenger_group=g["challenger_group"],
                              opening_sha256=g["start_sha256"], receipt_sha256=g["replay"], verified=True,
                              status=g["status"], outcome=arena.OUTCOME[g["winner_agent"]]) for g in games])
     if history is None:
         return dict(allow_progression=False, errors=["Missing reviewed mirrored history"])
-    return mirrored_report.check(history, batch)
+    result = mirrored_report.check(history, batch)
+    if not result["errors"]:
+        history["batches"].append(batch)
+    return result
 
 
 def preview(controller, spec, plans, live_workers=None):
@@ -67,7 +73,18 @@ def preview(controller, spec, plans, live_workers=None):
     arms = [dict(experiment_id=p["record"]["experiment_id"], unstarted=list(match(p)[1])) for p in plans]
     queued = state and any(a["experiment_id"] in state["experiments"] for a in arms)
     path = controller.root / "mirrored-history.json"
-    history = mirrored_report.read(path) if spec["schema"] == 2 and path.exists() else None
+    baseline = None
+    if spec["schema"] == 2:
+        if queued:
+            first = next((e for e in state["events"] if e["action"] == "queue"
+                          and e["experiment_id"] == arms[0]["experiment_id"]), {})
+            baseline = first.get("mirrored_history")
+        elif path.exists():
+            baseline = mirrored_report.read(path)
+        if baseline is not None:
+            mirrored_report.high_water(baseline)
+    # Rebuild in frozen roster order, independently of later history file edits.
+    history = dict(schema=1, batches=list(baseline["batches"])) if baseline else None
     verified = 0
     step = arms[0]["experiment_id"]
     complete = False
@@ -93,8 +110,11 @@ def preview(controller, spec, plans, live_workers=None):
             arm["complete"] = bool(finish and not finish["failed"] and len(games) == arm["expected"]
                                    and finish["games"] == sum(g["attempt"] == arm["attempt_id"] for g in games))
             if arm["complete"]:
-                for left, right in zip(games[::2], games[1::2]):
-                    arena_comparison.verify_pair(left, right)
+                if spec["schema"] == 2:
+                    verify_record(controller, state, arm, games)
+                else:
+                    for left, right in zip(games[::2], games[1::2]):
+                        arena_comparison.verify_pair(left, right)
                 arm["accepted"] = "unresolved" not in arm["outcomes"].values()
                 if "diagnostic" in arm["experiment_id"] and spec["schema"] == 2:
                     arm["targets"] = targets(spec["kind"], games)
@@ -105,20 +125,23 @@ def preview(controller, spec, plans, live_workers=None):
                 step = arm["experiment_id"]
             ready = ready and arm["complete"]
         complete = ready
-    scope = _checksum([str(controller.root.resolve()), journal, spec, plans, step, history])
-    return dict(verified=verified, complete=complete, plans=plans, arms=arms, expected=sum(p["budget"]["games"] for p in plans),
+    scope = _checksum([str(controller.root.resolve()), journal, spec, plans, step, baseline])
+    return dict(mirrored_history=baseline, verified=verified, complete=complete, plans=plans, arms=arms,
+                expected=sum(p["budget"]["games"] for p in plans),
                 mode=state["mode"] if state else None, next=step, scope=scope, journal=journal)
 
 
-@contextmanager
 def reserve(controller, report, admission, worker, spec):
     plans = report["plans"]
-    sample = admission._sample()
-    with controller.locked_status() as state:
+
+    def authorize(state):
         if (state["mode"] != "paused" or state.previous != "running" or state.get("simulation")
                 or state.get("schedule") or _checksum(state["events"]) != report["journal"]):
             raise ValueError("Expected unchanged paused local controller")
         if report["arms"][0]["experiment_id"] not in state["experiments"]:
+            baseline = report["mirrored_history"]
+            if not baseline or mirrored_report.high_water(baseline)[0] != comparison_conditions(plans[0]):
+                raise ValueError("Expected compatible reviewed mirrored history")
             fresh = {s for p in plans if "diagnostic" not in p["record"]["experiment_id"]
                      for s in p["record"]["frozen_conditions"]["seeds"]}
             if any(fresh.intersection(item["plan"]["record"]["frozen_conditions"].get("seeds", []))
@@ -128,22 +151,13 @@ def reserve(controller, report, admission, worker, spec):
                 exp = plan["record"]["experiment_id"]
                 protect_validation(state, plan)
                 state._append("queue", "Frozen supervised roster", experiment_id=exp,
-                              attempt_id=exp + ":1", plan=plan, supervised=spec)
+                              attempt_id=exp + ":1", plan=plan, supervised=spec,
+                              mirrored_history=report["mirrored_history"] if plan is plans[0] else None)
         exp = report["next"]
         plan = state["experiments"][exp]["plan"]
-        games = list(match(plan)[1])
-        attempt = exp + ":1"
-        seconds = plan["budget"]["compute_seconds"]
-        state._append("resume", "One supervised arm", mode="running")
-        request = Request(exp, attempt, seconds, len(games), 0)
-        if reason := admission._admit_locked(state, request, sample, reserve=True):
-            raise ValueError(reason)
-        state.record_recovery(exp, attempt, "Supervised assignment",
-                              dict(kind="assigned", worker=worker, games=games))
-    try:
-        yield dict(experiment_id=exp, attempt_id=attempt, plan=plan, games=games, seconds=seconds)
-    finally:
-        controller.pause("Supervised step ended")
+        return exp, list(match(plan)[1]), plan["budget"]["compute_seconds"]
+
+    return Recovery(controller).supervised_assignment(admission, worker, authorize)
 
 
 def execute(controller, job, admission, worker):
@@ -166,7 +180,8 @@ def execute(controller, job, admission, worker):
 
     try:
         plan = job["plan"]
-        sha = plan["control_revision"][4:]
+        frozen = plan["record"]["frozen_conditions"]
+        sha = frozen["code_revision"][4:]
         poll()
         with tempfile.TemporaryDirectory(dir=controller.root) as tmp:
             work = Path(tmp).resolve()
@@ -184,7 +199,7 @@ def execute(controller, job, admission, worker):
                 path.write_bytes(arena.encode(dict(profiles, seeds=[seed])))
                 arena.run(command + ["res://tools/ai_arena.tscn", "--", "--local-plan=" + str(path),
                                      "--out=" + str(out), "--research-side=" + side,
-                                     "--rules-version=" + sha, "--code-revision=" + sha],
+                                     "--rules-version=" + frozen["rules_version"], "--code-revision=" + sha],
                           work, poll, deadline, launch)
                 manifest = mirrored_report.read(out / "manifest.json")
                 trace = mirrored_report.read(out / "traces.jsonl")
@@ -238,6 +253,7 @@ def main(args, *, probe=None):
             try:
                 with reservation as job:
                     execute(controller, job, admission, worker)
+                persist_record(controller, plans, options.step)
             except (ValueError, KeyError, TypeError, OSError, IndexError, subprocess.SubprocessError) as error:
                 failure = error
             report = preview(controller, spec, plans)

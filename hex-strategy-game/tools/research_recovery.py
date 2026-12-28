@@ -156,11 +156,8 @@ class Recovery:
     def replacement(self, plans, experiment_id, *, live_workers, approved_sha256, admission, worker):
         """Reserve and assign one linked step. The worker must settle actual usage."""
         from research_iteration import protect_validation
-        from research_resources import Request
-        if self.controller.root.resolve() != admission.controller.root.resolve():
-            raise ValueError("Admission must share the journal")
-        sample = admission._sample()
-        with self.controller.locked_status() as state:
+
+        def authorize(state):
             view = _preview(state, plans, live_workers, admission.clock())
             arm = next((a for a in view["arms"] if a["experiment_id"] == experiment_id), None)
             if not arm or not approved_sha256 or approved_sha256 != arm["approval_sha256"]:
@@ -174,23 +171,39 @@ class Recovery:
             plan["record"]["experiment_id"] = exp
             protect_validation(state, plan)
             games, seconds = arm["missing"], arm["remaining_seconds"]
-            state._append("resume", "Authorized supervised replacement", mode="running")
             state._append("queue", "Linked replacement", experiment_id=exp, attempt_id=attempt,
                           plan=plan, replaces=arm["attempt_id"], games=games, approval_sha256=approved_sha256)
+            return exp, games, seconds
+
+        with self.supervised_assignment(admission, worker, authorize) as job:
+            yield job
+
+    @contextmanager
+    def supervised_assignment(self, admission, worker, authorize):
+        """Check scope and queue under the same lock as fresh admission."""
+        from research_resources import Request
+        if self.controller.root.resolve() != admission.controller.root.resolve():
+            raise ValueError("Admission must share the journal")
+        sample = admission._sample()
+        with self.controller.locked_status() as state:
+            exp, games, seconds = authorize(state)
+            attempt = exp + ":1"
+            plan = state["experiments"][exp]["plan"]
+            state._append("resume", "One supervised assignment", mode="running")
             request = Request(exp, attempt, seconds, len(games), 0)
             if reason := admission._admit_locked(state, request, sample, reserve=True):
                 raise ValueError(reason)
-            state.record_recovery(exp, attempt, "Assigned replacement worker",
+            state.record_recovery(exp, attempt, "Assigned supervised worker",
                                   {"kind": "assigned", "worker": worker, "games": games})
         try:
             yield dict(experiment_id=exp, attempt_id=attempt, games=games, seconds=seconds, plan=plan)
         finally:
-            state = self.controller.pause("Supervised replacement ended")
+            state = self.controller.pause("Supervised assignment ended")
         finish = next((e for e in state["events"]
                        if e["action"] == "finish" and e["attempt"] == attempt), None)
         if (not finish or finish["failed"] or finish["games"] != request.games
                 or _summary(state, exp)["pending"] or state["mode"] != "paused"):
-            raise ValueError("Supervised replacement incomplete")
+            raise ValueError("Supervised assignment incomplete")
 
     def assign(self, experiment_id, attempt_id, worker, games):
         with self.controller.locked_status() as status:
@@ -383,7 +396,14 @@ def _preview(state, plans, live_workers, now):
                          and e["data"]["kind"] == "assigned"), None)
         if (assigned is not None and assigned != games) or (row and row["experiment"] != current):
             raise ValueError("Conflicting assignment")
-        if not row and not worker:
+        # A crash can leave verified game bytes registered before their compact receipt.
+        artifacts, _, _ = _inventory(state, current)
+        traces = {digest for (source, digest), event in artifacts.items()
+                  if source == attempt and event["data"]["class"] == "trace"}
+        arm["pending_artifacts"] = sorted(traces - {r["sha256"] for r in summary["results"].values()})
+        if arm["pending_artifacts"]:
+            arm["uncertain"] = summary["pending"] if worker else games
+        elif not row and not worker:
             arm["unstarted"] = games
         elif (row and "failed" not in row and live_workers and worker in live_workers
                 and not ledger.expired(row) and attempt not in summary["abandoned"]):

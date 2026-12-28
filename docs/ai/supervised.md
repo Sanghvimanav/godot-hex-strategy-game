@@ -41,7 +41,10 @@ the old paths intact. Use the same SHA twice for tracks, which varies flags
 within one build. Race and survival need distinct SHAs. Each original arm
 uses the control build for both seats. Revised and diagnostic arms use the
 Challenger build for both seats. Only the depth policy and tests may differ
-under the game project. No branch names, parent lookup or policy fallback.
+under the game project. For schema 2 the control SHA identifies the shared
+rules and opponent revision, including Balanced. The code revision records the
+actual build for each arm. Schema 1 retains the historical per-build identities.
+No branch names, parent lookup or policy fallback.
 
 | Kind | Historical diagnostic | Historical comparison | Total games | Schema 2 comparison |
 | --- | --- | --- | ---: | --- |
@@ -58,6 +61,12 @@ other opponent gets its first eight. Every plan uses 4×4 work and 5000 ms
 per seat. Cached decisions on both seats require a positive elapsed time
 and 1–16 simulations. Inspect the exact flags and aggregate limits in the preview.
 The first admitted step freezes all plans with new IDs in the shared journal.
+After successful settlement the controller links a validated, diagnostic-only
+Experiment record to the settling attempt. Each arm reports its `record_sha256`.
+The record includes all verified receipts with source attempts and all charges,
+including earlier failed launches. Preview rechecks the record against the
+frozen plan, paired receipts and journal. Missing or altered evidence blocks
+progression.
 
 ## Operator procedure for separately authorized work
 
@@ -72,10 +81,15 @@ or campaign authorization is imported.
 
 Place the reviewed [mirrored history](mirrored-report.md) at
 `$root/mirrored-history.json`. Preserve the original history and its evidence.
-The history is trusted reviewed input. The comparison recomputes each current
-row from the hashed manifest and trace against the exact frozen plan. Missing
-or incompatible history, an opposite-seat downgrade, failed exposed targets
-or a cap blocks widening. Keep history stable during review and execution.
+Preview works without history. First admission requires reviewed history with
+matching comparison conditions. The controller freezes that history in the
+first queue event. Later previews replay completed diagnostic arms in roster
+order against that snapshot, retaining each seat's best verified outcome.
+Publishing results to the external history file cannot invalidate an earlier
+arm or lower the frozen baseline. The comparison recomputes each current row
+from the hashed manifest and trace against the exact frozen plan. An incompatible
+opening, an opposite-seat downgrade, failed exposed targets or a cap blocks
+widening.
 
 After owner review of the exact plan, root, journal, history and next arm,
 supply `--step EXPERIMENT_ID --approve SCOPE` to the preview command for one

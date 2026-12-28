@@ -212,3 +212,18 @@ class Replacement(unittest.TestCase):
             with self.replace(self.preview()["approval_sha256"]):
                 self.fail("overlapping openings")
         self.assertEqual(self.controller.read_snapshot()["mode"], "paused")
+
+    def test_registered_trace_without_receipt_requires_review_before_replacement(self):
+        digest = "c" * 64
+        self.restart().register(self.exp, self.first, digest, "trace")
+        self.interrupt(launches=1)
+        arm, = self.restart().preview(self.plans, live_workers=set())["arms"]
+        self.assertIsNone(arm["approval_sha256"])
+        self.assertEqual(arm["uncertain"], self.games)
+        self.assertEqual(arm["pending_artifacts"], [digest])
+        receipt = dict(game_id=self.games[0], outcome="draw", sha256=digest)
+        self.restart().reconcile(self.exp, self.first, set(), [receipt])
+        self.restart().acknowledge_failure(self.exp, self.first, self.games[1:], "receipt reviewed")
+        arm, = self.restart().preview(self.plans, live_workers=set())["arms"]
+        self.assertEqual(arm["missing"], self.games[1:])
+        self.assertTrue(arm["approval_sha256"])
