@@ -190,6 +190,16 @@ class Admission:
                 state.append("usage", "worker game count", attempt=attempt, games=games)
             if reason := self._blocked(state, ledger, sample, attempt):
                 return reason
+            # A late receipt or returning predecessor invalidates this assignment.
+            ancestor = attempt
+            for event in reversed(state["events"]):
+                if event["action"] == "queue" and event.get("attempt_id") == ancestor and "replaces" in event:
+                    from research_recovery import _summary
+                    ancestor = event["replaces"]
+                    source = _summary(state, ancestor.split(":")[0])
+                    if not source["acknowledged_failure"] or source["pending"] != event["games"]:
+                        state.pause("reconciliation_required")
+                        return "reconciliation_required"
             if ledger.expired(row):
                 return "attempt_seconds"
             if games == row["games"]:
@@ -254,29 +264,33 @@ class Admission:
     def _admit(self, request, *, reserve):
         sample = self._sample()
         with self.controller.locked_status() as state:
-            ledger = _Ledger(state["events"], self.clock())
-            if state.get("simulation") and not state.get("schedule"):
-                return "campaign_uninitialized"
-            reason = self._blocked(state, ledger, sample)
-            if state["experiments"].get(request.experiment, {}).get("offline"):
-                return "duplicate_attempt"
-            if not reason and any(request.experiment in event["decision"].get("closed_arms", [])
-                                  for event in state["events"] if event["action"] == "iteration"):
-                return "comparison_closed"
-            if not reason and ledger.stale_attempts(state):
-                return "reconciliation_required"
-            reason = reason or ledger.check(request)
-            if not reason and (schedule := state.get("schedule")):
-                if ledger.now + timedelta(seconds=request.seconds) > datetime.fromisoformat(schedule["end"]):
-                    return "campaign_expired"
-                reason = ledger.campaign_limit(request.seconds, request.games)
-            if not reason and any(e["action"] == "recovery" and e["experiment_id"] == request.experiment
-                                  and e["data"]["kind"] == "acknowledged_failure" for e in state["events"]):
-                return "failed_attempt_closed"
-            if not reason and reserve:
-                state.append("reserve", "simulated local worker", day=ledger.day,
-                             since=ledger.now.isoformat(), **asdict(request))
-            return reason
+            return self._admit_locked(state, request, sample, reserve=reserve)
+
+    def _admit_locked(self, state, request, sample, *, reserve):
+        """Keep scoped replacement authorization and reservation atomic."""
+        ledger = _Ledger(state["events"], self.clock())
+        if state.get("simulation") and not state.get("schedule"):
+            return "campaign_uninitialized"
+        reason = self._blocked(state, ledger, sample)
+        if state["experiments"].get(request.experiment, {}).get("offline"):
+            return "duplicate_attempt"
+        if not reason and any(request.experiment in event["decision"].get("closed_arms", [])
+                              for event in state["events"] if event["action"] == "iteration"):
+            return "comparison_closed"
+        if not reason and ledger.stale_attempts(state):
+            return "reconciliation_required"
+        reason = reason or ledger.check(request)
+        if not reason and (schedule := state.get("schedule")):
+            if ledger.now + timedelta(seconds=request.seconds) > datetime.fromisoformat(schedule["end"]):
+                return "campaign_expired"
+            reason = ledger.campaign_limit(request.seconds, request.games)
+        if not reason and any(e["action"] == "recovery" and e["experiment_id"] == request.experiment
+                              and e["data"]["kind"] == "acknowledged_failure" for e in state["events"]):
+            return "failed_attempt_closed"
+        if not reason and reserve:
+            state.append("reserve", "simulated local worker", day=ledger.day,
+                         since=ledger.now.isoformat(), **asdict(request))
+        return reason
 
 
 def budget_summary(events, now):

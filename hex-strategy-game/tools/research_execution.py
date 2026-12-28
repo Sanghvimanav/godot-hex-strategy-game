@@ -100,7 +100,11 @@ def match(plan, *, registry=None):
             or control.get("flags", {}).get("selective_depth", False) != trial.get("flags", {}).get("selective_depth", False)
             or control["name"] == trial["name"] or any(control[k] != trial[k] for k in ("own", "replies"))):
         raise ValueError("Expected pinned control opponent with equal work limits")
-    return profiles, {f"{FAMILIES[s%8]}-s{s}-challenger-{side}": (s, side) for s in seeds for side in SIDES}
+    return profiles, paired_jobs(seeds)
+
+
+def paired_jobs(seeds):
+    return {f"{FAMILIES[s%8]}-s{s}-challenger-{side}": (s, side) for s in seeds for side in SIDES}
 
 
 def remaining(deadline):
