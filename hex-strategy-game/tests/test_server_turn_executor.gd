@@ -343,6 +343,76 @@ static func _poll_until(server: MultiplayerAPI, client: MultiplayerAPI, done: Ca
 	return done.call()
 
 
+# Each opening differs only by the instance ID. A launch while waiting must
+# reveal the same readiness for either private order, including after retries.
+static func _waiting_messages(tests: Node, server: Node, host: MultiplayerAPI, client: MultiplayerAPI,
+		messages: Array, host_messages: Array, remote: bool, move: bool) -> bool:
+	var state: Dictionary = messages.back().state
+	var host_state: Dictionary = host_messages.back().state
+	var group: Dictionary = state.groups[1] if remote else host_state.groups[0]
+	var action := {
+		unit_id = group.units[0].unit_id, action_key = "reload" if remote else "rest_no_energy",
+		path = [], end_point = group.units[0].cell
+	}
+	if move:
+		action.action_key = "fast_move" if remote else "move_short"
+		action.path = [[0, 1]]
+		action.end_point = [0, 1]
+	var packet := {
+		type = "submit_actions", game_id = state.game_id, instance_id = state.instance_id,
+		group = group.name, player_id = group.player_id, turn = state.turn, actions = [action]
+	}
+	messages.clear()
+	host_messages.clear()
+	for request in [packet, packet, packet.merged({actions = []}, true)]:
+		if remote:
+			GameServer.server_receive_packet.rpc_id(1, request)
+		else:
+			server.receive_host_packet(request)
+	var personal := messages if remote else host_messages
+	var opponent := host_messages if remote else messages
+	if not _poll_until(host, client, func(): return personal.size() >= 4 and not opponent.is_empty()):
+		return false
+	server.receive_host_packet({type = "launch_battle"})
+	if not _poll_until(host, client, func(): return messages.back().type == "launch_battle"):
+		return false
+	var ready := {
+		type = "readiness", game_id = state.game_id, instance_id = state.instance_id,
+		turn = state.turn, ready_groups = [group.name]
+	}
+	var local_launch := {type = "launch_battle", state = host_state.merged({ready_groups = [group.name]}, true)}
+	var remote_launch := {type = "launch_battle", state = state.merged({ready_groups = [group.name]}, true)}
+	if opponent != [ready, local_launch if remote else remote_launch] or personal.map(func(m): return m.type) != [
+			"submission_accepted", "readiness", "submission_accepted", "submission_rejected", "launch_battle"
+		] or personal[1] != ready or personal.back() != (remote_launch if remote else local_launch):
+		tests._fail("Only the submitting player should receive replies. Opponents see readiness alone")
+		return false
+	MultiplayerState.is_multiplayer = true
+	MultiplayerState.pending_battle_state = messages.back().state
+	MultiplayerState.my_group = "zerg"
+	var battle := preload("res://src/battle/battle.tscn").instantiate()
+	tests.add_child(battle)
+	var ui = battle.get_node("turn_ui")
+	var ok: bool = ui.llm_status_label.text == "Ready · " + group.name and ui.execute_button.text.contains("Waiting") == remote
+	if not remote:
+		EventBus.action_key_selected.emit("reload")
+		var unit: Unit = battle.units.get_active_units()[0]
+		var draft := unit.planned_action
+		unit.set_meta("unit_id", -1)
+		messages.clear()
+		ui.execute_button.pressed.emit()
+		ok = ok and _poll_until(host, client, func(): return not messages.is_empty())
+		ok = ok and messages.front().type == "submission_rejected" and unit.planned_action == draft \
+			and ui.llm_status_label.text.contains(messages.front().message) and ui.llm_status_label.text.contains("Ready · terran")
+	battle.free()
+	MultiplayerState.clear()
+	if not ok:
+		tests._fail("Opening a battle while waiting should show who is ready and respect the local lock")
+	messages.clear()
+	server.receive_host_packet({type = "restart"})
+	return _poll_until(host, client, func(): return not messages.is_empty()) and ok
+
+
 static func _test_remote_submission(tests: Node) -> bool:
 	var root := Node.new()
 	tests.add_child(root)
@@ -352,6 +422,8 @@ static func _test_remote_submission(tests: Node) -> bool:
 	server.name = "GameServer"
 	root.add_child(server)
 	server.start_server(null, 0, "127.0.0.1")
+	var host_messages := []
+	server.host_message_received.connect(host_messages.append)
 	var client := GameServer.multiplayer
 	var original := client.multiplayer_peer
 	var peer := ENetMultiplayerPeer.new()
@@ -365,6 +437,10 @@ static func _test_remote_submission(tests: Node) -> bool:
 	if ok:
 		server.receive_host_packet({type = "create_game", scenario_id = "eval_phase_fastmove_contact_zergling_vs_scout_hp1"})
 		ok = _poll_until(host, client, func(): return messages.size() == 2)
+	for remote in [false, true]:
+		for move in [false, true]:
+			if ok:
+				ok = _waiting_messages(tests, server, host, client, messages, host_messages, remote, move)
 	if ok:
 		var state: Dictionary = messages.back().state
 		MultiplayerState.is_multiplayer = true
@@ -398,7 +474,8 @@ static func _test_remote_submission(tests: Node) -> bool:
 		ok = ok and draft != null and not units.can_execute_turn() and ui.execute_button.disabled and ui.replay_button.disabled and ui.execute_button.text == "Submitting…"
 		_poll_until(host, client, func(): return messages.size() >= 2)
 		ok = ok and messages.map(func(m): return m.type) == ["submission_accepted", "readiness"] \
-			and ui.replay_button.disabled and ui.execute_button.text.contains("Waiting") and unit.planned_action == draft
+			and ui.replay_button.disabled and ui.execute_button.text.contains("Waiting") and unit.planned_action == draft \
+			and ui.llm_status_label.text == "Ready · zerg"
 		battle.free()
 		MultiplayerState.clear()
 		messages.clear()
