@@ -2,7 +2,7 @@ extends RefCounted
 ## Rebuild from the visible prefix so seeking backwards cannot retain later facts.
 
 
-static func show(view: Dictionary, index: int, active := false) -> void:
+static func show(view: Dictionary, index: int, active := false, checkpoint := false) -> void:
 	var names := {}
 	for side in view.starting_state.groups:
 		for unit in side.units:
@@ -18,7 +18,7 @@ static func show(view: Dictionary, index: int, active := false) -> void:
 			if change.created:
 				_register(names, change.after)
 		var current := active and i == index
-		lines.append(("▶ " if current else "") + str(phase.name).capitalize())
+		lines.append(("▶ " if current or (checkpoint and i == index) else "") + str(phase.name).capitalize())
 		for action in phase.actions:
 			var passive := "triggered " if action.passive else ""
 			var reason := ""
@@ -28,9 +28,12 @@ static func show(view: Dictionary, index: int, active := false) -> void:
 			lines.append("  %s · %s%s%s" % [names[action.actor_id], passive, title, reason])
 		if not current:
 			_outcomes(lines, names, phase)
-	if lines.is_empty():
+	var title := "Turn %d actions" % view.resolved_turn
+	if checkpoint and index >= 0 and not observable(view.phases[index]):
+		title += "   ▶ " + str(view.phases[index].name).capitalize()
+	if lines.is_empty() and not checkpoint:
 		lines.append("No visible actions")
-	EventBus.show_replay_summary.emit(lines, "Turn %d actions" % view.resolved_turn)
+	EventBus.show_replay_summary.emit(lines, title)
 
 
 static func _action_name(key: String) -> String:

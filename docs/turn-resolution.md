@@ -72,7 +72,14 @@ Use [one playback engine](adr/0027-share-live-and-replay-playback.md). For each 
 | Missing actor, failed animation or divergent display | Invalidate pending callbacks, log the discrepancy without private data and reconstruct from the nearest safe recorded checkpoint. If continuation is unsafe, take the appropriate exit above. Never rerun combat. |
 | Phase navigation or restart | Invalidate previous animation work. Rebuild from the filtered opening state and recorded changes through the chosen checkpoint. Rebuild the summary to the same point. |
 
-Normal playback and skip ship first. Later add speed adjustment to live and replay, plus pause, previous and next phase, and restart to replay. Prevent overlapping playback sessions and ensure delayed death callbacks cannot affect a restored survivor.
+### Playback controls
+
+The summary panel offers **Skip** and a speed button that cycles through 1×, 2×, 4× and 0.5× in live play and replay. Replay also offers the following controls.
+
+- **Pause** freezes playback. **Resume** continues at the selected speed.
+- **Previous** and **Next** pause at the adjacent phase boundary. During an animation they show the opening or outcome of that phase. You can step through empty phases. At the opening, Previous is disabled. At End of turn, Next is disabled and Resume finishes the replay.
+- **Restart** returns to the opening, preserving speed and pause. Stepping and restarting cancel pending animations and rebuild the board, visibility and summary from the recorded player view.
+- **Skip** exits even while paused. Finishing or skipping returns to the original planning or game-over screen.
 
 ## Multiplayer lifecycle
 

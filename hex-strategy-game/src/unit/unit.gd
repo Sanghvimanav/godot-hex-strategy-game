@@ -200,14 +200,14 @@ func _set_health(value: int) -> void:
 	if value < health and value != 0:
 		if flash_tween and flash_tween.is_valid():
 			flash_tween.kill()
-		sprite.play('hit')
+		if sprite.sprite_frames.has_animation(&"hit"):
+			sprite.play("hit")
+			if not sprite.animation_finished.is_connected(_on_hit_finished):
+				sprite.animation_finished.connect(_on_hit_finished, CONNECT_ONE_SHOT)
 		sprite.modulate = flash_color
 		flash_tween = create_tween().set_speed_scale(_animation_rate)
 		flash_tween.set_ease(Tween.EASE_OUT)
 		flash_tween.tween_property(sprite, 'modulate', Color.WHITE, 0.35)
-		# Don't await - lets all hit animations play in parallel (damage applied in one batch)
-		if not sprite.animation_finished.is_connected(_on_hit_finished):
-			sprite.animation_finished.connect(_on_hit_finished, CONNECT_ONE_SHOT)
 	health = value
 	if health_bar:
 		health_bar.update_value(health)
