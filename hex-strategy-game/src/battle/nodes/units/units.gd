@@ -2174,97 +2174,30 @@ func _build_summary_from_recording_actions(recording_actions: Array) -> Array:
 	return summary
 
 ## Build actions_by_type directly from server turn_result (dictionary recording) for multiplayer animation.
-func _build_actions_by_type_from_server(turn_result: Dictionary) -> Dictionary:
-	var server_actions: Array = []
-	if turn_result.has("actions"):
-		server_actions = turn_result["actions"]
-	return _build_actions_by_type_from_action_list(server_actions, turn_result.get("summary", []))
-
-## Animate a resolved turn using TurnExecutor and store recording for replay.
-## Used by both single-player (core-produced recording) and multiplayer (server turn_result).
-## final_state is the authoritative state after this turn (used for turn number and optional resync).
 func play_resolved_turn(turn_result: Dictionary, final_state: Dictionary) -> void:
-	if turn_result.is_empty():
-		# Fallback: just snap to server state if we somehow have no recording.
+	var view := PlayerTurnView.from_dict(turn_result)
+	if view.is_empty():
 		if not final_state.is_empty():
 			apply_server_state(final_state)
 		return
-	print("[EXEC] play_resolved_turn START")
-	var executed_turn_number: int = turn_number
-	# Snapshot before_state for replay/undo (same shape as _record_turn_before_execution, but includes all units).
-	var before_state: Dictionary = {}
-	for u in get_all_units():
-		if not (is_instance_valid(u) and u is Unit):
-			continue
-		var snapshot: Dictionary = _build_unit_snapshot(u)
-		before_state[int(snapshot.get("unit_id", _get_unit_stable_id(u)))] = snapshot
-
-	var actions_by_type := _build_actions_by_type_from_server(turn_result)
-	var recording := { "actions": [], "died_ids": [], "summary": [], "damage_causers": {}, "applied_effects": [] }
-	var ctx := TurnExecutor.ExecutionContext.new(
-		groups,
-		true,
-		recording,
-		_get_units_at_cell_for_planning,
-		get_tree()
-	)
-	var hex_map_node = get_parent().get_node_or_null("hex_map")
-	if hex_map_node and hex_map_node.has_method("refresh_fog"):
-		ctx.phase_callback = hex_map_node.refresh_fog
-
+	if view.observer_group != _resolve_replay_observer_group_name() or view.resolved_turn != turn_number \
+			or view.match_id != final_state.game_id or view.instance_id != final_state.instance_id:
+		return
 	battle_phase = BattlePhase.Phase.EXECUTING
 	EventBus.unit_selected_for_planning.emit(null)
 	EventBus.show_selected_unit_cell.emit(null)
 	EventBus.show_move_path.emit(null, Vector2.ZERO)
 	EventBus.show_move_acs.emit([])
-
-	await TurnExecutor.run_pipeline(actions_by_type, ctx)
-	print("[EXEC] pipeline DONE")
-
-	# Store recording for replay: add before_state, damage_by_id, and summary.
-	recording["actions"] = _serialize_recording_actions(recording["actions"])
-	recording["before_state"] = before_state
-	recording["damage_by_id"] = _convert_damage_by_instance_to_stable(ctx.damage_by_id)
-	recording["died_ids"] = _convert_instance_ids_to_stable_ids(recording.get("died_ids", []))
-	recording["damage_causers"] = _convert_damage_causers_to_stable(recording.get("damage_causers", {}))
-	recording["applied_effects"] = _convert_applied_effects_to_stable(recording.get("applied_effects", []))
-	var submitted_summary: Array = []
-	for raw_entry in turn_result.get("summary", []):
-		if raw_entry is Dictionary:
-			submitted_summary.append((raw_entry as Dictionary).duplicate(true))
-	recording["summary"] = submitted_summary if not submitted_summary.is_empty() else _build_summary_from_recording_actions(recording["actions"])
-	last_turn_recording = recording
-	_filter_passive_summary_entries()
-	_store_replay_recording_for_turn(executed_turn_number, last_turn_recording)
-
-	# Death animations (mirrors _run_planned_actions_phase3).
-	await _wait_for_death_animations(get_all_units())
-	print("[EXEC] death anims DONE")
-	await get_tree().process_frame
-
-	# Local planning starts only after the committed position is applied.
-	if match_session != null:
-		EventBus.replay_available_changed.emit(not replay_turn_history.is_empty())
-		_emit_replay_history_changed()
-		return
-
-	# Turn bookkeeping and fog refresh.
-	if not final_state.is_empty() and final_state.has("turn"):
-		turn_number = int(final_state["turn"])
-	else:
-		turn_number += 1
-	EventBus.turn_changed.emit(turn_number)
-	if not final_state.is_empty() and final_state.has("tile_resources") and hex_map_node and hex_map_node.has_method("apply_tile_resource_state"):
-		var tile_resources = final_state.get("tile_resources", {})
-		if tile_resources is Dictionary and not tile_resources.is_empty():
-			hex_map_node.apply_tile_resource_state(tile_resources)
-	if hex_map_node and hex_map_node.has_method("refresh_fog"):
-		hex_map_node.refresh_fog()
+	EventBus.show_attack_acs.emit([], Vector2.ZERO)
 	_clear_all_planned_actions()
-	battle_phase = BattlePhase.Phase.PLANNING
-	EventBus.replay_available_changed.emit(not replay_turn_history.is_empty())
-	_emit_replay_history_changed()
-	_begin_planning()
+	await playback.play(self, view)
+	MultiplayerState.pending_battle_state = final_state
+	turn_number = int(view.final_state.get("turn", turn_number + 1))
+	turn_presented.emit()
+	if view.outcome.get("status", "playing") == "playing":
+		EventBus.turn_changed.emit(turn_number)
+		_begin_planning(final_state.get("ready_groups", []))
+
 
 ## Collects planned + passive actions from units, grouped by type.
 func _collect_actions(active: Array) -> Dictionary:

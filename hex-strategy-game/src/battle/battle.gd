@@ -11,6 +11,8 @@ const ZOOM_MAX := 4.0
 const ZOOM_STEP := 0.1
 
 var _panning := false
+var _updates: Array[Dictionary] = []
+var _presenting := false
 var _arena_playtest_controller: ArenaPlaytestController
 
 func _ready() -> void:
@@ -58,15 +60,21 @@ func _on_game_server_message(obj: Dictionary) -> void:
 	if msg_type in ["submission_accepted", "submission_rejected", "readiness"]:
 		units.receive_submission_status(obj)
 	elif msg_type == "game_state":
-		var state: Dictionary = obj.get("state", {})
-		if state.is_empty():
+		_updates.append(obj.duplicate(true))
+		if _presenting:
 			return
-		MultiplayerState.pending_battle_state = state
-		var turn_result: Dictionary = obj.get("turn_result", {})
-		if MultiplayerState.is_multiplayer and not turn_result.is_empty():
-			units.play_resolved_turn(turn_result, state)
-		else:
-			units.apply_server_state(state)
+		_presenting = true
+		while not _updates.is_empty():
+			var update: Dictionary = _updates.pop_front()
+			var state: Dictionary = update.get("state", {})
+			if state.is_empty():
+				continue
+			if update.has("turn_result"):
+				await units.play_resolved_turn(update.turn_result, state)
+			else:
+				MultiplayerState.pending_battle_state = state
+				units.apply_server_state(state)
+		_presenting = false
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:

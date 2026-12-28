@@ -13,7 +13,7 @@ static func run_all(tests: Node) -> bool:
 		tests._fail("Automatic passive triggers cannot be submitted as a player order")
 		ok = false
 	ok = _test_submission(tests) and ok
-	ok = _test_remote_submission(tests) and ok
+	ok = await _test_remote_submission(tests) and ok
 	ok = _test_validate_action_valid_move(tests) and ok
 	ok = _test_validate_action_invalid_path(tests) and ok
 	ok = _test_validate_action_unit_not_found(tests) and ok
@@ -505,6 +505,8 @@ static func _test_remote_submission(tests: Node) -> bool:
 					or view.has("orders") or view.outcome.status != "playing":
 				tests._fail("Each seat needs its own authoritative turn after JSON transport")
 				ok = false
+			elif not await _watch_turn(tests, state, packets.back(), view):
+				ok = false
 	GameServer.server_message_received.disconnect(capture)
 	client.multiplayer_peer = original
 	peer.close()
@@ -558,3 +560,34 @@ static func _test_last_survivor(tests: Node) -> bool:
 		tests._fail("Server must close a three-seat match with one survivor")
 		return false
 	return true
+
+
+static func _watch_turn(tests: Node, state: Dictionary, packet: Dictionary, view: Dictionary) -> bool:
+	MultiplayerState.is_multiplayer = true
+	MultiplayerState.is_host = view.observer_group == "terran"
+	MultiplayerState.my_group = view.observer_group
+	MultiplayerState.pending_battle_state = state
+	var battle := preload("res://src/battle/battle.tscn").instantiate()
+	tests.add_child(battle)
+	var board: UnitsContainer = battle.units
+	var observed := []
+	board.playback.phase_finished.connect(func(_index, phase): observed.append(phase))
+	var delivered := packet.duplicate(true)
+	delivered.turn_result = JSON.parse_string(JSON.stringify(packet.turn_result))
+	if MultiplayerState.is_host:
+		GameServer.host_message_received.emit(delivered)
+	else:
+		GameServer.client_receive_message(delivered)
+	var deadline := tests.get_tree().create_timer(3.0)
+	while board.turn_number == 1 and deadline.time_left > 0:
+		await tests.get_tree().process_frame
+	var ok: bool = board.turn_number == 2 and observed == view.phases.filter(func(phase): return not phase.actions.is_empty())
+	for side in view.final_state.groups:
+		for spec in side.units:
+			var unit: Unit = board.get_node(side.name).get_child(0)
+			ok = ok and unit.get_meta("unit_id") == spec.unit_id and unit.health == spec.health and unit.energy == spec.energy
+	battle.free()
+	MultiplayerState.clear()
+	if not ok:
+		tests._fail("The %s board must present exactly its delivered phases and final stats" % view.observer_group)
+	return ok
