@@ -12,6 +12,30 @@ const POLICY_SCHEMA_VERSION := 1
 const DEFAULT_OUTPUT_ROOT := "user://arena_playtests"
 
 
+## Source compatibility, independent of the branch name or unrelated commits.
+static func policy_revision() -> String:
+	var revision := preload("res://src/battle/mistake_report.gd").revision()
+	for path in ["res://src/battle/arena_playtest_controller.gd", "res://src/battle/offline_match.gd",
+			"res://src/server/server_turn_executor.gd", "res://src/battle/arena_playtest_scenario.gd"]:
+		if not FileAccess.file_exists(path):
+			return ""
+		revision += FileAccess.get_sha256(path)
+	return revision.sha256_text()
+
+
+## A loss is visible if the enemy was in sight before the submitted turn.
+## The spotter need not survive. This is evidence only, never a world update.
+static func observation_evidence(view: Dictionary, deaths: Array) -> Dictionary:
+	var confirmed := []
+	for side in view.groups:
+		if side.name != view.observer_group:
+			for unit in side.units:
+				if unit.unit_id in deaths:
+					confirmed.append(int(unit.unit_id))
+	confirmed.sort()
+	return {"view": JSON.stringify(view).sha256_text(), "confirmed": confirmed}
+
+
 static func build_artifacts(
 	game_id: String,
 	human_group: String,
@@ -68,6 +92,10 @@ static func build_artifacts(
 		"turns": history.duplicate(true),
 		"final_state": final_state.duplicate(true),
 	}
+	# Replay-only evidence stays out of exported training examples.
+	trace.source.policy_revision = arena_config.get("policy_revision", "")
+	trace.source.max_turns = arena_config.get("max_turns", 0)
+	trace.source.budget_ms = arena_config.get("budget_ms", 0)
 	var manifest := {
 		"manifest_schema_version": MANIFEST_SCHEMA_VERSION,
 		"game_id": game_id,

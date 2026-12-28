@@ -68,6 +68,7 @@ func setup(scenario: Dictionary, units: UnitsContainer, hex_map: Node) -> bool:
 	_arena_config = (config_variant as Dictionary).duplicate(true)
 	if not bool(_arena_config.get("enabled", false)):
 		return false
+	_arena_config.policy_revision = ArenaPlaytestData.policy_revision()
 	_units = units
 	_hex_map = hex_map
 	_human_group = _find_group_name(scenario, false)
@@ -273,8 +274,11 @@ func _commit_pending_turn() -> void:
 		"ai_settings": (_pending_ai_decision.get("settings", {}) as Dictionary).duplicate(true),
 		"ai_diagnostics": (_pending_ai_decision.get("diagnostics", {}) as Dictionary).duplicate(true),
 	}
+	if _pending_ai_decision.has("observation"):
+		turn_record.ai_observation = ArenaPlaytestData.observation_evidence(
+			_pending_ai_decision.observation, turn_record.execution.died_ids)
 	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
-		for field in ["budget_ms", "early_submit", "completed_stage", "completed_usec", "fallback"]:
+		for field in ["budget_ms", "elapsed_usec", "early_submit", "completed_stage", "completed_usec", "fallback"]:
 			turn_record[field] = _pending_ai_decision[field]
 	_history.append(turn_record)
 	_current_state = state_after
