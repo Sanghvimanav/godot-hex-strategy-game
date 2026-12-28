@@ -8,7 +8,7 @@
 
 [Program specification](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/101) · [V1 Tactical](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/102) · [V2 Strategic](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/103) · [V3 Learning](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/104) · [V4 Adaptive](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/105) · [V5 Discovery](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/106)
 
-The tables record original scope and dependencies. Check the linked tickets for status and the [revision map](revision-map.md) for historical experiments.
+The T and A series record original scope and dependencies. Use [Tactical closeout](#tactical-closeout) for the current sequence. Check the linked tickets for status and the [revision map](revision-map.md) for historical experiments.
 
 ## How the backlog works
 
@@ -29,7 +29,7 @@ T numbers remain stable review IDs. The approved tickets are published in depend
 
 ## Reuse before building
 
-Local baseline inspected at `4550cd3`, 12 commits ahead of the tracked main branch. The worktree includes other edits. Pin an agreed revision before making comparisons. Verify which local changes are available in a clean checkout. Do not merge unrelated work into the baseline.
+Historical baseline inspected at `4550cd3`, 12 commits ahead of the tracked main branch. The worktree includes other edits. Pin an agreed revision before making comparisons. Verify which local changes are available in a clean checkout. Do not merge unrelated work into the baseline.
 
 - Existing GitHub issues [#90](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/90) through [#100](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/100) cover experiment records, capture, lifecycle and recovery. Cross-link them. Check [#93](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/93) for reusable eligibility checks. Open issue status alone does not identify missing code.
 - Review [#77](https://github.com/Sanghvimanav/godot-hex-strategy-game/pull/77) for the human benchmark and its dependent [#80](https://github.com/Sanghvimanav/godot-hex-strategy-game/pull/80) for 4×5. Reuse verified parts. The smoke check does not establish Balanced performance. The seven games are diagnostic only.
@@ -81,7 +81,7 @@ Initial engineering allocation is roughly 70% playing strength and 30% research 
 
 ### [V1.4 · Decide whether to release](https://github.com/Sanghvimanav/godot-hex-strategy-game/milestone/4)
 
-Add bounded autonomous research alongside release review. Follow the [operating limits, research priorities and plateau rules](../experiments/agent-operations.md#v14-operating-limits). Demonstrate a linked follow-up, a budget stop, a recorded negative result and a daily dashboard summary. Keep validation PRs separate from owner decisions on promotion and release.
+Track bounded autonomous research separately under #130. Follow the [operating limits, research priorities and plateau rules](../experiments/agent-operations.md#v14-operating-limits). Demonstrate a linked follow-up, a budget stop, a recorded negative result and a daily dashboard summary. Keep validation PRs separate from owner decisions on promotion and release.
 
 | ID | Ticket | Blocked by | Acceptance and demo |
 |---|---|---|---|
@@ -90,7 +90,43 @@ Add bounded autonomous research alongside release review. Follow the [operating 
 | [T21 · #127](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/127) | Confirm a frozen candidate independently | [T15](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/121), [T19](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/125), [T20](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/126) | Freeze identity, rules, device, compute, decision limits and sample plan. Run sealed mirrored games once under the predeclared protocol. Produce evidence and a verdict, including inconclusive when appropriate. |
 | [T22 · #128](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/128) | Prepare the V1 review and rollback | [T17](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/123), [T18](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/124), [T21](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/127) | Deliver a playable build, comparison report, creator playtest, preference and usability notes, known failures and verified rollback. Record separate owner decisions on promotion and release. A failed gate leaves the default unchanged. |
 
-**Review:** decide whether to keep testing, ship an optional preview, or promote and release. No human-parity claim from bot games or a single playtester. A default change also requires the roadmap's player preference and playability checks.
+### Tactical closeout
+
+Arrows show prerequisites. Independent branches can proceed concurrently. Implementation work does not authorize measured runs, training, sealed access or release.
+
+```mermaid
+flowchart LR
+  A["154 Freeze Sentinel"] --> B["157 Offline Expert"]
+  B --> C["158 Fresh screen"]
+  B --> F["159 Strategic search"]
+  C -->|Pass| Q["127 Independent confirmation"]
+  D["155 Evaluation tools"] --> Q
+  Q --> R["128 Owner review"]
+  E["156 Training safeguards"] --> G["160 Learned plans"]
+  E --> H["161 Value ranking"]
+  G --> I["162 Component comparison"]
+  H --> I
+```
+
+Start [#154](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/154), [#155](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/155) and [#156](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/156) independently. Keep Balanced as champion, Coordinated and Combined as frozen controls, and ordinary defaults and the Arena picker unchanged. Reconcile #90 and #96 before adding experiment storage.
+
+| Work | Depends on | Required evidence |
+|---|---|---|
+| [#154](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/154) Freeze Sentinel | — | Audit local `ai/arms-integrate@e309000` against main `108fa39`. Pin and test exact source, settings, rules, controller and device. Reproduce orders through the first divergence in both private Worker Screen recordings. Check sight, Scout memory, Excavator tracking, Command defense and the Zergling trade. Inspect Terran on Hydra Crossfire against Combined and Baneling Flank against Balanced. Distinguish missing plans, ranking, cutoffs and player choices. Keep caps unresolved. |
+| [#157](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/157) Verify opt-in Expert | [#154](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/154) | Prove effective settings through GameplayAI in ordinary play and both development runner seats. Test early submission, legal fallback, fair memory reset, replay and a five-second hard stop. Restore the original build and settings and reproduce its behavior. Start #128 preparation here. |
+| [#158](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/158) Screen once | [#157](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/157) | Repeat T20 for the frozen build on unused predictive fire, rush and retreat variants. Mirror against Balanced at equal time on unfamiliar maps. Separate development from validation. Report uncertainty, faction and family changes, caps, changed orders, work and latency. Stop on disqualification without substitution or tuning. |
+| [#155](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/155) Prepare independent confirmation | — | Independently review representative maps, victory rules, production, caps, deadlines and audit. Prove both assignments, replay identity, mismatch rejection and single use with synthetic cases. Measure validation variance and resolution. Exclude the 64 exposed variants of one economy map from confirmation. |
+| [#156](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/156) Verify training data and throughput (#101) | — | Reuse self-play export and ReplayV1. Reject absent or overlapping training pools, including silent inheritance of Arena seed 1701. Exclude human and diagnostic traces, validation and sealed games. Reproduce shard hashes, observations and terminal labels. Test hidden-order invariance, split by family and record checkpoint ancestry. |
+
+For [#156](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/156), after authorization use one local worker at USD 0 incremental. Stop at four training-only games or ten aggregate minutes, whichever comes first. Record complete games and usable rows per hour, replay failures and resource use to size collection only. Across experiments enforce the [operating limits](../experiments/agent-operations.md#v14-operating-limits) of 60 minutes each, six local compute hours and 10,000 games daily, at most two concurrent.
+
+**Decision path**
+
+- Preserve T21 and T22 prerequisites. If [#158](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/158) fails or [#155](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/155) is unavailable, recommend against promotion and shift effort to learning. Leave #127, #128 and #102 open unless the owner revises scope. A new tactical attempt needs a reproducible blocker and a new decision.
+- Only after [#158](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/158) passes and [#155](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/155) is ready, size #127 from validation variance and compute. Freeze opening groups, repeats, device, versions and caps. Require independent evaluator and owner approval of the exact protocol and conditions before sealed access. Run once under the [full-game gate](full-game-gate.md), archive the verdict and never tune on sealed results.
+- Present even failed or inconclusive confirmation at #128 and retain Balanced on those outcomes after owner review. Reconcile diagnostic, attack coverage and offline demos against #102. A pass permits owner review only. Decide preview, promotion and release separately. Changing the default also requires playability and blind preference checks. Human parity requires independent human evidence.
+
+Keep interrupted Track A separate from Vanguard and #130 automation. Preserve 12 diagnostics and 32 controls. The 32 unplayed Challenger games and 128 queued league games require separate recovery authority. Do not pool results or restart the campaign for V1.
 
 ### V1.4A · Autonomous AI Research
 
@@ -142,11 +178,18 @@ Require independent specification and implementation reviews, test-first changes
 
 ## Later milestones
 
-Bounded experimentation starts in V1.4. Diagnose a weakness, state a testable question, freeze a change on an isolated research branch, compare matched games and record regressions as well as gains. Keep the playing default unchanged. The owner approves spending, major architecture changes and promotion. V5 extends this process to strategy discovery.
+V2 and the first V3 experiments can overlap. Keep one frozen control throughout each comparison. Advance only components that improve decisions per budget. Promotion remains separate.
 
-In V2, verify that observations and decision records can reproduce training inputs without leaking hidden orders. Benchmark games per hour and separate training data from diagnostic, validation, sealed and human evaluation games.
+| Work | Depends on | Required evidence |
+|---|---|---|
+| [#159](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/159) Strategic search (#103) | [#157](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/157) for timed comparisons | Compare selective continuation and simultaneous tree search at equal time on the V2 tasks below. |
+| [#160](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/160) Proposals (#104) | [#156](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/156) and bounded training approval | Generate four legal joint plans from training-only teacher plans. Value labels alone cannot teach proposals. Hold handwritten scoring fixed and measure near-oracle recall, severe misses, value gap and latency. |
+| [#161](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/161) Ranking (#104) | [#156](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/156) and bounded training approval | In parallel with proposals, reuse the ranked value trainer and batched CPU runtime. Score siblings against common replies. Report held-out family ordering, selection when a good plan exists, export parity and failure on absent checkpoints. |
+| [#162](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/162) Component comparison (#103, #104) | [#160](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/160), [#161](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/161) and verified timed adapter | Cross handwritten and learned proposals with handwritten and learned scoring on supported Balanced 4×4 settings. Verify each path and fail closed on missing models. Vanguard requires a separate adapter. Report paired full-game scores, caps, faction and family changes, simulations, depth, p95 and maximum latency. |
 
-In V3, run successive training generations with fresh self-play and an opponent league. Compare epoch checkpoints on the same training data within a generation. Track performance against fixed opponents across generations, retain the strongest validated checkpoints and record their lineage. Evaluate on unfamiliar openings before a promotion review. V4 adds adaptive play and trained exploiters.
+Time each cell before budgeting [#162](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/162). Four cells against one frozen reference across two seats and N openings cost 8N games before repeats. Predeclare N and report inconclusive if evidence falls short at the cap.
+
+V3 continues with response prediction, successive self-play generations and opponent league validation. Compare epoch checkpoints on identical data within each generation. Track lineage and performance against fixed opponents across generations. Retain the strongest validated checkpoints and evaluate on unfamiliar openings before promotion review.
 
 | Milestone | First demonstrable slice | Exit evidence |
 |---|---|---|

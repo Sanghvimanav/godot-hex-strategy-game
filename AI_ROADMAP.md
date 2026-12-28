@@ -2,9 +2,17 @@
 
 [Competitive AI specification](docs/ai/competitive-ai-spec.md) · [Implementation plan and ticket review](docs/ai/implementation-plan.md)
 
-## Status after supervised pilot #140
+## Tactical closeout
 
-The handwritten champion remains the default. Both [smoke comparisons](docs/ai/research-pilot.md) were inconclusive. The [diagnostic replay](docs/ai/pilot-trace.md) found zero replacements across 186 decisions, so these comparisons could not test ranking changes. The [seven-day campaign](docs/ai/research-campaign.md) remains inactive pending separate owner approval. The [scheduler](docs/ai/research-schedule.md) is a simulation.
+Balanced remains the competitive champion. Keep ordinary play and Arena picker defaults unchanged. Give Sentinel one qualification attempt as an opt-in Expert opponent. Freeze Coordinated and Combined as controls. End open-ended handwritten tuning. Reopen it only for a reproducible blocker and a new owner decision.
+
+The local `ai/arms-integrate@e309000` league reused eight compact openings across 448 replay-verified games. Sentinel's confirmed-death memory warrants testing, especially given its uneven resolved scores (79.5% Zerg, 56.25% Terran). This evidence cannot establish superiority. The branch was 146 commits ahead of the reviewed main (`108fa39`). Audit and test the exact proposed build before relying on it.
+
+Start [candidate review, independent evaluation readiness and training data checks](docs/ai/implementation-plan.md#tactical-closeout) in parallel. A failed screen ends the attempt. V1 can finish with Balanced retained after owner review.
+
+### Supervised pilot #140
+
+The handwritten champion remains the default. Both [smoke comparisons](docs/ai/research-pilot.md) were inconclusive. The [diagnostic replay](docs/ai/pilot-trace.md) found zero replacements across 186 decisions, so these comparisons could not test ranking changes. The [seven-day campaign](docs/ai/research-campaign.md) remains paused pending separate owner approval. The [scheduler](docs/ai/research-schedule.md) is a simulation.
 
 Use the [implementation plan](docs/ai/implementation-plan.md) for delivery order. The September baseline and A–D milestones below preserve earlier technical priorities.
 
@@ -16,9 +24,9 @@ Capture player-reported failures locally for development only. After reveal, exp
 
 ### Research and training sequence
 
-Begin bounded autonomous experimentation in V1.4. The Experiment agent may diagnose replay failures, test isolated changes to the handwritten Challenger, compare them against fixed opponents and retain promising research branches. Link each follow-up to measured evidence. Pause at the [approved limits](docs/adr/0018-bound-autonomous-research.md) or when a decision belongs to the owner. Spending, major architecture changes and promotion require owner approval.
+During V1 closeout, verify training data isolation and measure throughput. After those checks and bounded training approval, test learned proposals and value ranking independently, then compare their contributions at equal time. V2 retains strategic search. V3 retains response prediction, continuous self-play, checkpoint selection and league validation. See the [milestone plan](docs/ai/implementation-plan.md#later-milestones).
 
-Prepare training data and measure simulation throughput during V2. Begin continuous self-play training in V3, with multiple training generations, controlled epoch comparisons, checkpoint selection and an opponent league. Keep evaluation games out of training. See the [milestone plan](docs/ai/implementation-plan.md#later-milestones).
+Keep research automation (#130) separate. Any activation must respect the [approved limits](docs/adr/0018-bound-autonomous-research.md). Spending, major architecture changes and promotion require owner approval.
 
 ## Goal
 
@@ -416,7 +424,7 @@ Report overall and family-specific ranking accuracy. Do not let the dataset beco
 
 ## Promotion gates
 
-A Challenger must earn at least **55% match score against the current champion** with statistical evidence of improvement, improve on unfamiliar maps, retain earlier tactical skills without material regression, and avoid major new weaknesses in the opponent league. Require fair information, legal play and compliance with the relevant turn budget. A human makes the promotion decision. Use cheap screening before independent confirmation. Freeze the Challenger before opening the sealed evaluation pool. Score wins as one, draws as half and losses as zero. Require the lower bound of the 95% confidence interval to exceed 50%. Estimate uncertainty across independent openings, keeping faction swaps and repeat seeds together. Report turn caps separately and show sensitivity to scoring them as losses. Require at least 80% resolution on decisive full-game benchmarks. If competent opponents cannot reach that level, review the fixture design and turn limit before using it. Allow no new critical tactical failures. Investigate family declines exceeding five percentage points and material regressions for either faction before promotion. These investigation thresholds do not automatically determine the outcome.
+A Challenger must earn at least **55% resolved match score against the current champion** with statistical evidence of improvement, improve on unfamiliar maps, retain earlier tactical skills without material regression, and avoid major new weaknesses in the opponent league. Require fair information, legal play and compliance with the relevant turn budget. A human makes the promotion decision. Use cheap screening before independent confirmation. Freeze the Challenger before opening the sealed evaluation pool. Score wins as one, draws as half and losses as zero. Require the lower bound of the 95% confidence interval to exceed 50%. Estimate uncertainty across independent openings, keeping faction swaps and repeat seeds together. Report turn caps separately and show sensitivity to scoring them as losses. Require at least 80% resolution on decisive full-game benchmarks. If competent opponents cannot reach that level, review the fixture design and turn limit before using it. Allow no new critical tactical failures. Investigate family declines exceeding five percentage points and material regressions for either faction before promotion. These investigation thresholds do not automatically determine the outcome.
 
 Predeclare each hypothesis's compute limit and confirmation sample size or valid sequential procedure. Stop at the limit and record inconclusive results when evidence is insufficient. Do not repeatedly retest the same claim until it passes. The interval method is proposed in the implementation plan.
 

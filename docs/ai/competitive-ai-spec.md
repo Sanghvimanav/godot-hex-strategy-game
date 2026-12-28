@@ -10,7 +10,7 @@ Arena improvements also need to reach ordinary offline play. Players need a lega
 
 ## Solution
 
-Build a fair local opponent capable of discovering winning strategies through simulation, learned guidance and diverse opposition. First deliver a measurable tactical improvement in ordinary single-player. Establish parity with experienced humans through separate human matches. Pursue stronger play and strategy discovery as subsequent goals. Preserve distinct decisions for experimental inclusion, promotion to default and release.
+Build a fair local opponent capable of discovering winning strategies through simulation, learned guidance and diverse opposition. Give Sentinel one qualification attempt as an opt-in Expert opponent. Keep Balanced as competitive champion and preserve ordinary defaults and Arena choices. V1 can conclude without promotion. Establish parity with experienced humans through separate human matches. Pursue stronger play and strategy discovery as subsequent goals. Preserve distinct decisions for experimental inclusion, promotion to default and release.
 
 ## User stories
 
@@ -41,14 +41,14 @@ The table consolidates all 52 interview decisions. The question numbers identify
 | Q8–10 | Let strategy guide coordinated orders. Test selective continuation before simultaneous-order Monte Carlo tree search. Compare likely outcomes and punishing replies. | V1–V2 |
 | Q11–13 | Use replayable strategic mixtures when justified. Adapt only within a match. Learn plan proposals, reply predictions and values, prioritizing the first two. | V3–V4 |
 | Q14–16 | Maintain a diverse opponent league. Surface possible balance exploits for review. Continue research while evidence, budget and authority permit. | V1 controls, V4–V5 expansion |
-| Q17–21 | Overlap duels, Micro Arena, mixed armies, command objectives, economy, full games and adversarial cases. Mix generated situations with eligible replay mistakes. Use final outcomes as the primary reward. Restrict privileged information to offline teaching. Profile before native optimization. | V1 profiling, V2–V3 training |
+| Q17–21 | Overlap duels, Micro Arena, mixed armies, command objectives, economy, full games and adversarial cases. Mix generated situations with eligible replay mistakes. Use final outcomes as the primary reward. Restrict privileged information to offline teaching. Profile before native optimization. | V1 closeout for throughput and training data safety. After checks and bounded training approval, test V3 proposals and ranking separately alongside V2 strategic search. Continuous self-play stays in V3. |
 | Q22–24 | USD 25 monthly incremental ceiling. Prefer included resources. Evaluate justified follow-ups after results and check nightly for open questions. Isolate experiments. Human control over rules, standards, major architecture changes, spending and promotion. | V1.4 bounded experimentation, V5 strategy discovery |
 | Q25–28 | Track ratings with uncertainty, matchup results and replay evidence. Use full-game promotion criteria. Measure beginner, experienced and strongest available human cohorts separately, including repeat games. Report cost, failures, discoveries and next steps. | V1 evidence, later human studies |
 | Q29–31 | Start with a shared player-relative model, hex-aware spatial features and attention over entities. Include unit capabilities and identity. Compare against the current CNN and graph alternatives. | V3 |
 | Q32–35 | Refine interacting orders, compare simultaneous plan matrices and model plausible hidden positions from sightings. Keep explicit match history and test learned short-term memory. | V1 fair state, V2–V4 reasoning |
 | Q36–38 | One interruptible planner across play and evaluation, with scripted exceptions. CPU-compatible local deployment. Compare exported models and native runtimes. Handwritten fallback in play, explicit failure for unavailable models in official tests. | V1 engine, V3 export |
 | Q39–41 | Separate development, validation, sealed confirmation and human evaluation. Confirm frozen candidates across independent opening pairs. Derive the dashboard from Experiment records. | V1 |
-| Q42–44 | Start with approximately 70% engineering effort on strength and 30% on infrastructure. Deliver a handwritten tactical opponent first. Advance by demonstrated capabilities through five generations. | All |
+| Q42–44 | Start with approximately 70% engineering effort on strength and 30% on infrastructure. Evaluate the handwritten tactical candidate first. Advance by demonstrated capabilities through five generations. | All |
 | Q45–47 | Capture reported mistakes locally. Inspect actual calculations after reveal. Preserve the original opponent and historical champions with explicit rules compatibility. | V1 |
 | Q48–50 | Predeclare experiment limits, record inconclusive results, apply safeguards and start with a small local dashboard. | V1 |
 | Q51–52 | Use GitHub issues, reviewable dependencies and milestone-driven autonomy. The owner retains consequential product and release decisions. | All |
