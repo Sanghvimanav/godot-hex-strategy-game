@@ -349,7 +349,22 @@ func apply_display_state(state: Dictionary) -> void:
 		var tile_resources = state.get("tile_resources", {})
 		if tile_resources is Dictionary:
 			hex_map_for_resources.apply_tile_resource_state(tile_resources)
-	# Refresh fog from current unit positions (per-player vision in multiplayer).
+	refresh_display_fog()
+
+
+func apply_sight_transition(event: Dictionary) -> bool:
+	var unit := _find_unit_by_stable_id(event.unit_id)
+	if event.event == "appear":
+		return unit == null and add_display_unit(event.group, event.unit) != null
+	if unit == null:
+		return false
+	unit.cancel_animation()
+	unit.get_parent().remove_child(unit)
+	unit.queue_free()
+	return true
+
+
+func refresh_display_fog() -> void:
 	var hex_map_node = get_parent().get_node_or_null("hex_map")
 	if hex_map_node and hex_map_node.has_method("refresh_fog"):
 		hex_map_node.refresh_fog()

@@ -349,6 +349,7 @@ static func _valid_phase(phase: Dictionary, player_view: bool) -> bool:
 			return false
 		for event in phase.transitions:
 			if not (event is Dictionary and event.get("unit_id") is int and event.get("group") is String
+					and event.get("step") is int and event.step >= 0
 					and _position(event.get("unit")) and event.unit.get("unit_id") == event.unit_id and event.get("event") in ["appear", "disappear"]):
 				return false
 	if phase.has("next_unit_ids") and (player_view or phase.name != "spawn" or not phase.next_unit_ids is Dictionary):
@@ -390,6 +391,8 @@ static func _valid_phase(phase: Dictionary, player_view: bool) -> bool:
 		if not player_view and not action.passive and not (action.get("submission_id") is int):
 			return false
 		if phase.name.ends_with("move") != action.has("path"):
+			return false
+		if player_view and action.has("path") and not (action.get("start_step") is int and action.start_step > 0):
 			return false
 		if action.has("path") and not (action.path is Array and not action.path.is_empty()
 				and action.path.all(_cell) and _cell(action.get("destination"))):

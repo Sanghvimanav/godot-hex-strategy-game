@@ -215,18 +215,81 @@ func _matches_checkpoint(board: UnitsContainer, state: Dictionary) -> bool:
 
 
 func _play_phase(board: UnitsContainer, phase: Dictionary) -> bool:
+	if phase.name.ends_with("move") and not phase.transitions.is_empty():
+		return await _play_motion(board, phase)
+	if not await _play_actions(board, phase.actions):
+		return false
+	# Apply the combined HP change only after every participant has acted.
+	for id in phase.unit_changes:
+		var change: Dictionary = phase.unit_changes[id]
+		if change.created or change.disappeared:
+			continue
+		var target := board._find_unit_by_stable_id(id)
+		if not target:
+			return false
+		if target.health != change.after.health:
+			target.health = change.after.health
+	_feedback_tween = _show_feedback(board, phase)
+	var units := board.get_all_units()
+	var elapsed := 0.0
+	while _feedback_pending(units):
+		if _skipped or _seeking or elapsed > 3.0:
+			return false
+		await board.get_tree().process_frame
+		if not is_instance_valid(board) or not board.is_inside_tree():
+			abort()
+			return false
+		elapsed += board.get_process_delta_time() * _rate
+		await _wait_if_paused()
+	return true
+
+
+## Synchronize visible edges only where the roster can change. An edge
+## crossing fog is represented by its transition, never by a hidden path.
+func _play_motion(board: UnitsContainer, phase: Dictionary) -> bool:
+	var steps := {}
+	for event in phase.transitions:
+		steps.get_or_add(event.step, {"actions": [], "events": []}).events.append(event)
+	for action in phase.actions:
+		for i in range(1, action.path.size()):
+			var step: int = action.start_step + i - 1
+			var frame: Dictionary = steps.get_or_add(step, {"actions": [], "events": []})
+			frame.actions.append({"actor_id": action.actor_id, "origin": action.path[i - 1],
+				"path": [action.path[i - 1], action.path[i]]})
+	var order := steps.keys()
+	order.sort()
+	for step in order:
+		var frame: Dictionary = steps[step]
+		if not await _play_actions(board, frame.actions):
+			return false
+		for event in frame.events:
+			if not board.apply_sight_transition(event):
+				return false
+		board.refresh_display_fog()
+		# Keep even a contact with no visible edges on screen for a beat.
+		var remaining := 0.15 if frame.actions.is_empty() else 0.0
+		while true:
+			await board.get_tree().process_frame
+			if not is_instance_valid(board) or not board.is_inside_tree():
+				abort()
+				return false
+			await _wait_if_paused()
+			if _skipped or _seeking:
+				return false
+			remaining -= board.get_process_delta_time() * _rate
+			if remaining <= 0:
+				break
+	return true
+
+
+func _play_actions(board: UnitsContainer, actions: Array) -> bool:
 	var tracks := {}
 	var actors := {}
-	for action in phase.actions:
+	for action in actions:
 		var id: int = action.actor_id
 		if not tracks.has(id):
 			tracks[id] = []
 			actors[id] = board._find_unit_by_stable_id(id)
-			if not actors[id]:
-				for transition in phase.transitions:
-					if transition.unit_id == id and transition.event == "appear":
-						actors[id] = board.add_display_unit(transition.group, transition.unit)
-						break
 		tracks[id].append(action)
 
 	_update_rate()
@@ -256,28 +319,6 @@ func _play_phase(board: UnitsContainer, phase: Dictionary) -> bool:
 			elapsed += board.get_process_delta_time() * _rate
 			await _wait_if_paused()
 
-	# Apply the combined HP change only after every participant has acted.
-	for id in phase.unit_changes:
-		var change: Dictionary = phase.unit_changes[id]
-		if change.created or change.disappeared:
-			continue
-		var target := board._find_unit_by_stable_id(id)
-		if not target:
-			return false
-		if target.health != change.after.health:
-			target.health = change.after.health
-	_feedback_tween = _show_feedback(board, phase)
-	var units := board.get_all_units()
-	elapsed = 0.0
-	while _feedback_pending(units):
-		if _skipped or _seeking or elapsed > 3.0:
-			return false
-		await board.get_tree().process_frame
-		if not is_instance_valid(board) or not board.is_inside_tree():
-			abort()
-			return false
-		elapsed += board.get_process_delta_time() * _rate
-		await _wait_if_paused()
 	return true
 
 

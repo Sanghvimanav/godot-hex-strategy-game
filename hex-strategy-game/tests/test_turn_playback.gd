@@ -4,7 +4,8 @@ const MARINE := "res://src/unit/definitions/marine.tres"
 
 
 static func run_all(tests: Node) -> bool:
-	var ok := await _resync(tests)
+	var ok := await _mid_move_sight(tests)
+	ok = await _resync(tests) and ok
 	ok = await _visible_effects(tests) and ok
 	ok = await _recover(tests) and ok
 	ok = await _skip_movement(tests) and ok
@@ -393,3 +394,40 @@ static func _visible_effects(tests: Node) -> bool:
 	else:
 		tests._pass("Scout and Hydralisk impacts, Medic healing and next-turn stun agree in live and replay")
 	return ok
+
+static func _mid_move_sight(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [{"def_path": MARINE, "cell": [0, 0]}]},
+		{"name": "red", "units": [
+			{"def_path": MARINE, "cell": [3, 0]}, {"def_path": MARINE, "cell": [4, 0]}]},
+	]})
+	var result := board.match_session.submit({
+		"blue": [{"unit_id": 1, "action_key": "move_short", "path": [[0, 0], [1, 0]], "end_point": [0, 0]}],
+		"red": [{"unit_id": 3, "action_key": "move_short", "path": [[4, 0], [3, 0]], "end_point": [2, 0]}],
+	})
+	var view := PlayerTurnView.prepare(result, "blue")
+	var observations := [[], []]
+	var observe := func():
+		var trace: Array = observations[int(board.replaying)]
+		var enemy_ids := []
+		for enemy in board.get_node("red").get_children():
+			if enemy.visible:
+				enemy_ids.append(enemy.get_meta("unit_id"))
+		if trace.is_empty() or trace.back() != enemy_ids:
+			trace.append(enemy_ids)
+	tests.get_tree().process_frame.connect(observe)
+	await board.play_resolved_turn(PlayerTurnView.to_dict(view), view.final_state.merged({
+		"game_id": result.match_id, "instance_id": result.instance_id}))
+	observe.call()
+	EventBus.replay_turn_requested.emit(1)
+	await EventBus.replay_finished
+	tests.get_tree().process_frame.disconnect(observe)
+	board.free()
+	var expected := [[], [2, 3], [3]]
+	if observations != [expected, expected]:
+		tests._fail("Live and replay show contacts only while in sight during movement: %s" % [observations])
+		return false
+	tests._pass("Stationary contact and entering mover follow the observer in live and replay")
+	return true

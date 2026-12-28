@@ -163,16 +163,21 @@ static func _motion(phase: Dictionary, source: Dictionary, world: Dictionary, be
 	var actors := _index(frame)
 	var previous := _index(before)
 	var segments := {}
+	var visible_step := 0
 	for step in range(1, steps + 1):
 		for move in source.actions:
 			if step < move.path.size():
 				actors[move.actor_id].cell = move.path[step]
 		var now := _index(snapshot(frame, observer))
+		# Do not expose elapsed steps with no visible edge or transition.
+		if previous == now:
+			continue
+		visible_step += 1
 		for group in frame.groups:
 			for unit in group.units:
 				var uid: int = unit.unit_id
 				if previous.has(uid) != now.has(uid):
-					_transition(phase, group.name, previous.get(uid, now.get(uid)), now.has(uid))
+					_transition(phase, group.name, previous.get(uid, now.get(uid)), now.has(uid), visible_step)
 					segments.erase(uid)
 		for move in source.actions:
 			var uid: int = move.actor_id
@@ -181,7 +186,7 @@ static func _motion(phase: Dictionary, source: Dictionary, world: Dictionary, be
 			if not segments.has(uid):
 				segments[uid] = {"actor_id": uid, "action_id": phase.actions.size(),
 					"action_key": move.action_key, "origin": previous[uid].cell,
-					"path": [previous[uid].cell], "passive": false}
+					"path": [previous[uid].cell], "passive": false, "start_step": visible_step}
 				phase.actions.append(segments[uid])
 			var segment: Dictionary = segments[uid]
 			segment.path.append(now[uid].cell)
@@ -190,9 +195,9 @@ static func _motion(phase: Dictionary, source: Dictionary, world: Dictionary, be
 		previous = now
 
 
-static func _transition(phase: Dictionary, group: String, unit: Dictionary, entering: bool) -> void:
+static func _transition(phase: Dictionary, group: String, unit: Dictionary, entering: bool, step := 0) -> void:
 	phase.transitions.append({"event": "appear" if entering else "disappear",
-		"group": group, "unit_id": unit.unit_id, "unit": unit})
+		"group": group, "unit_id": unit.unit_id, "unit": unit, "step": step})
 
 
 ## Diff only the permitted snapshots. A lost contact must leave the seek
