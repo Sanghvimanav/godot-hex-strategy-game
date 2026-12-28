@@ -27,9 +27,19 @@ static func snapshot(state: Dictionary, observer: String) -> Dictionary:
 
 static func _unit(unit: Dictionary) -> Dictionary:
 	var seen := {}
-	for key in ["unit_id", "cell", "def_path", "health", "max_health", "energy", "max_energy", "is_active", "effects"]:
+	for key in ["unit_id", "cell", "def_path", "health", "max_health", "energy", "max_energy", "is_active"]:
 		if unit.has(key):
 			seen[key] = unit[key]
+	if unit.has("effects"):
+		seen.effects = []
+		for raw in unit.effects:
+			var effect := {"kind": raw.kind, "duration": raw.duration, "params": {}}
+			if raw.has("pending_first_tick"):
+				effect.pending_first_tick = raw.pending_first_tick
+			for key in ["heal_per_turn", "move_bonus"]:
+				if raw.get("params", {}).has(key):
+					effect.params[key] = raw.params[key]
+			seen.effects.append(effect)
 	return seen
 
 

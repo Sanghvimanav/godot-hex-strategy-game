@@ -14,11 +14,12 @@ static func _shot(uid: int, x: int) -> TurnResult:
 		{"name": "red", "resources": {"people": uid}, "units": [
 			{"unit_id": uid, "def_path": SCOUT, "cell": [x, 0], "health": 2}]},
 		{"name": "blue", "units": [
-			{"unit_id": 1, "def_path": MOUNTAIN, "cell": [0, 0], "health": 2}]},
+			{"unit_id": 1, "def_path": MOUNTAIN, "cell": [0, 0], "health": 2,
+				"effects": [{"kind": "HealOverTime", "duration": 2, "params": {"heal_per_turn": 1, "source_id": uid}}]}]},
 	]}
-	return PureStateSimulator.resolve_turn(state, {"red": [
+	return MatchSession.new(state, "game", "first").submit({"red": [
 		{"unit_id": uid, "action_key": "attack_ray", "path": [], "end_point": [0, 0]}
-	]}, "game", "first", 1)
+	]})
 
 
 static func _unseen_shot(tests: Node) -> bool:
@@ -47,12 +48,12 @@ static func _chase(destination: Array) -> TurnResult:
 		{"name": "blue", "units": [
 			{"unit_id": 1, "def_path": "res://src/unit/definitions/marine.tres", "cell": [0, 0], "health": 2}]},
 	], "tile_resources": {HexGrid.get_cell_key(-2, 0): 5, HexGrid.get_cell_key(3, 0): 3}}
-	return PureStateSimulator.resolve_turn(state, {"red": [
+	return MatchSession.new(state, "game", "first").submit({"red": [
 		{"unit_id": 2, "action_key": "move_short", "path": [[1, 0], [2, 0], [3, 0]], "end_point": destination}
 	], "blue": [
 		{"unit_id": 1, "action_key": "move_short", "path": [[0, 0]], "end_point": [1, 0]},
 		{"unit_id": 1, "action_key": "attack_ray", "path": [], "end_point": [4, 0]}
-	]}, "game", "first", 1)
+	]})
 
 
 static func _moving_sight(tests: Node) -> bool:
@@ -74,7 +75,6 @@ static func _moving_sight(tests: Node) -> bool:
 
 static func _round_trip(tests: Node) -> bool:
 	var result := _chase([4, 0])
-	result.advance_turn()
 	var red := View.prepare(result, "red")
 	var wire: Dictionary = JSON.parse_string(JSON.stringify(View.to_dict(red)))
 	var restored := View.from_dict(wire)
@@ -100,10 +100,10 @@ static func _summary(tests: Node) -> bool:
 			{"unit_id": 3, "def_path": SCOUT, "cell": [1, 0], "health": 1, "effects": [
 				{"kind": "HealOverTime", "duration": 1, "params": {"heal_per_turn": 1}}]}]},
 	]}
-	var result := PureStateSimulator.resolve_turn(state, {"blue": [
+	var result := MatchSession.new(state, "game", "first").submit({"blue": [
 		{"unit_id": 1, "action_key": "move_short", "path": [[0, 0]], "end_point": [1, 0]},
 		{"unit_id": 3, "action_key": "attack_ray", "path": [], "end_point": [1, 1]}
-	]}, "game", "first", 1)
+	]})
 	var blue := View.prepare(result, "blue")
 	var red := View.prepare(result, "red")
 	if not red.phases[2].cancellations.is_empty() or blue.phases[2].cancellations.size() != 1 \
@@ -124,10 +124,10 @@ static func _excursion(hidden: Array) -> Dictionary:
 		{"name": "blue", "units": [
 			{"unit_id": 1, "def_path": MOUNTAIN, "cell": [0, 0], "health": 2}]},
 	]}
-	var result := PureStateSimulator.resolve_turn(state, {"red": [
+	var result := MatchSession.new(state, "game", "first").submit({"red": [
 		{"unit_id": 2, "action_key": "fast_move", "path": [[1, 0]], "end_point": hidden},
 		{"unit_id": 2, "action_key": "move_short", "path": [hidden], "end_point": [1, 0]}
-	]}, "game", "first", 1)
+	]})
 	return View.prepare(result, "blue")
 
 
