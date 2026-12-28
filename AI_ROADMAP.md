@@ -1,8 +1,6 @@
 # AI Roadmap
 
-[Competitive AI specification](docs/ai/competitive-ai-spec.md) · [Implementation plan and ticket review](docs/ai/implementation-plan.md)
-
-[Read-only research status command](docs/ai/research-status.md)
+[Competitive AI specification](docs/ai/competitive-ai-spec.md) · [Implementation plan and ticket review](docs/ai/implementation-plan.md) · [Read-only research status command](docs/ai/research-status.md)
 
 ## Status after supervised pilot #140
 
