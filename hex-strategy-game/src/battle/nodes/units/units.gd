@@ -1632,7 +1632,8 @@ func _execute_planned_actions() -> void:
 	_record_analysis(result)
 	turn_committed.emit(result)
 	_clear_all_planned_actions()
-	await playback.play(self, view)
+	if not await playback.play(self, view):
+		return
 	replay_terminal = match_session.closed
 	store_replay_view(view)
 	if offline_match != null:
@@ -2290,6 +2291,8 @@ func _build_summary_from_recording_actions(recording_actions: Array) -> Array:
 
 ## Play only the authorized view. Legacy packets have no confirmed combat events.
 func play_resolved_turn(turn_result: Dictionary, final_state: Dictionary) -> void:
+	if playback.is_playing() or replaying:
+		return
 	var observer := _resolve_replay_observer_group_name()
 	var view := PlayerTurnView.from_dict(turn_result)
 	if not turn_result.has("version") and turn_result.has("actions"):
@@ -2310,7 +2313,8 @@ func play_resolved_turn(turn_result: Dictionary, final_state: Dictionary) -> voi
 	EventBus.show_move_acs.emit([])
 	EventBus.show_attack_acs.emit([], Vector2.ZERO)
 	_clear_all_planned_actions()
-	await playback.play(self, view)
+	if not await playback.play(self, view):
+		return
 	store_replay_view(view)
 	_last_server_state = view.final_state
 	if MultiplayerState.is_multiplayer:

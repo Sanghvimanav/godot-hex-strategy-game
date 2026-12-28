@@ -98,7 +98,7 @@ func _matches_checkpoint(board: UnitsContainer, state: Dictionary) -> bool:
 	for group in state.groups:
 		for spec in group.units:
 			var unit := board._find_unit_by_stable_id(spec.unit_id)
-			if not unit or unit.cell != _cell(spec.cell) or unit.health != spec.health or unit.energy != spec.energy:
+			if not unit or unit.cell != _cell(spec.cell) or unit.health != spec.health or unit.energy != spec.get("energy", 0):
 				return false
 	return true
 
