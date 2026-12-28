@@ -8,18 +8,17 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
+from ml import neural_supervision
 from .data import (
     HexStateEncoder,
     ValueExampleDataset,
     example_group_value,
-    load_jsonl_examples,
     split_examples_by_group,
 )
 from .metrics import sign_accuracy
 from .model import HexValueNet
 from .ranking import (
     RankingPairDataset,
-    load_ranking_pairs,
     pairwise_ranking_loss,
     ranking_accuracy,
     ranking_kind_counts,
@@ -130,12 +129,9 @@ def _split_examples_for_training(
 
 def train(args: argparse.Namespace) -> dict:
     _seed_everything(args.seed)
-    all_examples = load_jsonl_examples(args.data)
-    if not all_examples:
-        raise ValueError("dataset is empty")
-    if any("training_export" in row.get("source", {}) for row in all_examples):
+    if not getattr(args, "training_plan", None):
         raise ValueError("training exports require verified ranking provenance before ranked training")
-    all_pairs = load_ranking_pairs(args.ranking_data)
+    all_examples, all_pairs = neural_supervision.verified_inputs(args)
     if not all_pairs:
         raise ValueError("ranking dataset is empty")
 
@@ -153,8 +149,14 @@ def train(args: argparse.Namespace) -> dict:
         args.split_key,
         validation_group_values,
     )
-    if not train_pairs:
-        raise ValueError("no ranking pairs remain in the training split")
+    if not train_pairs or not validation_pairs:
+        raise ValueError("ranking pairs required in both splits")
+
+    if args.preflight_only:
+        return {
+            "train_examples": len(train_examples), "validation_examples": len(validation_examples),
+            "train_ranking_pairs": len(train_pairs), "validation_ranking_pairs": len(validation_pairs),
+        }
 
     encoder = HexStateEncoder()
     all_conflicts = _input_conflict_metrics(all_examples, encoder)
@@ -242,7 +244,10 @@ def train(args: argparse.Namespace) -> dict:
     if baseline is None:
         baseline = _synthetic_test_baseline(nonterminal_eval)
 
-    training_config = vars(args).copy()
+    # Keep checkpoint metadata weights-only loadable and free of private paths.
+    private = {"training_plan", "checkpoint", "shards", "data", "ranking_data", "output", "handwritten_baseline"}
+    training_config = {k: v for k, v in vars(args).items() if k not in private}
+    training_config["training_export"] = all_examples[0]["source"]["training_export"]
     training_config["effective_split_seed"] = split_seed
     training_config["tactical_focus_train_groups"] = sorted(tactical_focus_groups)
     checkpoint = {
@@ -342,6 +347,8 @@ def build_parser() -> argparse.ArgumentParser:
             "same-decision sibling ranking pairs."
         )
     )
+    neural_supervision.add_inputs(parser)
+    parser.add_argument("--preflight-only", action="store_true")
     parser.add_argument("--data", required=True)
     parser.add_argument("--ranking-data", required=True)
     parser.add_argument("--output", default="artifacts/value_model.pt")
