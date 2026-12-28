@@ -108,6 +108,7 @@ func _initialize_match(game: Dictionary, seats: Dictionary) -> void:
 	game.instance_id = opening.instance_id
 	game.scenario_id = scenario.id
 	game.phase = "planning"
+	game.outcome = {}
 	game.player_actions = {}
 	game.accepted = {}
 	for group in game.groups:
@@ -267,6 +268,9 @@ func _on_peer_disconnected(peer_id: int) -> void:
 	var gid: String = _player_game_id.get(player_id, "")
 	if gid != "":
 		_player_game_id.erase(player_id)
+		var game: Dictionary = _games[gid]
+		game.phase = "interrupted"
+		_broadcast_to_game(game, {type = "interrupted", game_id = gid, instance_id = game.instance_id})
 	print("Client disconnected (peer %d, player %d)" % [peer_id, player_id])
 	connected_players_changed.emit()
 
@@ -367,6 +371,15 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 				scenario_id = game.scenario_id
 			})
 			_broadcast_to_game(game, { type = "game_state", state = _serialize_game_state(game) })
+		"request_snapshot":
+			var game: Dictionary = _games.get(_player_game_id.get(player_id, ""), {})
+			if game.is_empty() or game.game_id != msg.get("game_id") or game.instance_id != msg.get("instance_id"):
+				return
+			for group in game.groups:
+				if group.player_id == player_id:
+					var view := PlayerTurnView.snapshot(game.session.state(), group.name)
+					_send_to_player(player_id, {type = "snapshot", state = _player_state(game, view)})
+					return
 		"submit_actions":
 			_submit_actions(player_id, msg)
 		"restart":
@@ -376,11 +389,14 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 			var game = _games.get(gid)
 			if game == null:
 				return
+			if player_id != 1 or msg.get("game_id") != gid or msg.get("instance_id") != game.instance_id:
+				return
+			var previous: String = game.instance_id
 			var seats := {}
 			for group in game.groups:
 				seats[group.name] = group.player_id
 			_initialize_match(game, seats)
-			_broadcast_to_game(game, { type = "game_state", state = _serialize_game_state(game) })
+			_broadcast_to_game(game, {type = "game_state", previous_instance_id = previous, state = _serialize_game_state(game)})
 		"launch_battle":
 			if player_id != 1:
 				_send_to_player(player_id, { type = "error", message = "Only the host can start the game" })
@@ -496,6 +512,7 @@ func _execute_if_ready(game: Dictionary) -> void:
 	for group in game.groups:
 		seats[group.name] = group.player_id
 	game.merge(session.state(), true)
+	game.outcome = result.outcome
 	game.phase = "terminal" if session.closed else "planning"
 	game.player_actions = {}
 	for group in game.groups:
@@ -507,11 +524,7 @@ func _execute_if_ready(game: Dictionary) -> void:
 		if group.player_id == null:
 			continue
 		var view := PlayerTurnView.prepare(result, group.name)
-		var state := _serialize_game_state(game)
-		state.merge(view.final_state.duplicate(true), true)
-		for side in state.groups:
-			side.player_id = seats[side.name]
-			side.ai = false
+		var state := _player_state(game, view.final_state)
 		deliveries[group.player_id] = {
 			type = "game_state", state = state, turn_result = PlayerTurnView.to_dict(view)
 		}
@@ -521,3 +534,15 @@ func _execute_if_ready(game: Dictionary) -> void:
 	for player_id in deliveries:
 		if _player_id_to_peer_id.get(player_id) == HOST_PEER_ID:
 			_send_to_player(player_id, deliveries[player_id])
+
+func _player_state(game: Dictionary, view: Dictionary) -> Dictionary:
+	var state := _serialize_game_state(game)
+	state.merge(view.duplicate(true), true)
+	for side in state.groups:
+		for seat in game.groups:
+			if seat.name == side.name:
+				side.player_id = seat.player_id
+				side.ai = false
+	if game.phase == "terminal":
+		state.outcome = game.outcome.duplicate(true)
+	return state
