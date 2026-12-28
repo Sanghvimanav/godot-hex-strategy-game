@@ -42,25 +42,6 @@ var _hud_label: Label
 var _finish_canvas: CanvasLayer
 
 
-static func configure_map_for_scenario(hex_map: Node, units: Node, scenario: Dictionary) -> void:
-	var config_variant = scenario.get("arena_playtest", {})
-	if not (config_variant is Dictionary) or not bool((config_variant as Dictionary).get("enabled", false)):
-		return
-	if hex_map == null or not scenario.has("hex_radius"):
-		return
-	var radius := maxi(1, int(scenario.get("hex_radius", 5)))
-	hex_map.set("hex_radius", radius)
-	if hex_map.has_method("_build_grid"):
-		hex_map.call("_build_grid")
-	if hex_map.has_method("_draw_hexes"):
-		hex_map.call("_draw_hexes")
-	var grid_variant = hex_map.get("grid")
-	if grid_variant is Dictionary and units != null and units.has_method("get_active_units"):
-		Navigation.init_level_hex(grid_variant as Dictionary, Callable(units, "get_active_units"))
-	if hex_map.has_method("_refresh_fog"):
-		hex_map.call_deferred("_refresh_fog")
-
-
 func setup(scenario: Dictionary, units: UnitsContainer, hex_map: Node) -> bool:
 	var config_variant = scenario.get("arena_playtest", {})
 	if not (config_variant is Dictionary):
@@ -104,11 +85,12 @@ func setup(scenario: Dictionary, units: UnitsContainer, hex_map: Node) -> bool:
 			evaluator_settings["checkpoint_path"] = checkpoint_path
 			_ai_settings["evaluator_settings"] = evaluator_settings
 
-	var initial_variant = _arena_config.get("initial_state", {})
-	if not (initial_variant is Dictionary) or (initial_variant as Dictionary).is_empty():
+	if _arena_config.get("initial_state", {}).is_empty():
 		return false
-	_current_state = (initial_variant as Dictionary).duplicate(true)
-	_command_hexes = PureStateCommandHexRules.ensure_command_hexes(_current_state, _human_group, _ai_group)
+	if units.opening == null:
+		units.opening = MatchOpening.new(scenario)
+	_current_state = units.opening.state()
+	_command_hexes = _current_state.command_hexes.duplicate(true)
 	_game_id = "arena-playtest-s%d-%s-%s-%d" % [
 		int(_arena_config.get("scenario_seed", 0)),
 		_human_group,

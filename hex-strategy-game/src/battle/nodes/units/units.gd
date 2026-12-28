@@ -12,6 +12,7 @@ const DrillScriptAI = preload("res://src/battle/ai/drill_script_ai.gd")
 const UNIT_SCENE := preload("res://src/unit/unit.tscn")
 const MAX_REPLAY_TURN_HISTORY: int = 8
 
+var opening: MatchOpening
 var groups: Array = []
 var ai_group_names: Array[String] = []
 ## Drill training: group_name -> script_name. These groups are auto-planned by DrillScriptAI.
@@ -198,68 +199,26 @@ func _apply_effects_from_state(unit: Unit, effects_data: Array) -> void:
 	unit.active_effects.clear()
 	for effect_dict in effects_data:
 		if effect_dict is Dictionary:
-			unit.active_effects.append(UnitEffect.from_dict(effect_dict))
+			var effect := UnitEffect.from_dict(effect_dict)
+			effect.pending_first_tick = bool(effect_dict.get("pending_first_tick", false))
+			unit.active_effects.append(effect)
 
 ## Apply a scenario: clear group children and spawn units from scenario spec.
 func apply_scenario(scenario: Dictionary) -> void:
 	if scenario.is_empty():
 		return
-	ai_group_names.clear()
 	drill_scripted_groups.clear()
 	var drill_config: Dictionary = scenario.get("drill", {})
 	if not drill_config.is_empty():
 		var scripted: Dictionary = drill_config.get("scripted_groups", {})
 		for gname in scripted:
 			drill_scripted_groups[str(gname)] = str(scripted[gname])
-	var randomize_pos: bool = scenario.get("randomize_positions", false)
-	for group_spec in scenario.get("groups", []):
-		var group_name: String = group_spec.get("name", "")
-		if group_spec.get("ai", false):
-			ai_group_names.append(group_name)
-		var group_node := get_node_or_null(group_name)
-		if group_node == null:
-			group_node = Node2D.new()
-			group_node.name = group_name
-			group_node.y_sort_enabled = true
-			add_child(group_node)
-		group_node.set_meta("resource_inventory", group_spec.get("resources", {}).duplicate(true))
-		for c in group_node.get_children():
-			group_node.remove_child(c)
-			c.queue_free()
-		var units_list: Array = group_spec.get("units", [])
-		var cell_pool: Array = group_spec.get("cell_pool", [])
-		if randomize_pos and cell_pool.size() >= units_list.size():
-			cell_pool = cell_pool.duplicate()
-			cell_pool.shuffle()
-		for i in units_list.size():
-			var u_spec = units_list[i]
-			var def_path: String = u_spec.get("def_path", "") if u_spec is Dictionary else ""
-			if def_path.is_empty():
-				continue
-			var cell: Vector2i
-			if randomize_pos and i < cell_pool.size():
-				cell = cell_pool[i] if cell_pool[i] is Vector2i else Vector2i(cell_pool[i].x, cell_pool[i].y)
-			elif u_spec is Dictionary and u_spec.has("cell"):
-				cell = u_spec.get("cell", Vector2i.ZERO)
-			else:
-				cell = Vector2i.ZERO
-			var def: UnitDefinition = load(def_path) as UnitDefinition
-			if def == null:
-				continue
-			var unit: Unit = UNIT_SCENE.instantiate() as Unit
-			unit.def = def
-			unit.starting_cell = cell
-			group_node.add_child(unit)
-			if u_spec is Dictionary:
-				if u_spec.has("health"):
-					unit.health = clampi(int(u_spec.get("health", unit.max_health)), 0, unit.max_health)
-					if unit.health_bar:
-						unit.health_bar.update_value(unit.health)
-				if u_spec.has("energy") and unit.max_energy > 0:
-					unit.energy = clampi(int(u_spec.get("energy", unit.max_energy)), 0, unit.max_energy)
-					if unit.energy_bar and unit.max_energy > 0:
-						unit.energy_bar.update_value(unit.energy)
-	_refresh_groups()
+	opening = MatchOpening.new(scenario)
+	var state := opening.state()
+	# Keep visual tile colors and seat choice out of the generated Arena state.
+	if scenario.has("tile_resources"):
+		state.tile_resources = scenario.tile_resources
+	_render_state(state, scenario.groups)
 	_ai_initial_enemy_count = 0
 	for group in groups:
 		if group.name in ai_group_names:
@@ -267,23 +226,25 @@ func apply_scenario(scenario: Dictionary) -> void:
 		for child in group.get_children():
 			if child is Unit:
 				_ai_initial_enemy_count += 1
-	if scenario.get("offline_opponent", false):
-		# Scene group order is fixed even when the picker swaps player seats.
-		var uid := 1
-		for unit in get_all_units():
-			unit.set_meta("unit_id", uid)
-			uid += 1
 	_init_last_known_enemies()
 
 ## Build board from server game state (multiplayer). Sets unit_id on each unit for submit_actions.
 func apply_multiplayer_state(state: Dictionary) -> void:
 	if state.is_empty():
 		return
+	_render_state(state, state.groups)
+
+
+func _render_state(state: Dictionary, seats: Array) -> void:
+	var hex_map := get_parent().get_node_or_null("hex_map") if get_parent() else null
+	if hex_map and hex_map.has_method("apply_opening"):
+		hex_map.apply_opening(state, self)
 	ai_group_names.clear()
-	for g in state.get("groups", []):
+	for seat in seats:
+		if seat.get("ai", false):
+			ai_group_names.append(seat.name)
+	for g in state.groups:
 		var group_name: String = str(g.get("name", ""))
-		if g.get("ai", false):
-			ai_group_names.append(group_name)
 		var group_node := get_node_or_null(group_name)
 		if group_node == null:
 			group_node = Node2D.new()
@@ -306,10 +267,7 @@ func apply_multiplayer_state(state: Dictionary) -> void:
 			var unit: Unit = UNIT_SCENE.instantiate() as Unit
 			unit.def = def
 			unit.starting_cell = cell
-			unit.max_health = int(u_spec.get("max_health", def.max_health))
-			unit.health = int(u_spec.get("health", unit.max_health))
-			unit.max_energy = int(u_spec.get("max_energy", def.max_energy))
-			unit.energy = int(u_spec.get("energy", unit.max_energy))
+			unit.initial_stats = u_spec.duplicate(true)
 			unit.set_meta("unit_id", int(u_spec.get("unit_id", 0)))
 			_apply_effects_from_state(unit, u_spec.get("effects", []))
 			group_node.add_child(unit)
@@ -360,10 +318,7 @@ func apply_server_state(state: Dictionary) -> void:
 						var unit: Unit = UNIT_SCENE.instantiate() as Unit
 						unit.def = def
 						unit.starting_cell = cell
-						unit.health = int(u_spec.get("health", def.max_health))
-						unit.max_health = int(u_spec.get("max_health", def.max_health))
-						unit.energy = int(u_spec.get("energy", 0))
-						unit.max_energy = int(u_spec.get("max_energy", def.max_energy))
+						unit.initial_stats = u_spec.duplicate(true)
 						unit.set_meta("unit_id", unit_id)
 						_apply_effects_from_state(unit, effects_data)
 						group_node.add_child(unit)

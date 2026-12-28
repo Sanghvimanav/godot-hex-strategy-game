@@ -16,7 +16,6 @@ const HOST_PEER_ID := 0  # Sentinel: host has no real peer, we use 0 and deliver
 
 var _peer  # ENetMultiplayerPeer
 var _next_player_id: int = 1
-var _next_unit_id: int = 1
 var _next_game_id: int = 1
 var _peer_id_to_player_id: Dictionary = {}
 var _player_id_to_peer_id: Dictionary = {}
@@ -96,48 +95,17 @@ func join_server(host: String = "127.0.0.1", port: int = PORT) -> Error:
 	return OK
 
 
-## Converts a Scenarios.available_scenarios entry to server format.
-## Uses shared scenarios; forces ai=false for all groups (multiplayer); handles randomize_positions.
-func _scenario_to_server_format(s: Dictionary) -> Dictionary:
-	var groups_ser: Array = []
-	var randomize_pos: bool = s.get("randomize_positions", false)
-	for g in s.get("groups", []):
-		var units_list: Array = g.get("units", [])
-		var cell_pool: Array = g.get("cell_pool", [])
-		if randomize_pos and cell_pool.size() >= units_list.size():
-			cell_pool = cell_pool.duplicate()
-			cell_pool.shuffle()
-		var units_ser: Array = []
-		for i in units_list.size():
-			var u_spec: Dictionary = units_list[i]
-			var cell: Array
-			if randomize_pos and i < cell_pool.size():
-				var v = cell_pool[i]
-				cell = [int(v.x), int(v.y)] if v is Vector2i else [int(v[0]), int(v[1])]
-			elif u_spec.has("cell"):
-				var c = u_spec.cell
-				cell = [int(c.x), int(c.y)] if c is Vector2i else [int(c[0]), int(c[1])]
-			else:
-				cell = [0, 0]
-			units_ser.append({ def_path = u_spec.def_path, cell = cell })
-		groups_ser.append({
-			name = g.name,
-			ai = false,
-			units = units_ser,
-			resources = g.get("resources", {}).duplicate(true)
-		})
-	return {
-		id = s.id,
-		display_name = s.display_name,
-		groups = groups_ser,
-		tile_resources = s.get("tile_resources", {}).duplicate(true)
-	}
-
-func _get_scenario_for_multiplayer(scenario_id: String) -> Dictionary:
-	var s: Dictionary = Scenarios.get_scenario_by_id(scenario_id)
-	if s.is_empty():
-		s = Scenarios.available_scenarios[0] if Scenarios.available_scenarios.size() > 0 else {}
-	return _scenario_to_server_format(s)
+func _initialize_match(game: Dictionary, seats: Dictionary) -> void:
+	var scenario := Scenarios.get_scenario_by_id(game.scenario_id)
+	var opening := MatchOpening.new(scenario, game.game_id)
+	game.merge(opening.state(), true)
+	game.instance_id = opening.instance_id
+	game.scenario_id = scenario.id
+	game.phase = "planning"
+	game.player_actions = {}
+	for group in game.groups:
+		group.ai = false
+		group.player_id = seats.get(group.name)
 
 
 func _generate_short_code() -> String:
@@ -160,6 +128,8 @@ func _serialize_game_state(game: Dictionary) -> Dictionary:
 		})
 	return {
 		game_id = game.game_id,
+		instance_id = game.instance_id,
+		hex_radius = game.hex_radius,
 		short_code = game.short_code,
 		scenario_id = game.scenario_id,
 		phase = game.phase,
@@ -463,36 +433,10 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 			var game = _games.get(gid)
 			if game == null:
 				return
-			var scenario: Dictionary = _get_scenario_for_multiplayer(game.scenario_id)
-			game.phase = "planning"
-			game.turn = 1
-			game.player_actions = {}
-			game.tile_resources = scenario.get("tile_resources", {}).duplicate(true)
-			var uid := 1
-			for gi in game.groups.size():
-				var g = game.groups[gi]
-				var g_spec = scenario.groups[gi]
-				g.resources = g_spec.get("resources", {}).duplicate(true)
-				g.units.clear()
-				for u_spec in g_spec.units:
-					var def_path: String = u_spec.get("def_path", "")
-					var cell: Array = u_spec.get("cell", [0, 0])
-					var def_dict: Dictionary = TurnExecutionCore.get_unit_def(def_path)
-					var max_h: int = def_dict.get("max_health", 2)
-					var max_e: int = def_dict.get("max_energy", 0)
-					var start_e: int = def_dict.get("start_energy", max_e) if max_e > 0 else 0
-					g.units.append({
-						unit_id = uid,
-						def_path = def_path,
-						cell = [int(cell[0]), int(cell[1])],
-						health = max_h,
-						max_health = max_h,
-						energy = start_e,
-						max_energy = max_e,
-						is_active = true
-					})
-					uid += 1
-			_next_unit_id = maxi(_next_unit_id, uid)
+			var seats := {}
+			for group in game.groups:
+				seats[group.name] = group.player_id
+			_initialize_match(game, seats)
 			_broadcast_to_game(game, { type = "game_state", state = _serialize_game_state(game) })
 		"launch_battle":
 			if player_id != 1:
@@ -511,53 +455,18 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 
 
 func _create_game(scenario_id: String, host_player_id: int) -> Dictionary:
-	var scenario: Dictionary = _get_scenario_for_multiplayer(scenario_id)
 	var game_id := str(_next_game_id)
 	_next_game_id += 1
 	var short_code := _generate_short_code()
 	_short_code_to_game_id[short_code] = game_id
 
-	var groups: Array = []
-	for gi in scenario.groups.size():
-		var g_spec = scenario.groups[gi]
-		var g: Dictionary = {
-			name = g_spec.name,
-			ai = g_spec.get("ai", false),
-			player_id = host_player_id if gi == 0 and not g_spec.get("ai", false) else null,
-			units = [],
-			resources = g_spec.get("resources", {}).duplicate(true)
-		}
-		for u_spec in g_spec.get("units", []):
-			var unit_id: int = _next_unit_id
-			_next_unit_id += 1
-			var def_path: String = u_spec.get("def_path", "")
-			var cell: Array = u_spec.get("cell", [0, 0]) if u_spec.get("cell") else [0, 0]
-			var def_dict: Dictionary = TurnExecutionCore.get_unit_def(def_path)
-			var max_h: int = def_dict.get("max_health", 2)
-			var max_e: int = def_dict.get("max_energy", 0)
-			var start_e: int = def_dict.get("start_energy", max_e) if max_e > 0 else 0
-			g.units.append({
-				unit_id = unit_id,
-				def_path = def_path,
-				cell = [int(cell[0]), int(cell[1])],
-				health = max_h,
-				max_health = max_h,
-				energy = start_e,
-				max_energy = max_e,
-				is_active = true
-			})
-		groups.append(g)
-
 	var game := {
 		game_id = game_id,
 		short_code = short_code,
-		scenario_id = scenario.id,
-		phase = "planning",
-		turn = 1,
-		groups = groups,
-		tile_resources = scenario.get("tile_resources", {}).duplicate(true),
-		player_actions = {},
+		scenario_id = scenario_id,
 		status = "waiting"
 	}
+	_initialize_match(game, {})
+	game.groups[0].player_id = host_player_id
 	_games[game_id] = game
 	return game

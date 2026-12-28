@@ -5,7 +5,7 @@ const ServerTurnExecutor = preload("res://src/server/server_turn_executor.gd")
 const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 static func run_all(tests: Node) -> bool:
-	var ok := true
+	var ok := _test_restart_opening(tests)
 	ok = _test_validate_action_valid_move(tests) and ok
 	ok = _test_validate_action_invalid_path(tests) and ok
 	ok = _test_validate_action_unit_not_found(tests) and ok
@@ -269,4 +269,24 @@ static func _test_execute_turn_delegates_to_core(tests: Node) -> bool:
 		tests._fail("ServerTurnExecutor.execute_turn should match TurnExecutionCore actions size")
 		return false
 	tests._pass("execute_turn delegates to core")
+	return true
+
+static func _test_restart_opening(tests: Node) -> bool:
+	var server := preload("res://src/server/game_server.gd").new()
+	server.register_host_player()
+	var states := []
+	server.host_message_received.connect(func(message):
+		if message.type == "game_state":
+			states.append(message.state)
+	)
+	server.receive_host_packet({"type": "create_game", "scenario_id": "eval_phase_fastmove_contact_zergling_vs_scout_hp1"})
+	server.receive_host_packet({"type": "restart"})
+	server.free()
+	if states.size() != 2 or states[0].game_id != states[1].game_id \
+		or states[0].get("instance_id", "") == states[1].get("instance_id", "") \
+		or states[0].groups != states[1].groups or states[0].groups[0].player_id != 1 \
+		or states[0].groups[1].units[0].health != 1:
+		tests._fail("Restart must retain seats and scenario HP in a fresh instance of the same lobby")
+		return false
+	tests._pass("Server restarts with the configured opening in a new match instance")
 	return true

@@ -38,6 +38,18 @@ func _ready() -> void:
 	# Fog of war: refresh once units are in place (deferred)
 	call_deferred("_refresh_fog")
 
+## Set board geometry and deposits before placing the opening units.
+func apply_opening(state: Dictionary, units: UnitsContainer) -> void:
+	var radius := maxi(1, int(state.get("hex_radius", hex_radius)))
+	if radius != hex_radius:
+		hex_radius = radius
+		_build_grid()
+		_draw_hexes()
+		Navigation.init_level_hex(grid, units.get_active_units)
+	apply_tile_resource_state(state.get("tile_resources", {}))
+	call_deferred("_refresh_fog")
+
+
 func _exit_tree() -> void:
 	if EventBus.tile_resource_deplete_requested.is_connected(_on_tile_resource_deplete_requested):
 		EventBus.tile_resource_deplete_requested.disconnect(_on_tile_resource_deplete_requested)

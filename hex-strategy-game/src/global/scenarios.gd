@@ -31,16 +31,16 @@ func _build_scenarios() -> void:
 			{
 				"name": "terran",
 				"units": [
-					{"def_path": "res://src/unit/definitions/marine.tres", "cell": Vector2i(1, 0)},
-					{"def_path": "res://src/unit/definitions/scout.tres", "cell": Vector2i(0, 1)},
-					{"def_path": "res://src/unit/definitions/mage.tres", "cell": Vector2i(0, 0)},
+					{"unit_id": 1, "def_path": "res://src/unit/definitions/marine.tres", "cell": Vector2i(1, 0)},
+					{"unit_id": 2, "def_path": "res://src/unit/definitions/scout.tres", "cell": Vector2i(0, 1)},
+					{"unit_id": 3, "def_path": "res://src/unit/definitions/mage.tres", "cell": Vector2i(0, 0)},
 				]
 			},
 		{
 			"name": "zerg",
 			"ai": true,
 			"units": [
-				{"def_path": "res://src/unit/definitions/zergling.tres", "cell": Vector2i(-1, 1)},
+				{"unit_id": 4, "def_path": "res://src/unit/definitions/zergling.tres", "cell": Vector2i(-1, 1)},
 			]
 		},
 		]

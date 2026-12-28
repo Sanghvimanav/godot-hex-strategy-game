@@ -4,7 +4,8 @@ extends RefCounted
 const UnitsContainer = preload("res://src/battle/nodes/units/units.gd")
 
 static func run_all(tests: Node) -> bool:
-	var ok := await _test_fast_move_playback(tests, false)
+	var ok := _test_stacked_opening(tests)
+	ok = await _test_fast_move_playback(tests, false) and ok
 	ok = await _test_fast_move_playback(tests, true) and ok
 	ok = _test_restore_before_state_recreates_missing_unit(tests) and ok
 	ok = _test_replay_actions_resolve_unit_by_stable_id(tests) and ok
@@ -532,3 +533,53 @@ static func _test_resync_revives_hidden_unit(tests: Node) -> bool:
 		return false
 	tests._pass("resync revives a hidden friendly unit")
 	return true
+
+static func _test_stacked_opening(tests: Node) -> bool:
+	var container := _make_container()
+	var hex_map := preload("res://src/maps/hex_map.gd").new()
+	hex_map.name = "hex_map"
+	tests.add_child(hex_map)
+	tests.add_child(container)
+	var scenario := {"hex_radius": 4, "command_hexes": {"terran": [4, 0], "zerg": [-4, 0]},
+		"tile_resources": {"1,0": {"amount": 2, "max_amount": 3, "resource_type": "crystal"}},
+		"groups": [
+			{"name": "zerg", "units": []},
+			{"name": "terran", "resources": {"crystal": 3}, "units": [
+				{"def_path": "res://src/unit/definitions/medic.tres", "cell": Vector2i(1, 0),
+					"health": 1, "energy": 2, "effects": [{"kind": "Stun", "duration": 2, "params": {}, "pending_first_tick": true}]},
+				{"def_path": "res://src/unit/definitions/medic.tres", "cell": Vector2i(1, 0), "unit_id": 1},
+			]},
+	]}
+	container.apply_scenario(scenario)
+	var group := container.get_node("terran")
+	var wounded: Unit = group.get_child(0)
+	var other: Unit = group.get_child(1)
+	var ok: bool = wounded.get_meta("unit_id", -1) == 2 and other.get_meta("unit_id", -1) == 1 \
+		and wounded.health == 1 and wounded.energy == 2 and wounded.active_effects.size() == 1 \
+		and wounded.active_effects[0].duration == 2 and other.health == 2 \
+		and wounded.get_disabled_action_types().is_empty() and hex_map.get_tile_resource_state() == scenario.tile_resources
+	var headless := MatchOpening.new(scenario).state()
+	wounded.health = 2
+	wounded.active_effects.clear()
+	wounded.global_position = Vector2(200, 150)
+	group.get_meta("resource_inventory").clear()
+	group.move_child(other, 0)
+	scenario.tile_resources.clear()
+	hex_map.apply_tile_resource_state({"1,0": {"amount": 0}})
+	var snapshot := container.opening.state()
+	container.apply_multiplayer_state(snapshot)
+	snapshot.groups.clear()
+	var rebuilt: Unit = group.get_child(0)
+	ok = ok and container.opening.state() == headless and headless.get("hex_radius") == 4 and hex_map.hex_radius == 4 \
+		and headless.get("command_hexes") == scenario.command_hexes and headless.get("tile_resources", {}).has("1,0") \
+		and headless.groups[1].units[0].cell == [1, 0] and rebuilt.cell == Vector2(1, 0) \
+		and rebuilt.get_meta("unit_id") == 2 and rebuilt.health == 1 and rebuilt.active_effects.size() == 1 \
+		and group.get_meta("resource_inventory") == {"crystal": 3} \
+		and hex_map.get_tile_resource_state() == headless.tile_resources
+	if not ok:
+		tests._fail("Stacked units must retain distinct scenario identities and opening overrides")
+	else:
+		tests._pass("A rebuilt board preserves the headless scenario opening")
+	container.free()
+	hex_map.free()
+	return ok

@@ -65,6 +65,15 @@ static func _test_playable_scenario_preserves_arena_state_and_ids(tests: Node) -
 	if not found_human or not found_ai:
 		tests._fail("requested human faction should be human and opponent should be AI")
 		return false
+	var container := preload("res://src/battle/nodes/units/arena_units_container.gd").new()
+	tests.add_child(container)
+	container.apply_scenario(scenario)
+	var opening := container.opening.state()
+	container.free()
+	expected_state["command_hexes"] = config.command_hexes_preview
+	if opening != expected_state:
+		tests._fail("Visual Arena must start from the generated headless deployment and objectives")
+		return false
 	tests._pass("Arena seed, search config, faction ownership, and stable unit IDs survive the live adapter")
 	return true
 

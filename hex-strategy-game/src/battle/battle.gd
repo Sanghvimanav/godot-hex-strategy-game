@@ -16,9 +16,6 @@ var _arena_playtest_controller: ArenaPlaytestController
 func _ready() -> void:
 	# Navigation is initialized by hex_map._ready() (runs before units)
 	if MultiplayerState.is_multiplayer and not MultiplayerState.pending_battle_state.is_empty():
-		var pending_resources = MultiplayerState.pending_battle_state.get("tile_resources", {})
-		if pending_resources is Dictionary and not pending_resources.is_empty() and hex_map and hex_map.has_method("apply_tile_resource_state"):
-			hex_map.apply_tile_resource_state(pending_resources)
 		units.apply_multiplayer_state(MultiplayerState.pending_battle_state)
 		units.multiplayer_my_group = MultiplayerState.my_group
 		units.start_battle()
@@ -33,14 +30,6 @@ func _ready() -> void:
 		if not scenario.is_empty():
 			var arena_config_variant = scenario.get("arena_playtest", {})
 			var arena_enabled := arena_config_variant is Dictionary and bool((arena_config_variant as Dictionary).get("enabled", false))
-			if arena_enabled:
-				# Arena map profiles use the exact compact radius from the benchmark.
-				# Configure Navigation before spawning units so their scene positions are
-				# derived from the same board geometry as pure-state search.
-				ArenaPlaytestController.configure_map_for_scenario(hex_map, units, scenario)
-			var scenario_resources = scenario.get("tile_resources", {})
-			if scenario_resources is Dictionary and not scenario_resources.is_empty() and hex_map and hex_map.has_method("apply_tile_resource_state"):
-				hex_map.apply_tile_resource_state(scenario_resources)
 			units.apply_scenario(scenario)
 			if arena_enabled:
 				_arena_playtest_controller = ArenaPlaytestController.new()

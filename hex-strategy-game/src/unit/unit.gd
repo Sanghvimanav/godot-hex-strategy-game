@@ -23,6 +23,7 @@ var cell: Vector2:
 	get:
 		return Navigation.world_to_cell(global_position)
 
+var initial_stats := {}
 var max_health: int = 2
 var health: int = 2: set = _set_health
 var flash_tween: Tween
@@ -53,13 +54,13 @@ func _ready() -> void:
 	else:
 		global_position = Navigation.snap_to_tile(global_position, true)
 	abilities_db.unit = self
-	if def.max_health > 0:
-		max_health = def.max_health
-		health = max_health
+	max_health = int(initial_stats.get("max_health", def.max_health if def.max_health > 0 else 2))
+	health = int(initial_stats.get("health", max_health))
 	if health_bar:
 		health_bar.init(health, max_health)
-	max_energy = def.max_energy
-	energy = def.start_energy if def.start_energy >= 0 else max_energy
+	max_energy = int(initial_stats.get("max_energy", def.max_energy))
+	energy = int(initial_stats.get("energy", def.start_energy if def.start_energy >= 0 else max_energy))
+	initial_stats = {}
 	if energy_bar:
 		energy_bar.visible = max_energy > 0
 		if max_energy > 0:
@@ -211,6 +212,9 @@ func get_move_paths() -> Array:
 	return abilities_db.get_move_paths()
 
 func _set_health(value: int) -> void:
+	if not is_node_ready():
+		health = value
+		return
 	_cancel_pending_death()
 	if value < health and value != 0:
 		if flash_tween and flash_tween.is_valid():
