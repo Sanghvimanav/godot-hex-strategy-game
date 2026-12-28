@@ -338,14 +338,6 @@ static func _test_paired_outcomes(tests: Node) -> bool:
 	return true
 
 
-# Supply the scene's committed input and keep session artifacts in memory.
-class SubmittedUnits extends UnitsContainer:
-	var actions: Array
-
-	func _build_player_actions_from_units(_state: Dictionary) -> Dictionary:
-		return {"terran": actions, "zerg": []}
-
-
 class LocalSession extends ArenaPlaytestController:
 	var artifacts := {}
 
@@ -360,43 +352,96 @@ static func _compare_paths(
 	# Freeze Terran's orders and stun the sole defender so search sees the same joint turn.
 	var search := PureStateOneTurnSearch.search(state, "zerg", {"terran": actions}, 1, 1)
 	var rollout: Dictionary = PureStateGameRollout.replay_turns(state, "terran", "zerg", [{"terran": actions, "zerg": []}])
-	var units := SubmittedUnits.new()
-	units.actions = actions
+	var scores: Dictionary = search.best_evaluation_breakdown
+	if draw and scores.total != 0.0:
+		tests._fail("a simultaneous hold must score zero despite material imbalance")
+		return {}
+	for outcome in [scores, rollout]:
+		if outcome.winner != winner or outcome.termination_reason != reason or outcome.draw != draw:
+			tests._fail("%s search or rollout disagreed: %s" % [label, outcome])
+			return {}
+	# Hypothetical rollouts leave turn advancement to the match.
+	var expected: Dictionary = rollout.final_state.duplicate(true)
+	if reason.is_empty():
+		expected.turn = int(state.get("turn", 1)) + 1
+	for variant in ["handwritten", "selective_preview"]:
+		if _arena_turn(tests, variant, label, state, actions, winner, reason, draw) != expected:
+			tests._fail("%s %s did not publish the resolved turn" % [variant, label])
+			return {}
+		if reason.is_empty() and _arena_turn(tests, variant, label, state, actions, "", "turn_limit", false) != rollout.final_state:
+			tests._fail("%s must preserve the unresolved position at the turn cap" % variant)
+			return {}
+	return expected
+
+
+static func _arena_turn(
+	tests: Node, variant: String, label: String, state: Dictionary, actions: Array,
+	winner: String, reason: String, draw: bool
+) -> Dictionary:
+	var limit := 1 if reason == "turn_limit" else 12
+	var parent := Node.new()
+	var units := UnitsContainer.new()
 	var session := LocalSession.new()
+	parent.add_child(session)
+	units.ai_group_names.append("zerg")
 	var scenario := {
-		"arena_playtest": {"enabled": true, "initial_state": state},
+		"arena_playtest": {"enabled": true, "initial_state": state, "max_turns": limit, "ai_variant": variant, "budget_ms": 100},
 		"groups": [{"name": "terran"}, {"name": "zerg", "ai": true}],
 	}
+	units.opening = MatchOpening.new(scenario)
+	units.match_session = MatchSession.new(units.opening.state(), units.opening.match_id, units.opening.instance_id, limit)
 	var commits := []
+	var capture := {}
+	var diagnostics := {}
 	if session.setup(scenario, units, null):
 		session.turn_committed.connect(func(result, after): commits.append([result, after]))
 		EventBus.planning_started.emit()
 		EventBus.planning_complete.emit()
-		EventBus.turn_changed.emit(2)
+		if units.offline_match != null and not units.offline_match.commit():
+			tests._fail("preview could not lock the forced empty orders")
+			units.free()
+			parent.free()
+			return {}
+		var result := units.match_session.submit({"terran": actions, "zerg": []})
+		capture = result.capture
+		units.turn_committed.emit(result)
+		units.turn_committed.emit(result)
+		if commits.size() != 1 or not session.artifacts.is_empty():
+			tests._fail("%s must record one commit before presenting the verdict" % label)
+			units.free()
+			parent.free()
+			return {}
+		if units.offline_match != null:
+			diagnostics = units.offline_match.diagnostics()
+			units.offline_match.present(result)
+		units.turn_presented.emit()
+		units.turn_presented.emit()
 		EventBus.turn_changed.emit(2)
 	var artifacts := session.artifacts
-	session.free()
+	parent.free()
 	units.free()
 	if commits.size() != 1 or artifacts.is_empty() != reason.is_empty():
 		tests._fail("%s must commit once and publish only a finished session" % label)
 		return {}
 	var decision: Dictionary = commits[0][0]
 	var after: Dictionary = commits[0][1]
-	var scores: Dictionary = search.best_evaluation_breakdown
-	if rollout.get("turns_played") != 1 or rollout.get("final_state") != after:
-		tests._fail("%s rollout did not publish the resolved turn" % label)
-		return {}
-	var outcomes := [scores, rollout, decision]
+	var outcomes := [decision]
 	if not artifacts.is_empty():
-		outcomes.append_array([artifacts.manifest, artifacts.trace])
-	for i in range(outcomes.size()):
-		var outcome: Dictionary = outcomes[i]
-		if outcome.get("winner") != winner or outcome.get("termination_reason") != reason or outcome.get("draw") != draw:
-			tests._fail("%s path %d disagreed: %s" % [label, i, outcome])
+		var record: Dictionary = artifacts.trace.turns[0]
+		if record.submitted_actions != {"terran": actions, "zerg": []} or record.state_after != after or record.get("outcome") != decision:
+			tests._fail("%s lost the submitted orders or committed verdict" % label)
 			return {}
-	if draw and scores.total != 0.0:
-		tests._fail("a simultaneous hold must score zero despite material imbalance")
-		return {}
+		if record.command_hex_capture_completed != capture.completed or record.command_hex_occupants_after != capture.occupants:
+			tests._fail("%s lost capture progress" % label)
+			return {}
+		if record.ai_variant != variant or record.ai_settings.is_empty() or (variant == "selective_preview" and record.ai_diagnostics != diagnostics):
+			tests._fail("%s lost decision metadata" % label)
+			return {}
+		outcomes.append_array([artifacts.manifest, artifacts.trace])
+	for outcome in outcomes:
+		if outcome.winner != winner or outcome.termination_reason != reason or outcome.draw != draw:
+			tests._fail("%s disagreed: %s" % [label, outcome])
+			return {}
 	return after
 
 

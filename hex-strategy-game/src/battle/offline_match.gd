@@ -13,11 +13,11 @@ var _planned_turn := 0
 var _committed_turn := 0
 var _ai: String
 var _human: String
-var _arena_state: Callable
+var _arena: bool
 
 
-func setup(units: UnitsContainer, settings := PureStateArenaSuite.agent_settings("balanced"), budget_ms := 500, arena_state := Callable()) -> void:
-	_arena_state = arena_state
+func setup(units: UnitsContainer, settings := PureStateArenaSuite.agent_settings("balanced"), budget_ms := 500, arena := false) -> void:
+	_arena = arena
 	_settings = settings
 	_budget_ms = budget_ms
 	_units = units
@@ -98,6 +98,10 @@ func _apply_orders(actions: Array) -> bool:
 	return true
 
 
+func committed_decision() -> Dictionary:
+	return _decision.duplicate(true)
+
+
 func diagnostics() -> Dictionary:
 	return _decision.get("diagnostics", {})
 
@@ -106,5 +110,5 @@ func present(result: TurnResult) -> void:
 	if result.outcome.status != "playing":
 		outcome = result.outcome.duplicate(true)
 	turn_resolved.emit(result.resolved_turn, result.final_state, result.orders, _decision, outcome)
-	if not _arena_state.is_valid() and not outcome.is_empty():
+	if not _arena and not outcome.is_empty():
 		get_parent().get_node("turn_ui").show_offline_result(outcome)
