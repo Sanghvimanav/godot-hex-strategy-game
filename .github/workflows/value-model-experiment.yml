@@ -57,6 +57,7 @@ jobs:
           export HOME="$work" TMPDIR="$work" PYTHON=python3.11
           exec >"$work/run.log" 2>&1
 
+          "$PYTHON" -m ml.private_assessment value "$EXPERIMENT_EPOCHS" --preflight
           project=hex-strategy-game
           godot --headless --path "$project" --import
           # Invoke only the value scene. The wrapper also generates privileged
@@ -99,13 +100,14 @@ jobs:
             "$work/heldout.jsonl" "$work/baseline.json"
           "$PYTHON" -m ml.value_model.train "${split[@]}" --epochs "$EXPERIMENT_EPOCHS" \
             --handwritten-baseline "$work/baseline.json" --output "$work/value_model.pt" >"$work/metrics.json"
+          "$PYTHON" -m ml.private_assessment value "$EXPERIMENT_EPOCHS"
 
           godot --headless --path "$project" --script res://tools/annotate_counterfactual_handwritten_scores.gd -- \
             "$work/counterfactual/candidates.jsonl" "$work/scored.jsonl"
           "$PYTHON" -m ml.value_model.evaluate_counterfactual --candidates "$work/scored.jsonl" \
             --checkpoint "$work/value_model.pt" --output "$work/evaluation.json"
 
-          # Only fixed labels and numeric aggregates may leave the private volume.
+          # Only fixed labels and numeric aggregates may reach the job summary.
           "$PYTHON" - "$work" >>"$GITHUB_STEP_SUMMARY" <<'PY'
           import json, sys
           from pathlib import Path

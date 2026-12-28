@@ -67,6 +67,7 @@ jobs:
           # Provision this one-attempt approval only after separate owner approval.
           [[ -f "$PRIVATE/ranked-approval" && ! -L "$PRIVATE/ranked-approval" ]]
           [[ "$(cat "$PRIVATE/ranked-approval")" == "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$EPOCHS" ]]
+          "$PYTHON" -m ml.private_assessment ranked "$EPOCHS" --preflight
           for index in 0 1; do
             "${export_cmd[@]}" --shard-index="$index" --out="$work/shards/$index"
           done
@@ -78,6 +79,7 @@ jobs:
             --epochs="$EPOCHS" --output="$work/ranked.pt")
           "${trainer[@]}" --preflight-only
           "${trainer[@]}" >"$work/metrics.json"
+          "$PYTHON" -m ml.private_assessment ranked "$EPOCHS"
           "$PYTHON" - "$work/metrics.json" >>"$GITHUB_STEP_SUMMARY" <<'PY'
           import json, sys
           from pathlib import Path

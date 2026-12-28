@@ -113,17 +113,45 @@ for generation, training, resources and cost first. No runner is provisioned by 
    At least two families must supply value rows. The baseline scores only
    nonterminal validation rows from the same 25% family split (seed 0) as
    the trainer. Counterfactual candidates enter evaluation only.
-4. All stages share the private volume in one job. No inter-job transfer,
-   Actions cache or artifact is needed. Only numeric aggregate results reach
-   the job summary. The cleanup step removes the plan and scratch directory,
-   including logs and checkpoint. Destroy the runner and private volume on
-   every exit including cancellations and lost workers. This workflow cannot
+4. Before dispatch, follow the [private assessment procedure](#private-assessment-and-cleanup).
+   All stages run in one job. No inter-job transfer, Actions cache or artifact
+   is needed. Only numeric aggregates reach the summary. This workflow cannot
    retain a promotion checkpoint or trigger the legacy ranked follow-up.
 
 The separate [Neural Policy Follow-up](neural-policy-followup.md) defaults
 to a dry run and requires a private checkpoint and dedicated training starts.
 Ranked runs need separate approval for each attempt. Keep Arena results and
 hard negatives out of training.
+
+## Private assessment and cleanup
+
+For each measured value or ranked attempt, obtain explicit owner approval
+for immediate cleanup of raw traces, logs and intermediate checkpoints as
+an exception to the [30-day default](../experiments/agent-operations.md).
+Record approval privately with the attempt. Without that exception, or if
+a reusable checkpoint or promotion evidence is needed, do not dispatch.
+
+Have the trusted provisioner mount a fresh, durable private filesystem at
+`/mnt/private-assessments`, runner-owned mode 0700, outside the checkout
+and scratch volume. Use a dedicated mount supporting hard links and fsync.
+Give the job access only to this attempt. Preflight checks mount isolation,
+permissions and writes before generation. The provisioner must verify that
+storage survives runner destruction. No storage credentials go to Actions.
+
+Immediately after training, preserve the mode 0600 `assessment.json` on
+that volume under [ADR 0006](../adr/0006-retain-promotion-eligible-checkpoints.md).
+It records checkpoint and plan digests, Experiment identity, held-out
+measurements, diagnostics, rationale and suggested use. Both trainers start
+fresh. Generator ancestry identifies the policy that produced the examples.
+These diagnostics cannot justify promotion or reuse as a training parent.
+The value assessment precedes the separate counterfactual evaluation.
+
+Keep the assessment privately with the original plan and attempt history.
+Cleanup removes staged inputs and scratch files including the model. Destroy
+the runner and tmpfs on every exit, including cancellation or worker loss.
+Detach and preserve the assessment volume. If a trained model lacks an
+assessment after an interruption or storage failure, flag the attempt as
+incomplete for owner review. Never substitute a public upload.
 
 ## Local checks
 

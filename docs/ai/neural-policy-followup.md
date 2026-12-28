@@ -36,13 +36,19 @@ the approved epoch count. The evaluator must additionally provision
 provision this file for a dry run. The workflow cannot authenticate the
 evaluator's private declarations. Use a trusted, immutable input source.
 
-All stages run in the same job. No cross-job transfer occurs. Only numeric
-held-out results reach the job summary. Inputs, work files and the resulting
-checkpoint are deleted on exit. Destroy the runner and tmpfs after every
-attempt, including crashes or cancellations that bypass cleanup. This
-workflow cannot retain or promote a checkpoint.
+Before any ranked dispatch, obtain explicit owner approval for immediate
+raw cleanup and provision the separate durable assessment mount using the
+[private assessment procedure](training-export.md#private-assessment-and-cleanup).
+Dry runs need no assessment mount. Only numeric held-out results reach
+the job summary. Keep the private assessment after destroying the runner
+and scratch tmpfs on every exit. Cleanup removes staged inputs, work files
+and the resulting checkpoint. This workflow cannot promote a checkpoint.
 
 ## Verify the ranked inputs
+
+Merge and trainer verification both require an imported Godot 4.6 checkout.
+Set `GODOT` or put `godot` on PATH. Both stages use the suite to reconstruct
+opening metadata, including rotation and variation, without playing games.
 
 The exporter records order fingerprints alongside observation-only rows.
 For each start, compare mirrored trajectories at their first differing
