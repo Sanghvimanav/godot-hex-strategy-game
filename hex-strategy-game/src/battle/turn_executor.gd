@@ -229,7 +229,7 @@ static func _handle_moves(action_type: String, entries: Array, ctx: ExecutionCon
 		u.move_along_path(ac.path + [ac.end_point])
 		await u.movement_complete
 		if ctx.apply_damage:
-			ctx.recording.actions.append({ "type": "move", "unit": u, "unit_id": _recording_unit_id(u), "from_cell": from_cell, "path": ac.path + [ac.end_point] })
+			ctx.recording.actions.append({ "type": "move", "movement_phase": action_type, "unit": u, "unit_id": _recording_unit_id(u), "from_cell": from_cell, "path": ac.path + [ac.end_point] })
 
 static func _handle_attacks(action_type: String, entries: Array, ctx: ExecutionContext) -> void:
 	# Resolve "self" pattern so ac has current cell for damage

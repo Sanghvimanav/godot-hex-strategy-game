@@ -339,6 +339,11 @@ func apply_server_state(state: Dictionary) -> void:
 					continue
 				if not child.has_meta("unit_id") or child.get_meta("unit_id") != unit_id:
 					continue
+				if not child.is_active and health > 0:
+					# Undo a predicted death. The fog refresh below still governs enemy visibility.
+					child.restore_state(Vector2(cell), health, energy, effects_data)
+					found = true
+					break
 				child.global_position = Navigation.cell_to_world(Vector2(cell.x, cell.y), true)
 				child.health = health
 				child.energy = energy
@@ -556,6 +561,8 @@ func _serialize_recording_actions(recording_actions: Array) -> Array:
 			out["path"] = _path_to_cell_arrays(ac.path)
 			out["end_point"] = _cell_to_array(ac.end_point)
 		if atype == "move":
+			if action.has("movement_phase"):
+				out["movement_phase"] = action.movement_phase
 			var move_path: Array = action.get("path", [])
 			if move_path.is_empty() and out.has("path") and out.has("end_point"):
 				var fallback_path: Array = (out["path"] as Array).duplicate()
@@ -1806,6 +1813,12 @@ func _build_replay_summary_entry_suffix(entry: Dictionary, died_ids: Array) -> S
 		return " (eliminated)"
 	return ""
 
+# Earlier phases can finish a death before the pipeline returns. Check pending
+# animations each frame so a completed or interrupted death never blocks a turn.
+func _wait_for_death_animations(units: Array) -> void:
+	while units.any(func(u): return is_instance_valid(u) and u.is_death_animation_pending()):
+		await get_tree().process_frame
+
 func _replay_turn_recording(replay_recording: Dictionary, replay_turn: int = 0) -> void:
 	battle_phase = BattlePhase.Phase.EXECUTING
 	EventBus.unit_selected_for_planning.emit(null)
@@ -1820,7 +1833,7 @@ func _replay_turn_recording(replay_recording: Dictionary, replay_turn: int = 0) 
 	var summary_lines: Array = _build_replay_summary_lines(replay_recording, visible_unit_ids)
 	var replay_title_turn: int = replay_turn if replay_turn > 0 else turn_number
 	EventBus.show_replay_summary.emit(summary_lines, "Turn %d actions" % replay_title_turn)
-	var actions_by_type := _build_replay_actions_by_type(replay_recording.get("actions", []))
+	var actions_by_type := _build_replay_actions_by_type(replay_recording.get("actions", []), replay_recording.get("summary", []))
 	var ctx := TurnExecutor.ExecutionContext.new(
 		groups,
 		false,
@@ -1845,25 +1858,7 @@ func _replay_turn_recording(replay_recording: Dictionary, replay_turn: int = 0) 
 		if is_instance_valid(unit) and unit is Unit:
 			var eff := UnitEffect.from_dict(entry.get("effect", {}))
 			unit.add_effect(eff, false)
-	var units_that_will_die: Array = []
-	for uid in damage_by_id:
-		var unit = _resolve_unit_for_replay_id(int(uid))
-		if is_instance_valid(unit) and unit.health <= 0:
-			units_that_will_die.append(unit)
-	var to_await := units_that_will_die.filter(func(u): return is_instance_valid(u))
-	if not to_await.is_empty():
-		var completed_arr := [0]
-		var total := to_await.size()
-		for unit in to_await:
-			unit.death_animation_complete.connect(func(): completed_arr[0] += 1, CONNECT_ONE_SHOT)
-		var timeout := get_tree().create_timer(5.0)
-		while completed_arr[0] < total:
-			await get_tree().process_frame
-			if timeout.time_left <= 0:
-				for u in to_await:
-					if is_instance_valid(u):
-						u.visible = false
-				break
+	await _wait_for_death_animations(get_all_units())
 	_restore_replay_return_state(replay_return_state)
 	await get_tree().process_frame
 	battle_phase = BattlePhase.Phase.PLANNING
@@ -1926,7 +1921,17 @@ func _map_recorded_action_type(action_type: String) -> String:
 		atype = "slow ability"
 	return atype
 
-func _build_actions_by_type_from_action_list(action_list: Array) -> Dictionary:
+func _build_actions_by_type_from_action_list(action_list: Array, summary: Array = []) -> Dictionary:
+	# Old recordings only identified the movement phase in the submitted orders.
+	# Conflicting orders cannot safely disambiguate a generic move.
+	var legacy_phases := {}
+	for order in summary:
+		if not order is Dictionary or order.get("cancelled", false):
+			continue
+		var phase: String = order.get("action_type", "")
+		if phase in TurnExecutionCore.MOVE_TYPES:
+			var uid := int(order.get("unit_id", -1))
+			legacy_phases[uid] = phase if legacy_phases.get(uid, phase) == phase else "move"
 	var actions_by_type: Dictionary = {}
 	for t in Actions.ACTION_ORDER:
 		actions_by_type[t] = []
@@ -1943,8 +1948,11 @@ func _build_actions_by_type_from_action_list(action_list: Array) -> Dictionary:
 			u = _resolve_unit_for_replay_id(unit_id)
 		if not is_instance_valid(u) or not u is Unit:
 			continue
-		var entry: Dictionary = { "unit": u, "is_move": (atype == "move") }
+		var entry: Dictionary = { "unit": u, "is_move": atype == "move" }
 		if atype == "move":
+			var phase: String = action.get("movement_phase", legacy_phases.get(unit_id, "move"))
+			if phase in TurnExecutionCore.MOVE_TYPES:
+				atype = phase
 			var full_path: Array[Vector2] = _path_to_vector2(action.get("path", []))
 			if full_path.size() < 2:
 				var legacy_ac = action.get("ac")
@@ -2000,8 +2008,8 @@ func _build_actions_by_type_from_action_list(action_list: Array) -> Dictionary:
 	return actions_by_type
 
 ## Builds actions_by_type from recorded actions so replay uses the same run_pipeline as live execution.
-func _build_replay_actions_by_type(recording_actions: Array) -> Dictionary:
-	return _build_actions_by_type_from_action_list(recording_actions)
+func _build_replay_actions_by_type(recording_actions: Array, summary: Array = []) -> Dictionary:
+	return _build_actions_by_type_from_action_list(recording_actions, summary)
 
 func _restore_before_state(before_state: Dictionary) -> void:
 	for uid in before_state:
@@ -2054,25 +2062,7 @@ func _run_planned_actions_phase3() -> void:
 	last_turn_recording["applied_effects"] = _convert_applied_effects_to_stable(last_turn_recording.get("applied_effects", []))
 	_filter_passive_summary_entries()
 	_store_replay_recording_for_turn(turn_number, last_turn_recording)
-	var units_that_will_die: Array = []
-	for u in get_all_units():
-		if u.health <= 0:
-			units_that_will_die.append(u)
-
-	var to_await := units_that_will_die.filter(func(u): return is_instance_valid(u))
-	if not to_await.is_empty():
-		var completed_arr := [0]
-		var total := to_await.size()
-		for unit in to_await:
-			unit.death_animation_complete.connect(func(): completed_arr[0] += 1, CONNECT_ONE_SHOT)
-		var timeout := get_tree().create_timer(5.0)
-		while completed_arr[0] < total:
-			await get_tree().process_frame
-			if timeout.time_left <= 0:
-				for u in to_await:
-					if is_instance_valid(u):
-						u.visible = false
-				break
+	await _wait_for_death_animations(get_all_units())
 	print("[EXEC] death anims DONE")
 	await get_tree().process_frame
 	print("[EXEC] after process_frame")
@@ -2093,11 +2083,13 @@ func _build_summary_from_recording_actions(recording_actions: Array) -> Array:
 			continue
 		var u: Unit = _resolve_unit_for_replay_id(unit_id)
 		var atype: String = _map_recorded_action_type(str(action.get("type", "")))
+		if atype == "move":
+			atype = action.get("movement_phase", "move")
 		var action_name: String = str(action.get("action_name", ""))
 		var action_key: String = str(action.get("action_key", ""))
 		if action_name.is_empty():
-			if atype == "move":
-				action_name = "Move"
+			if atype in TurnExecutionCore.MOVE_TYPES:
+				action_name = _phase_display_name(atype)
 			elif not action_key.is_empty():
 				var cfg: Dictionary = Actions.get_action_config(action_key)
 				action_name = str(cfg.get("name", "Action"))
@@ -2127,7 +2119,7 @@ func _build_actions_by_type_from_server(turn_result: Dictionary) -> Dictionary:
 	var server_actions: Array = []
 	if turn_result.has("actions"):
 		server_actions = turn_result["actions"]
-	return _build_actions_by_type_from_action_list(server_actions)
+	return _build_actions_by_type_from_action_list(server_actions, turn_result.get("summary", []))
 
 ## Animate a resolved turn using TurnExecutor and store recording for replay.
 ## Used by both single-player (core-produced recording) and multiplayer (server turn_result).
@@ -2187,24 +2179,7 @@ func play_resolved_turn(turn_result: Dictionary, final_state: Dictionary) -> voi
 	_store_replay_recording_for_turn(executed_turn_number, last_turn_recording)
 
 	# Death animations (mirrors _run_planned_actions_phase3).
-	var units_that_will_die: Array = []
-	for u in get_all_units():
-		if u.health <= 0:
-			units_that_will_die.append(u)
-	var to_await := units_that_will_die.filter(func(u): return is_instance_valid(u))
-	if not to_await.is_empty():
-		var completed_arr := [0]
-		var total := to_await.size()
-		for unit in to_await:
-			unit.death_animation_complete.connect(func(): completed_arr[0] += 1, CONNECT_ONE_SHOT)
-		var timeout := get_tree().create_timer(5.0)
-		while completed_arr[0] < total:
-			await get_tree().process_frame
-			if timeout.time_left <= 0:
-				for u in to_await:
-					if is_instance_valid(u):
-						u.visible = false
-				break
+	await _wait_for_death_animations(get_all_units())
 	print("[EXEC] death anims DONE")
 	await get_tree().process_frame
 
@@ -2278,18 +2253,7 @@ func execute_turn_spec(spec: Dictionary) -> Dictionary:
 	)
 	await TurnExecutor.run_pipeline(actions_by_type, ctx)
 	# Damage already applied after each attack phase in pipeline; died_ids populated there
-	var units_that_will_die: Array = []
-	for u in units:
-		if u.health <= 0:
-			units_that_will_die.append(u)
-	var to_await := units_that_will_die.filter(func(u): return is_instance_valid(u))
-	if not to_await.is_empty():
-		var completed_arr := [0]
-		var total := to_await.size()
-		for unit in to_await:
-			unit.death_animation_complete.connect(func(): completed_arr[0] += 1, CONNECT_ONE_SHOT)
-		while completed_arr[0] < total:
-			await get_tree().process_frame
+	await _wait_for_death_animations(units)
 	await get_tree().process_frame
 	for u in units:
 		u.planned_action = null

@@ -4,7 +4,8 @@ extends RefCounted
 const UnitsContainer = preload("res://src/battle/nodes/units/units.gd")
 
 static func run_all(tests: Node) -> bool:
-	var ok := true
+	var ok := await _test_fast_move_playback(tests, false)
+	ok = await _test_fast_move_playback(tests, true) and ok
 	ok = _test_restore_before_state_recreates_missing_unit(tests) and ok
 	ok = _test_replay_actions_resolve_unit_by_stable_id(tests) and ok
 	ok = _test_serialize_recording_actions_data_only(tests) and ok
@@ -15,6 +16,60 @@ static func run_all(tests: Node) -> bool:
 	ok = _test_replay_summary_panel_hides_after_replay_finished(tests) and ok
 	ok = _test_replay_summary_lines_group_by_phase_and_mark_cancelled(tests) and ok
 	ok = _test_replay_summary_filters_hidden_units_by_visibility(tests) and ok
+	ok = await _test_restored_unit_stays_visible(tests) and ok
+	ok = await _test_later_death_completes_once(tests) and ok
+	ok = await _test_resync_revives_hidden_unit(tests) and ok
+	return ok
+
+static func _test_fast_move_playback(tests: Node, legacy: bool) -> bool:
+	var container := _make_container()
+	tests.add_child(container)
+	var state := {"groups": [
+		{"name": "terran", "units": [
+			{"unit_id": 1, "def_path": "res://src/unit/definitions/scout.tres", "cell": [0, 0], "health": 3, "max_health": 3},
+			{"unit_id": 2, "def_path": "res://src/unit/definitions/scout.tres", "cell": [1, 0], "health": 3, "max_health": 3},
+		]},
+		{"name": "zerg", "units": [
+			{"unit_id": 3, "def_path": "res://src/unit/definitions/zergling.tres", "cell": [0, 0], "health": 3, "max_health": 3},
+		]},
+	]}
+	container.apply_multiplayer_state(state)
+	state.groups[0].units[0].health = 1
+	container.apply_server_state(state)
+	var origin: Unit = container.get_node("terran").get_child(0)
+	var destination: Unit = container.get_node("terran").get_child(1)
+	var zergling: Unit = container.get_node("zerg").get_child(0)
+	var result := ServerTurnExecutor.execute_turn(state, {
+		"terran": [{"unit_id": 2, "action_key": "move_short", "path": [[1, 0]], "end_point": [2, 0]}],
+		"zerg": [{"unit_id": 3, "action_key": "fast_move", "path": [[0, 0]], "end_point": [1, 0]}],
+	})
+	if legacy:
+		# Older hosts collapsed every movement phase into "move".
+		for action in result.actions:
+			action.erase("movement_phase")
+	else:
+		# Playback must also work without the optional submitted-orders summary.
+		result.erase("summary")
+	await container.play_resolved_turn(result, state)
+	var ok := origin.visible and origin.health == 1 and destination.health == 2 \
+		and destination.cell == Vector2(2, 0) and zergling.cell == Vector2(1, 0)
+	if not ok:
+		tests._fail("Fast Move must hit the destination Scout before its ordinary move and spare the origin Scout")
+	else:
+		tests._pass("Fast Move hits the destination before ordinary movement")
+	var lines: Array = []
+	var attack_cells: Array = []
+	EventBus.show_replay_summary.connect(func(summary, _title): lines.append_array(summary), CONNECT_ONE_SHOT)
+	zergling.attack_beginning.connect(func(_ac): attack_cells.append(zergling.cell))
+	EventBus.replay_turn_requested.emit(1)
+	await EventBus.replay_finished
+	if attack_cells != [Vector2(1, 0)] or not lines.has("Fast Move") \
+		or not lines.has("  Scout: 3 HP → 2 (-1)") or "eliminated" in str(lines):
+		tests._fail("Replay should show the Fast Move strike at its destination and only the wounded Scout: %s %s" % [attack_cells, lines])
+		ok = false
+	else:
+		tests._pass("Replay preserves Fast Move animation and damage summary")
+	container.free()
 	return ok
 
 static func _make_container() -> UnitsContainer:
@@ -404,4 +459,76 @@ static func _test_replay_summary_filters_hidden_units_by_visibility(tests: Node)
 		return false
 	tests._pass("replay summary hides hidden-unit actions when visibility filter is provided")
 	container.free()
+	return true
+
+static func _test_restored_unit_stays_visible(tests: Node) -> bool:
+	var unit := preload("res://src/unit/unit.tscn").instantiate() as Unit
+	unit.def = preload("res://src/unit/definitions/marine.tres")
+	unit.starting_cell = Vector2i.ZERO
+	tests.add_child(unit)
+	var completions := []
+	unit.death_animation_complete.connect(func(): completions.append(true))
+	unit.health = 0
+	unit.restore_state(Vector2.ZERO, 1)
+	await tests.get_tree().create_timer(2.2).timeout
+	var ok := unit.visible and unit.is_active and completions.is_empty()
+	unit.free()
+	if not ok:
+		tests._fail("a previous death must not hide a restored unit or signal completion")
+		return false
+	tests._pass("a restored unit stays visible after the death timeout")
+	return true
+
+static func _test_later_death_completes_once(tests: Node) -> bool:
+	var unit := preload("res://src/unit/unit.tscn").instantiate() as Unit
+	unit.def = preload("res://src/unit/definitions/marine.tres")
+	unit.starting_cell = Vector2i.ZERO
+	tests.add_child(unit)
+	var completions := []
+	unit.death_animation_complete.connect(func(): completions.append(true))
+	# Force both deaths to rely on their timeouts instead of finishing animation.
+	unit.sprite.speed_scale = 0.0
+	unit.health = 0
+	unit.restore_state(Vector2.ZERO, 1)
+	await tests.get_tree().create_timer(1.0).timeout
+	unit.health = 0
+	await tests.get_tree().create_timer(1.5).timeout
+	var still_playing := unit.visible and completions.is_empty()
+	await tests.get_tree().create_timer(0.8).timeout
+	var completed_once := not unit.visible and completions.size() == 1
+	unit.free()
+	if not still_playing or not completed_once:
+		tests._fail("a subsequent death must complete once on its own timeout")
+		return false
+	tests._pass("a subsequent death ignores the previous death timeout")
+	return true
+
+static func _test_resync_revives_hidden_unit(tests: Node) -> bool:
+	var container := _make_container()
+	tests.add_child(container)
+	var unit := preload("res://src/unit/unit.tscn").instantiate() as Unit
+	unit.def = preload("res://src/unit/definitions/marine.tres")
+	unit.starting_cell = Vector2i.ZERO
+	unit.set_meta("unit_id", 42)
+	container.get_node("terran").add_child(unit)
+	unit.sprite.speed_scale = 10.0
+	unit.health = 0
+	await unit.death_animation_complete
+	await tests.get_tree().process_frame
+	# The pipeline may finish after an earlier phase already completed a death.
+	var deadline := tests.get_tree().create_timer(1.0)
+	await container.play_resolved_turn({"actions": []}, {})
+	if deadline.time_left <= 0.0:
+		tests._fail("turn playback waited for an already completed death")
+		container.free()
+		return false
+	container.apply_server_state({"groups": [{"name": "terran", "units": [
+		{"unit_id": 42, "cell": [0, 0], "health": 1},
+	]}]})
+	var ok := unit.visible and unit.is_active
+	container.free()
+	if not ok:
+		tests._fail("resync must show a living friendly unit after its death animation")
+		return false
+	tests._pass("resync revives a hidden friendly unit")
 	return true

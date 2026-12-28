@@ -174,7 +174,7 @@ func _ready() -> void:
 		_fail_count += 1
 	else:
 		_pass_count += 1
-	if not TestReplayRestore.run_all(self):
+	if not await TestReplayRestore.run_all(self):
 		_fail_count += 1
 	else:
 		_pass_count += 1
