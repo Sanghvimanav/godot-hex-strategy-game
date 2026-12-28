@@ -6,6 +6,9 @@ const PureStateSimulator = preload("res://src/simulation/pure_state_simulator.gd
 
 static func run_all(tests: Node) -> bool:
 	var ok := true
+	ok = _test_effects(tests) and ok
+	ok = _test_economy(tests) and ok
+	ok = _test_spawn_cost(tests) and ok
 	ok = _test_cancel_after_contact(tests) and ok
 	ok = _test_miss_and_overheal(tests) and ok
 	ok = _test_last_heal(tests) and ok
@@ -318,4 +321,88 @@ static func _test_cancel_after_contact(tests: Node) -> bool:
 		tests._fail("cancellation must link the order to the phase where the actor died")
 		return false
 	tests._pass("contact elimination cancels the later order without erasing it")
+	return true
+
+
+static func _resolved(state: Dictionary, orders: Dictionary) -> TurnResult:
+	var result := PureStateSimulator.resolve_turn(state, orders, "battle", "one", 1)
+	return TurnResult.from_dict(JSON.parse_string(JSON.stringify(result.to_dict())))
+
+
+static func _test_spawn_cost(tests: Node) -> bool:
+	var parent := {"unit_id": 7, "cell": [2, 0], "health": 3, "max_health": 6}
+	var state := {"groups": [{"name": "a", "units": [parent], "resources": {"people": 5}}]}
+	var result := _resolved(state, {"a": [{"unit_id": 7, "action_key": "spawn_fester_zergling"}]})
+	var spawn := result.phases[6]
+	if spawn.actions.size() != 1 or spawn.actions[0].spawned_unit_id != 8 or spawn.hits.size() != 1 \
+			or spawn.hits[0].kind != "self_damage" or spawn.hits[0].amount != 3 \
+			or spawn.unit_changes[7].before != parent or not spawn.unit_changes[7].removed \
+			or spawn.unit_changes[7].after.health != 0 or not spawn.unit_changes[8].created \
+			or spawn.unit_changes[8].group != "a" or spawn.unit_changes[8].after.cell != [2, 0] \
+			or spawn.group_changes.a.before.people != 5 or spawn.group_changes.a.after.people != 2:
+		tests._fail("spawn should link the new unit to the parent's lethal cost and inventory")
+		return false
+	var rebuilt := {"name": "a", "units": [spawn.unit_changes[8].after], "resources": spawn.group_changes.a.after}
+	if result.final_state.groups != [rebuilt]:
+		tests._fail("spawn changes must reconstruct the entire surviving group")
+		return false
+	tests._pass("spawn creation and lethal cost")
+	return true
+
+
+static func _test_economy(tests: Node) -> bool:
+	var key := HexGrid.get_cell_key(0, 0)
+	var state := {"groups": [{"name": "a", "units": [
+		{"unit_id": 1, "cell": [0, 0], "health": 4, "max_health": 6},
+		{"unit_id": 2, "cell": [1, 0], "health": 2, "energy": 2, "max_energy": 3},
+		{"unit_id": 3, "cell": [4, 0], "health": 2},
+	]}], "tile_resources": {key: {"resource_type": "people", "amount": 5}}}
+	var result := _resolved(state, {"a": [
+		{"unit_id": 1, "action_key": "consume"},
+		{"unit_id": 2, "action_key": "attack_long", "end_point": [3, 0]},
+		{"unit_id": 2, "action_key": "reload"},
+		{"unit_id": 3, "action_key": "explode"},
+	]})
+	var early := result.phases[3]
+	var late := result.phases[5]
+	if early.actions.size() != 2 or early.tile_changes[key].before.amount != 5 or early.tile_changes[key].after.amount != 3 \
+			or early.group_changes.a.after != {"people": 1} or early.hits[0].kind != "heal" \
+			or early.unit_changes[1].after.health != 5 or early.unit_changes[2].before.energy != 2 \
+			or early.unit_changes[2].after.energy != 0 or late.unit_changes[2].before.energy != 0 \
+			or late.unit_changes[2].after.energy != 1 or late.unit_changes[2].after.health != 2 \
+			or late.actions.size() != 2 or late.hits[0].kind != "self_damage" or late.hits[0].amount != 999 \
+			or not late.unit_changes[3].removed:
+		tests._fail("consume, attack, reload and explosion must account for resources at each checkpoint")
+		return false
+	tests._pass("extraction, energy and self damage")
+	return true
+
+
+static func _test_effects(tests: Node) -> bool:
+	var state := {"groups": [
+		{"name": "a", "units": [{"unit_id": 1, "cell": [0, 0], "health": 2}]},
+		{"name": "b", "units": [{"unit_id": 2, "cell": [2, 0], "health": 2, "max_health": 3,
+			"effects": [{"kind": "HealOverTime", "duration": 2, "params": {"heal_per_turn": 1}}]}]},
+	]}
+	var first := _resolved(state, {"a": [{"unit_id": 1, "action_key": "attack_hydralisk", "end_point": [2, 0]}]})
+	var attack := first.phases[3]
+	var end := first.phases[7]
+	if not attack.has("effects") or attack.effects.size() != 1 or attack.effects[0].event != "apply" \
+			or not attack.unit_changes[2].after.effects[1].pending_first_tick \
+			or end.effects.size() != 2 or end.effects[1].event != "activate" \
+			or end.unit_changes[2].after.effects[1].pending_first_tick or end.hits.size() != 1 \
+			or end.hits[0].effect_id != 0 or end.unit_changes[2].after.health != 2:
+		tests._fail("stun application and deferred activation must remain distinct from healing")
+		return false
+	var second := _resolved(first.final_state, {"b": [{"unit_id": 2, "action_key": "move_short", "path": [[2, 0]], "end_point": [3, 0]}]})
+	var expiry := second.phases[7]
+	var target: Dictionary = second.final_state.groups[1].units[0]
+	if target.cell != [2, 0] or target.health != 3 or target.effects != [] \
+			or expiry.effects.size() != 4 or expiry.effects[0].event != "tick" or expiry.effects[1].event != "expire" \
+			or expiry.effects[2].event != "tick" or expiry.effects[3].event != "expire" \
+			or expiry.unit_changes[2].before.effects != end.unit_changes[2].after.effects \
+			or expiry.unit_changes[2].after.effects != [] or expiry.totals[2].healing != 1:
+		tests._fail("active stun blocks movement before both effects tick and expire once")
+		return false
+	tests._pass("effects across two turns")
 	return true

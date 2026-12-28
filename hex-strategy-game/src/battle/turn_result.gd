@@ -17,7 +17,8 @@ var outcome: Dictionary
 
 
 func begin_phase(name: String) -> Dictionary:
-	var phase := {"name": name, "actions": [], "cancellations": [], "hits": [], "totals": {}, "unit_changes": {}}
+	var phase := {"name": name, "actions": [], "cancellations": [], "hits": [], "totals": {}, "unit_changes": {},
+		"group_changes": {}, "tile_changes": {}, "effects": []}
 	phases.append(phase)
 	return phase
 
@@ -48,18 +49,35 @@ func record_targeted_action(entry: Dictionary, origin: Array, targets: Array, re
 
 func record_hit(action_id: int, target: Dictionary, kind: String, amount: int) -> void:
 	var phase: Dictionary = phases.back()
+	_add_hit({"action_id": action_id, "source_id": phase.actions[action_id].actor_id}, target, kind, amount)
 	var uid: int = target.unit_id
-	phase.hits.append({
-		"action_id": action_id, "source_id": phase.actions[action_id].actor_id,
-		"target_id": uid, "kind": kind, "cell": target.cell.duplicate(), "amount": amount,
-	})
-	if not phase.totals.has(uid):
-		phase.totals[uid] = {"damage": 0, "healing": 0}
-	phase.totals[uid]["healing" if kind == "heal" else "damage"] += amount
 	# Attacks precede support. A full-health target can still benefit by offsetting damage.
 	if kind == "damage" or (kind == "heal" and (
 			target.health < target.get("max_health", 2) or phase.totals[uid].damage > 0)):
 		phase.actions[action_id].erase("reason")
+
+
+func _add_hit(hit: Dictionary, target: Dictionary, kind: String, amount: int) -> void:
+	var phase: Dictionary = phases.back()
+	var uid: int = target.unit_id
+	hit.merge({"target_id": uid, "kind": kind, "cell": target.cell.duplicate(), "amount": amount})
+	phase.hits.append(hit)
+	if not phase.totals.has(uid):
+		phase.totals[uid] = {"damage": 0, "healing": 0}
+	phase.totals[uid]["healing" if kind == "heal" else "damage"] += amount
+
+
+func record_effect(unit: Dictionary, effect: Dictionary, event: String, action_id := -1) -> int:
+	var events: Array = phases.back().effects
+	var item := {"target_id": unit.unit_id, "event": event, "kind": str(effect.get("kind", "")), "duration": int(effect.duration)}
+	if action_id >= 0:
+		item["action_id"] = action_id
+	events.append(item)
+	return events.size() - 1
+
+
+func record_effect_heal(effect_id: int, unit: Dictionary, amount: int) -> void:
+	_add_hit({"effect_id": effect_id}, unit, "heal", amount)
 
 
 func record_cancellation(order: Dictionary) -> void:
@@ -76,6 +94,39 @@ func record_cancellation(order: Dictionary) -> void:
 			cause_phase = phase.name
 
 
+func unit_change(unit: Dictionary, group: Dictionary) -> Dictionary:
+	var changes: Dictionary = phases.back().unit_changes
+	if not changes.has(unit.unit_id):
+		var values := {"health": unit.health, "cell": unit.cell.duplicate()}
+		changes[unit.unit_id] = {
+			"group": group.name, "created": false, "removed": false,
+			"before": values, "after": values.duplicate(true),
+		}
+	return changes[unit.unit_id]
+
+
+func record_inventory(group: Dictionary, before: Dictionary) -> void:
+	var after: Dictionary = group.get("resources", {})
+	if before == after:
+		return
+	var changes: Dictionary = phases.back().group_changes
+	if not changes.has(group.name):
+		changes[group.name] = {"before": before}
+	changes[group.name]["after"] = after.duplicate(true)
+
+
+func record_spawn(entry: Dictionary, child: Dictionary, cost: int) -> void:
+	var action_id := record_action(entry, entry.unit.cell, [child.cell])
+	var phase: Dictionary = phases.back()
+	phase.actions[action_id]["spawned_unit_id"] = child.unit_id
+	phase.unit_changes[child.unit_id] = {
+		"group": entry.group.name, "created": true, "removed": false,
+		"before": {}, "after": child.duplicate(true),
+	}
+	if cost > 0:
+		record_hit(action_id, entry.unit, "self_damage", cost)
+
+
 func record_move(entry: Dictionary, origin: Array, path: Array) -> void:
 	var destination: Array = entry.unit.cell
 	var action_id := record_action(entry, origin, [destination])
@@ -83,9 +134,9 @@ func record_move(entry: Dictionary, origin: Array, path: Array) -> void:
 	var action: Dictionary = phase.actions[action_id]
 	action["destination"] = destination
 	action["path"] = path.duplicate(true)
-	phase.unit_changes[entry.unit.unit_id] = {
-		"before": {"cell": origin}, "after": {"cell": destination},
-	}
+	var change := unit_change(entry.unit, entry.group)
+	change.before.cell = origin
+	change.after.cell = destination
 
 
 func to_dict() -> Dictionary:
@@ -195,6 +246,18 @@ static func _valid_phase(phase: Dictionary) -> bool:
 		return false
 	if not (phase.get("cancellations") is Array and phase.get("totals") is Dictionary):
 		return false
+	if not (phase.get("group_changes") is Dictionary):
+		return false
+	if not (phase.get("tile_changes") is Dictionary):
+		return false
+	for key in phase.tile_changes:
+		var tile = phase.tile_changes[key]
+		if not (key is String and tile is Dictionary and tile.has("before") and tile.has("after")):
+			return false
+	for group in phase.group_changes:
+		var inventory = phase.group_changes[group]
+		if not (group is String and inventory is Dictionary and inventory.get("before") is Dictionary and inventory.get("after") is Dictionary):
+			return false
 	for order in phase.cancellations:
 		if not (order is Dictionary and order.get("actor_id") is int and order.get("submission_id") is int
 				and order.get("action_key") is String and order.get("reason") is String and order.get("cause_phase") is String):
@@ -213,14 +276,33 @@ static func _valid_phase(phase: Dictionary) -> bool:
 			return false
 		if phase.name.ends_with("move") and not (action.get("path") is Array and action.get("destination") is Array):
 			return false
+	if not (phase.get("effects") is Array):
+		return false
+	for event in phase.effects:
+		if not (event is Dictionary and event.get("target_id") is int and event.get("kind") is String
+				and event.get("event") in ["apply", "activate", "tick", "expire"] and event.get("duration") is int):
+			return false
+		if event.event == "apply" and not (event.get("action_id") is int and event.action_id >= 0 and event.action_id < phase.actions.size()):
+			return false
 	for hit in phase.hits:
-		if not (hit is Dictionary and hit.get("action_id") is int and hit.action_id >= 0
-				and hit.action_id < phase.actions.size() and hit.get("source_id") is int
-				and hit.get("target_id") is int and phase.totals.has(hit.target_id) and hit.get("cell") is Array
+		if not (hit is Dictionary and hit.get("target_id") is int and phase.totals.has(hit.target_id) and hit.get("cell") is Array
 				and hit.get("amount") is int and hit.get("kind") is String):
+			return false
+		if hit.has("effect_id"):
+			if not (hit.effect_id is int and hit.effect_id >= 0 and hit.effect_id < phase.effects.size()
+					and phase.effects[hit.effect_id].target_id == hit.target_id):
+				return false
+		elif not (hit.get("action_id") is int and hit.action_id >= 0
+				and hit.action_id < phase.actions.size() and hit.get("source_id") is int):
 			return false
 	for uid in phase.unit_changes:
 		var change = phase.unit_changes[uid]
-		if not (uid is int and change is Dictionary and change.get("before") is Dictionary and change.get("after") is Dictionary):
+		if not (uid is int and change is Dictionary and change.get("before") is Dictionary and change.get("after") is Dictionary
+				and change.get("group") is String and change.get("created") is bool and change.get("removed") is bool
+				and change.after.get("health") is int and change.after.get("cell") is Array):
+			return false
+		if change.created and change.after.get("unit_id") != uid:
+			return false
+		if change.removed and change.before.get("unit_id") != uid:
 			return false
 	return true
