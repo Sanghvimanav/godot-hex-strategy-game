@@ -347,7 +347,7 @@ func apply_display_state(state: Dictionary) -> void:
 	var hex_map_for_resources = get_parent().get_node_or_null("hex_map")
 	if hex_map_for_resources and hex_map_for_resources.has_method("apply_tile_resource_state"):
 		var tile_resources = state.get("tile_resources", {})
-		if tile_resources is Dictionary and not tile_resources.is_empty():
+		if tile_resources is Dictionary:
 			hex_map_for_resources.apply_tile_resource_state(tile_resources)
 	# Refresh fog from current unit positions (per-player vision in multiplayer).
 	var hex_map_node = get_parent().get_node_or_null("hex_map")
