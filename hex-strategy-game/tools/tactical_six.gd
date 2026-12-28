@@ -14,6 +14,20 @@ const UNITS := ["marine", "scout", "excavator", "zergling", "hydralisk", "shardl
 
 
 static func opening(number: int) -> Dictionary:
+	return from_cells(CELLS[number - 1])
+
+
+static func from_cells(cells: Array) -> Dictionary:
+	var occupied := []
+	for cell in cells:
+		if not cell is Array or cell.size() != 2 or occupied.has(cell):
+			return {}
+		for axis in cell:
+			if not (axis is int or axis is float) or abs(axis) > 5 or axis != int(axis):
+				return {}
+		if cell[0] <= 0 or abs(cell[0] + cell[1]) > 5:
+			return {}
+		occupied.append(cell)
 	var state := {"hex_radius": 6, "tile_resources": {}, "groups": []}
 	for side in ["terran", "zerg"]:
 		var group := {"name": side, "resources": {}, "units": []}
@@ -23,7 +37,7 @@ static func opening(number: int) -> Dictionary:
 			var stats := TurnExecutionCore.get_unit_def(path)
 			if stats.is_empty():
 				return {}
-			var cell: Array = CELLS[number - 1][index]
+			var cell := [int(cells[index][0]), int(cells[index][1])]
 			group.units.append({
 				"unit_id": id + 1, "def_path": path,
 				"cell": cell.duplicate() if side == "terran" else [-cell[0], -cell[1]],

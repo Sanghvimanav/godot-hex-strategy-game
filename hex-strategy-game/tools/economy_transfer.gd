@@ -8,6 +8,7 @@ const Rules = preload("res://src/simulation/pure_state_command_hex_rules.gd")
 const SIDES := ["terran", "zerg"]
 const IDENTITY := {"benchmark": "decisive_full_game", "map_profile": "economy_transfer_v1", "arena_suite_version": 1}
 const COMMAND_IDENTITY := {"benchmark": "decisive_full_game", "map_profile": "economy_command_v1", "arena_suite_version": 2}
+const GENERATED := {"benchmark": "learning_tactical_command", "map_profile": "tactical_generated_v1", "arena_suite_version": 1}
 const FAMILIES := ["central", "flanks", "expansion"]
 const CAP := 60
 var definitions := []
@@ -43,7 +44,8 @@ func _save(path: String, result: Dictionary) -> bool:
 
 
 func evaluate(request: Dictionary, output_path := "") -> Dictionary:
-	var tactical: bool = request.get("map_profile") == Tactical.IDENTITY.map_profile
+	var generated: bool = request.get("map_profile") == GENERATED.map_profile
+	var tactical: bool = generated or request.get("map_profile") == Tactical.IDENTITY.map_profile
 	var command := request.has("map_profile")
 	if command:
 		if not tactical and request.map_profile != COMMAND_IDENTITY.map_profile:
@@ -56,21 +58,27 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 			"settings": Arena.search_settings(profile, "handwritten")}
 	var result := {"suite": (COMMAND_IDENTITY if command else IDENTITY).duplicate(), "roster": roster, "cap": CAP}
 	if tactical:
-		result.suite = Tactical.IDENTITY.duplicate()
+		result.suite = (GENERATED if generated else Tactical.IDENTITY).duplicate()
 	if request == {"mode": "identity"}:
 		return result
 	if request.get("mode") not in ["play", "replay", "rehearse", "recheck"]:
 		return {}
 	var replay: bool = request.mode in ["replay", "recheck"]
 	var public_fixture: bool = request.mode in ["rehearse", "recheck"]
+	var deployment: Dictionary = {}
+	if generated:
+		if not request.get("deployment") is Dictionary:
+			return {}
+		deployment = request.deployment
+		request.erase("deployment")
 	if request.size() != (3 if replay else 2) or not Dev._bounded(request.get("seed"), 2147483647):
 		return {}
 	var number := int(request.seed)
 	if tactical:
-		if number > Tactical.FAMILIES.size():
+		if not generated and number > Tactical.FAMILIES.size():
 			return {}
 		if public_fixture:
-			result.suite.map_profile = "tactical_six_fixture"
+			result.suite.map_profile = "tactical_generated_fixture" if generated else "tactical_six_fixture"
 			result.cap = 1
 	elif public_fixture:
 		if number not in [102, 104]:
@@ -79,10 +87,18 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 		result.cap = 1 if number == 102 else 3
 	if replay and (not request.get("record") is Dictionary or not request.record.get("games") is Array or request.record.games.size() != 2):
 		return {}
-	result.initial = Tactical.opening(number) if tactical else opening(number, command)
+	if generated:
+		if not deployment.get("cells") is Array or deployment.cells.size() != 3:
+			return {}
+		result.initial = Tactical.from_cells(deployment.cells)
+		result.pool = deployment.pool
+		result.family = deployment.family
+		result.geometry_sha256 = deployment.geometry_sha256
+	else:
+		result.initial = Tactical.opening(number) if tactical else opening(number, command)
+		result.family = Tactical.FAMILIES[number - 1] if tactical else FAMILIES[number % 3]
 	if result.initial.is_empty():
 		return {}
-	result.family = Tactical.FAMILIES[number - 1] if tactical else FAMILIES[number % 3]
 	result.seed = number
 	result.games = []
 	for index in 2:
@@ -200,7 +216,12 @@ func play_game(pair: Dictionary, challenger: int, saved: Dictionary) -> Dictiona
 			row[side + "_actions"] = legal
 			row[side + "_search_simulations"] = int(row.work[side].simulations)
 			choices.append(choice)
+		var simulation_start := Time.get_ticks_usec()
 		var resolved := PureStateSimulator.simulate_turn(world, orders)
+		if pair.has("geometry_sha256"):
+			row.simulation_usec = Time.get_ticks_usec() - simulation_start if saved.is_empty() else saved.history[turn-1].get("simulation_usec")
+			if not Dev._bounded(row.simulation_usec, 2147483647):
+				return {}
 		var outcome: Dictionary
 		if not commands.is_empty():
 			if resolved.next_state.get("command_hexes") != commands or resolved.capture.is_empty():
