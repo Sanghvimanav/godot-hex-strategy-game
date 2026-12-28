@@ -136,6 +136,54 @@ def _check_handwritten_plan(shards: list[tuple[Path, dict[str, Any]]], plan: Pat
         raise ValueError("incomplete diverse shard set")
 
 
+def _check_handwritten_rows(manifest, traces, rows):
+    # A labeled exploration replay may have zero rows if it never diverged.
+    # Otherwise require both seats from the first divergent state to the end.
+    games = manifest["games"]
+    if ([trace["game_id"] for trace in traces] != [game["game_id"] for game in games]
+            or manifest["games_labeled"] != sum(game["labeled"] for game in games)
+            or manifest["games_failed"] != sum(not game["valid"] for game in games)
+            or manifest["self_play_suite_version"] != 5 or manifest["self_play_diversity_version"] != 2):
+        raise ValueError("inconsistent diverse shard")
+    values = iter(rows)
+    for game, trace in zip(games, traces, strict=True):
+        if not game["labeled"]:
+            continue
+        winner = game["winner"]
+        end = game["turns_played"]
+        start = trace["source"]["training_start_turn"]
+        if (not game["valid"] or game["status"] != "terminal" or winner not in ("terran", "zerg", "")
+                or game["termination_reason"] in ("turn_limit", "turn_limit_adjudication")
+                or not 0 <= end <= game["max_turns"]
+                or (not game["policy_replay"] and start != 0)
+                or any(trace[key] != game[key] for key in ("winner", "turns_played", "status", "termination_reason"))):
+            raise ValueError("invalid labeled game")
+        source = {key: game[key] for key in (
+            "budget_profile", "rotation_steps", "variation_seed", "training_variant", "policy_replay",
+            "policy_exploration_profile", "policy_exploration_seed", "max_turns", "own_max_plans",
+            "opponent_max_plans", "turn_limit_winner",
+        )}
+        source.update(training_export=manifest["training_export"], rules_version=manifest["rules_version"],
+                      dataset_preset="diverse", self_play_suite_version=5, self_play_diversity_version=2,
+                      base_scenario_id=game["scenario_id"], max_actions_per_unit=8, training_start_turn=start)
+        count = 0 if start < 0 else 2 * (end - start + 1)
+        if trace["source"] != source or count != game["example_count"]:
+            raise ValueError("inconsistent labeled game source or example count")
+        for index in range(count):
+            row = next(values, None)
+            group, opponent = ("terran", "zerg") if index % 2 == 0 else ("zerg", "terran")
+            turn = start + index // 2
+            if (not row or row["game_id"] != game["game_id"] or row["source"] != source
+                    or row.get("scenario_id") != "training_" + game["scenario_id"]
+                    or row["schema_version"] != 1 or row["turn_index"] != turn
+                    or row["perspective_group"] != group or row["opponent_group"] != opponent
+                    or row["state"]["observer_group"] != group or row["terminal"] is not (turn == end)
+                    or row["winner"] != winner or row["outcome"] != (0 if not winner else 1 if group == winner else -1)):
+                raise ValueError("expected a value row from a labeled game in this shard")
+    if next(values, None) is not None:
+        raise ValueError("unexpected diverse training rows")
+
+
 def merge_self_play(root: Path, output: Path, *, training_plan: Path | None = None) -> dict[str, Any]:
     shards = _load_shards(root)
     shard_count = _validate_shard_set(
@@ -180,17 +228,9 @@ def merge_self_play(root: Path, output: Path, *, training_plan: Path | None = No
                         or row.get("target_kind") != "terminal_value"):
                     raise ValueError(f"expected terminal_value with matching training receipt in {directory}")
         shard_games = list(manifest.get("games", []))
+        shard_traces = _read_jsonl(directory / "traces.jsonl")
         if training_plan is not None:
-            labeled = {game["game_id"]: game for game in shard_games if game["valid"] and game["labeled"]}
-            for row in shard_examples:
-                game = labeled.get(row["game_id"])
-                source = row["source"]
-                if (not game or source.get("variation_seed") != game["variation_seed"]
-                        or source.get("base_scenario_id") != game["scenario_id"]
-                        or source.get("rules_version") != manifest["rules_version"]
-                        or source.get("dataset_preset") != "diverse"
-                        or row.get("outcome") not in (-1, 0, 1)):
-                    raise ValueError("expected a value row from a labeled game in this shard")
+            _check_handwritten_rows(manifest, shard_traces, shard_examples)
         for game in shard_games:
             game_id = str(game.get("game_id", ""))
             if not game_id:
@@ -199,7 +239,7 @@ def merge_self_play(root: Path, output: Path, *, training_plan: Path | None = No
                 raise ValueError(f"game {game_id} is in the wrong shard {shard_index}")
         games.extend(shard_games)
         examples.extend(shard_examples)
-        traces.extend(_read_jsonl(directory / "traces.jsonl"))
+        traces.extend(shard_traces)
         for faction in outcomes:
             outcomes[faction] += int(manifest.get("outcomes", {}).get(faction, 0))
 

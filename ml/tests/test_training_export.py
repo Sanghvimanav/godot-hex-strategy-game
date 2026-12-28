@@ -385,27 +385,37 @@ func _initialize():
         plan = self.root / "plan.json"
         plan.write_text(json.dumps(self.plan))
         receipt = json.loads(subprocess.check_output([
-            sys.executable, PROJECT / "tools/training_export.py", plan, "[11,12]", "",
+            sys.executable, PROJECT / "tools/training_export.py", plan, "[31,11]", "",
         ]))
         root = self.root / "shards"
         output = self.root / "merged"
-        for index, family in enumerate(("scout", "hydra")):
+        for index, (family, seed) in enumerate((("scout_kite", 31), ("hydra_crossfire", 11))):
             directory = root / str(index)
             directory.mkdir(parents=True)
-            game_id = f"game-{index}"
-            game = {"game_id": game_id, "scenario_id": family, "variation_seed": 11 + index,
-                    "valid": True, "labeled": True, "example_count": 1}
-            row = {"game_id": game_id, "target_kind": "terminal_value", "outcome": 1,
-                   "source": {"training_export": receipt, "base_scenario_id": family,
-                              "variation_seed": 11 + index, "rules_version": self.revision,
-                              "dataset_preset": "diverse"}}
-            data = json.dumps(row).encode()
+            game_id = f"{family.replace('_', '-')}-fast-s{seed}"
+            settings = dict(budget_profile="fast", rotation_steps=1, variation_seed=seed,
+                            training_variant=False, policy_replay=False, policy_exploration_profile="greedy",
+                            policy_exploration_seed=0, max_turns=8, own_max_plans=2, opponent_max_plans=2,
+                            turn_limit_winner="")
+            result = dict(game_id=game_id, winner="terran", status="terminal", turns_played=1,
+                          termination_reason="elimination")
+            game = dict(settings, **result, scenario_id=family, valid=True, labeled=True, example_count=4)
+            source = dict(settings, training_export=receipt, base_scenario_id=family,
+                          rules_version=self.revision, dataset_preset="diverse", self_play_suite_version=5,
+                          self_play_diversity_version=2, max_actions_per_unit=8, training_start_turn=0)
+            rows = [dict(game_id=game_id, source=source, target_kind="terminal_value", schema_version=1,
+                         scenario_id="training_" + family, perspective_group=group, opponent_group=opponent,
+                         turn_index=turn, terminal=bool(turn), winner="terran", state=dict(observer_group=group),
+                         outcome=1 if group == "terran" else -1)
+                    for turn in (0, 1) for group, opponent in (("terran", "zerg"), ("zerg", "terran"))]
+            data = "".join(json.dumps(row) + "\n" for row in rows).encode()
             (directory / "examples.jsonl").write_bytes(data)
-            (directory / "traces.jsonl").write_text(json.dumps({"game_id": game_id}))
+            (directory / "traces.jsonl").write_text(json.dumps(dict(result, source=source)))
             (directory / "manifest.json").write_text(json.dumps({
                 "shard_count": 2, "shard_index": index, "shard_key": "game_id",
                 "training_export": receipt, "value_sha256": hashlib.sha256(data).hexdigest(),
-                "example_count": 1, "games_requested": 1, "games_labeled": 1, "games": [game],
+                "example_count": 4, "games_requested": 1, "games_failed": 0,
+                "self_play_suite_version": 5, "self_play_diversity_version": 2, "games_labeled": 1, "games": [game],
                 "preset_jobs_considered": 2, "rules_version": self.revision, "preset": "diverse",
             }))
         merged = merge_self_play(root, output, training_plan=plan)
@@ -415,11 +425,11 @@ func _initialize():
         data_path = output / "examples.jsonl"
         held_out = self.root / "validation.jsonl"
         key = "source.base_scenario_id"
-        self.assertEqual(export_validation_examples(data_path, held_out, 0.25, key, 0), 1)
+        self.assertEqual(export_validation_examples(data_path, held_out, 0.25, key, 0), 2)
         train, validation = split_examples_by_group(load_jsonl_examples(data_path), 0.25, 0, key)
-        self.assertEqual(load_jsonl_examples(held_out), validation)
-        self.assertEqual(train[0]["source"]["base_scenario_id"], "scout")
-        self.assertEqual(validation[0]["source"]["base_scenario_id"], "hydra")
+        self.assertEqual(load_jsonl_examples(held_out), [row for row in validation if not row["terminal"]])
+        self.assertEqual(train[0]["source"]["base_scenario_id"], "scout_kite")
+        self.assertEqual(validation[0]["source"]["base_scenario_id"], "hydra_crossfire")
 
         # All shard receipts still match each other, but the approved bytes changed.
         plan.write_text(json.dumps(self.plan, indent=2))
@@ -434,10 +444,16 @@ func _initialize():
 
         # Rehash a row that claims a different family from its game.
         manifest["training_export"] = receipt
-        row["source"]["base_scenario_id"] = "counterfeit"
-        data = json.dumps(row).encode()
-        (directory / "examples.jsonl").write_bytes(data)
-        manifest["value_sha256"] = hashlib.sha256(data).hexdigest()
-        (directory / "manifest.json").write_text(json.dumps(manifest))
-        with self.assertRaisesRegex(ValueError, "labeled game"):
-            merge_self_play(root, output, training_plan=plan)
+        for key, value in (("base_scenario_id", "counterfeit"), ("scenario_id", "arena_mixed_force_s1701"),
+                           ("policy_exploration_profile", "arena_hard_negative"), ("opponent_group", "terran"),
+                           ("outcome", -1), ("winner", "zerg"), ("self_play_suite_version", -1)):
+            with self.subTest(key=key):
+                edited = [json.loads(line) for line in data.splitlines()]
+                row = edited[0]
+                (row["source"] if key in source else row)[key] = value
+                payload = "".join(json.dumps(row) + "\n" for row in edited).encode()
+                (directory / "examples.jsonl").write_bytes(payload)
+                manifest["value_sha256"] = hashlib.sha256(payload).hexdigest()
+                (directory / "manifest.json").write_text(json.dumps(manifest))
+                with self.assertRaisesRegex(ValueError, "labeled game"):
+                    merge_self_play(root, output, training_plan=plan)
