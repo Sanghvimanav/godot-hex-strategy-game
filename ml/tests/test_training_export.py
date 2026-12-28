@@ -129,14 +129,19 @@ class TrainingExportTests(unittest.TestCase):
                     for group, opponent in (("terran", "zerg"), ("zerg", "terran")):
                         source = dict(training_export=receipt, base_scenario_id=family,
                                       scenario_seed=seed, neural_group=seat, arena_preset="smoke",
-                                      data_policy="neural_vs_handwritten")
+                                      data_policy="neural_vs_handwritten", arena_suite_version=4,
+                                      arena_profile="balanced", rotation_steps=index, variation_seed=100 + index,
+                                      variation_passes=1, max_turns=(10, 17)[index],
+                                      handwritten_group="zerg" if seat == "terran" else "terran",
+                                      perspective_policy="neural" if group == seat else "handwritten",
+                                      opponent_policy="neural" if opponent == seat else "handwritten")
                         if turn:
                             source["previous_orders"] = {
                                 "terran": ("a" if seat == "terran" else "b") * 64, "zerg": "c" * 64,
                             }
                         rows.append(dict(
                             schema_version=1, game_id=game, source=source, target_kind="terminal_value",
-                            perspective_group=group, opponent_group=opponent, turn_index=turn,
+                            scenario_id=f"arena_{family}_s{seed}", perspective_group=group, opponent_group=opponent, turn_index=turn,
                             terminal=bool(turn), winner=seat, outcome=1 if seat == group else -1,
                             state=dict(observer_group=group, groups=[], hex_radius=3 + int(turn and seat == "terran")),
                         ))
@@ -145,6 +150,7 @@ class TrainingExportTests(unittest.TestCase):
             (folder / "manifest.json").write_text(json.dumps(dict(
                 training_export=receipt, value_sha256=hashlib.sha256(data).hexdigest(),
                 shard_count=2, shard_index=index, preset="smoke", data_policy="neural_vs_handwritten",
+                manifest_schema_version=1, games_unlabeled=0, games_requested=2, example_count=len(rows),
                 games=games, games_failed=0, games_labeled=2, seed_base=800000, profile="balanced",
             )))
 
@@ -211,6 +217,60 @@ class TrainingExportTests(unittest.TestCase):
         path.write_bytes(original)
         with self.assertRaisesRegex(ValueError, "digest"):
             merge(output=self.merged, **self.inputs)
+
+    def test_neural_rows_must_match_the_opening_and_seat_after_rehash(self):
+        from ml.neural_supervision import merge
+        self.neural_shards()
+        merge(output=self.merged, **self.inputs)
+        directory = self.inputs["shards"] / "1"
+        path = directory / "examples.jsonl"
+        original = path.read_bytes()
+        manifest = directory / "manifest.json"
+        meta = json.loads(manifest.read_text())
+        for key, value in (("scenario_id", "arena_mixed_force_s1701"), ("arena_profile", "wrong"),
+                           ("arena_suite_version", -1), ("handwritten_group", "terran"),
+                           ("perspective_policy", "arena_hard_negative"), ("opponent_policy", "neural"),
+                           ("rotation_steps", 4), ("variation_seed", 123), ("max_turns", 10)):
+            with self.subTest(key=key):
+                rows = [json.loads(line) for line in original.splitlines()]
+                row = rows[2]
+                (row if key == "scenario_id" else row["source"])[key] = value
+                path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                meta["value_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+                manifest.write_text(json.dumps(meta))
+                with self.assertRaisesRegex(ValueError, "neural training source"):
+                    merge(output=self.root / "invalid", **self.inputs)
+                with self.assertRaisesRegex(ValueError, "neural training source"):
+                    self.ranked_preflight()
+
+    def test_neural_openings_match_godot_for_every_seed_residue(self):
+        from ml.neural_supervision import _opening, SEED_STRIDE
+        if not os.getenv("GODOT"):
+            self.skipTest("set GODOT after project import")
+        script = self.root / "openings.gd"
+        script.write_text("""extends SceneTree
+
+func _initialize():
+    var Arena = load("res://src/simulation/pure_state_arena_suite.gd")
+    var openings := []
+    for base in range(800000, 800008):
+        for job in Arena.get_preset("smoke", base):
+            openings.append({
+                "scenario_seed": job.scenario_seed, "base_scenario_id": job.base_scenario_id,
+                "max_turns": job.max_turns, "arena_suite_version": Arena.SUITE_VERSION,
+                "variation_passes": job.variation_passes,
+            })
+    print("OPENINGS=", JSON.stringify(openings))
+    quit()
+""")
+        result = subprocess.run([os.environ["GODOT"], "--headless", "--path", PROJECT,
+                                 "--log-file", self.root / "log", "--script", script],
+                                capture_output=True, text=True, timeout=60, check=True)
+        actual = next(line for line in result.stdout.splitlines() if line.startswith("OPENINGS="))
+        self.assertEqual(json.loads(actual.removeprefix("OPENINGS=")), [
+            _opening(seed) for base in range(800000, 800008)
+            for seed in (base, base + SEED_STRIDE) for seat in range(2)
+        ])
 
     def test_pairs_need_shared_parent_observations(self):
         from ml.neural_supervision import merge

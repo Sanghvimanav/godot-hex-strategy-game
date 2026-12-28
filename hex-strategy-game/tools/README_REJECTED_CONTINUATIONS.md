@@ -94,7 +94,7 @@ Dense sibling capture attacks both problems:
 
 ## Training
 
-Train the two-objective model with:
+**Historical command, disabled.** The trainer rejects these continuation files. Only the [private neural workflow](../../docs/ai/neural-policy-followup.md) supplies verified training shards.
 
 ```bash
 python -m ml.value_model.train_ranked \

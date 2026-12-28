@@ -51,10 +51,20 @@ def _jsonl(rows):
 # PureStateArenaSuite v4 chooses families by seed modulo this exact order.
 FAMILIES = ("mixed_force", "hydra_crossfire", "medic_hold", "scout_kite",
             "worker_screen", "baneling_flank", "attrition", "fester_siege")
+TURN_LIMITS = (10, 11, 11, 12, 12, 10, 13, 17)
+SEED_STRIDE = 7919
+
+
+def _opening(seed):
+    index = seed % len(FAMILIES)
+    return dict(scenario_seed=seed, base_scenario_id=FAMILIES[index], max_turns=TURN_LIMITS[index],
+                arena_suite_version=4, variation_passes=1)
 
 
 def _read_game(rows, receipt, seed, seat, game):
-    family = FAMILIES[seed % len(FAMILIES)]
+    opening = _opening(seed)
+    family = opening["base_scenario_id"]
+    handwritten = "zerg" if seat == "terran" else "terran"
     game_id = f"{family}-s{seed}-challenger-{seat}"
     turns = []
     winner = None
@@ -65,9 +75,22 @@ def _read_game(rows, receipt, seed, seat, game):
             if row is None:
                 raise ValueError("missing mirrored training rows")
             source = row["source"]
-            if (source["training_export"] != receipt or source["data_policy"] != POLICY
-                    or source["scenario_seed"] != seed or source["arena_preset"] != "smoke"
-                    or source["base_scenario_id"] != family or source["neural_group"] != seat
+            if not turns and not views:
+                rotation, variation = source.get("rotation_steps"), source.get("variation_seed")
+                if (type(rotation) is not int or rotation not in range(6)
+                        or type(variation) is not int or variation not in range(2**32)):
+                    raise ValueError("invalid neural opening")
+            expected = dict(
+                opening, training_export=receipt, rotation_steps=rotation, variation_seed=variation,
+                data_policy=POLICY, arena_preset="smoke", arena_profile="balanced",
+                neural_group=seat, handwritten_group=handwritten,
+                perspective_policy="neural" if group == seat else "handwritten",
+                opponent_policy="neural" if opponent == seat else "handwritten",
+            )
+            if turns:
+                expected["previous_orders"] = source.get("previous_orders")
+            if (source != expected or row.get("scenario_id") != f"arena_{family}_s{seed}"
+                    or len(turns) > opening["max_turns"]
                     or row["schema_version"] != 1 or row["target_kind"] != "terminal_value"
                     or row["game_id"] != game_id or row["turn_index"] != len(turns)
                     or row["perspective_group"] != group or row["opponent_group"] != opponent
@@ -97,7 +120,7 @@ def _read_game(rows, receipt, seed, seat, game):
 
 
 def _build(shards, training_plan, checkpoint, seed_base):
-    seeds = (seed_base, seed_base + 7919)
+    seeds = (seed_base, seed_base + SEED_STRIDE)
     result = subprocess.run(
         [sys.executable, EXPORT, training_plan, json.dumps(seeds), checkpoint],
         capture_output=True,
@@ -114,7 +137,9 @@ def _build(shards, training_plan, checkpoint, seed_base):
     for path in files:
         manifest = json.loads(path.read_bytes())
         index = manifest["shard_index"]
-        if (manifest["shard_count"] != len(files) or index not in range(len(files)) or index in indexed
+        if (manifest["manifest_schema_version"] != 1 or manifest["games_unlabeled"] != 0
+                or manifest["games_requested"] != 4 // len(files)
+                or manifest["shard_count"] != len(files) or index not in range(len(files)) or index in indexed
                 or manifest["seed_base"] != seed_base or manifest["preset"] != "smoke"
                 or manifest["profile"] != "balanced" or manifest["data_policy"] != POLICY
                 or manifest["training_export"] != receipt or manifest["games_failed"] != 0
@@ -123,6 +148,8 @@ def _build(shards, training_plan, checkpoint, seed_base):
         data = (path.parent / "examples.jsonl").read_bytes()
         if hashlib.sha256(data).hexdigest() != manifest["value_sha256"]:
             raise ValueError("training value digest mismatch")
+        if len(data.splitlines()) != manifest["example_count"]:
+            raise ValueError("training example count mismatch")
         indexed[index] = (data, manifest["games"])
 
     for index in range(len(files)):
@@ -134,6 +161,9 @@ def _build(shards, training_plan, checkpoint, seed_base):
         rows = iter(batch)
         for seed in seeds[index::len(files)]:
             left, right = (_read_game(rows, receipt, seed, seat, next(games)) for seat in SEATS)
+            for key in ("rotation_steps", "variation_seed"):
+                if left[0]["terran"]["source"][key] != right[0]["terran"]["source"][key]:
+                    raise ValueError("mirrored opening mismatch")
             pair = _pair(left, right)
             if pair:
                 pairs.append(pair)
