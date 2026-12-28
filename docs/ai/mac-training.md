@@ -37,12 +37,37 @@ verifies receipts and applies the hosted diverse quality thresholds.
 Validation export and CPU training share a 25% base-scenario family holdout
 with seed 0. The handwritten evaluator scores its nonterminal rows.
 
+## Check a ranked diagnostic
+
+Use a separate private directory with the same permissions and checkout
+requirements. Prepare a [neural plan](training-export.md#prepare-a-plan)
+as `plan.json` with the full generator ancestry and a new self-play
+source. Supply the approved generator as `checkpoint.pt` and a decimal
+integer from 1 through 2147475728 in `seed-base`. All three files must be
+owner-only mode 0600 with no links. Reserve both the seed and the seed
+plus 7919 in that source. Keep all evaluation starts separate.
+
+```sh
+scripts/ai train-local ranked "$PRIVATE" --attempt ranked01 --seconds 3600 --epochs 30
+```
+
+The dry run checks the checkpoint digest, ancestry and both registered
+openings together through the Godot exporter. An approved attempt runs
+four Balanced smoke games in two sequential shards, one per opening with
+both neural seats. Merge and trainer preflight reconstruct openings in
+Godot and verify [sibling pairs](neural-policy-followup.md#verify-the-ranked-inputs)
+from the original shards. The 50% family split requires one usable pair
+in each half. If either is missing, stop and keep the incomplete attempt.
+Never add Arena examples. The CPU trainer starts fresh. The assessment
+records the checkpoint as generator ancestry.
+
 ## Authorize one attempt and recover
 
 Obtain separate owner approval for this exact training attempt and digest.
 After approval only, repeat the identical command with
 `--approve-training "$APPROVED_DIGEST"`. The digest binds the private path,
-attempt name, plan bytes, revision, stages and limits. It records operator
+attempt name, all input bytes, revision, stages and limits. The command
+uses read-only copies of those inputs for every stage. It records operator
 confirmation and cannot independently authenticate the owner.
 Allow 1–3600 seconds for the whole command and 1–60 epochs.
 Only one measured invocation can run per Mac user. Connect AC power on

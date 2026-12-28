@@ -24,7 +24,7 @@ PROJECT = ROOT / "hex-strategy-game"
 
 def arguments(argv):
     parser = argparse.ArgumentParser(prog="scripts/ai train-local", allow_abbrev=False)
-    parser.add_argument("kind", choices=["value"])
+    parser.add_argument("kind", choices=["value", "ranked"])
     parser.add_argument("private", type=Path)
     parser.add_argument("--attempt", required=True)
     parser.add_argument("--seconds", type=int, default=3600)
@@ -39,6 +39,7 @@ def verify_private(path, directory=False):
             or not (stat.S_ISDIR(info.st_mode) if directory else
                     stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size)):
         raise ValueError
+    return info
 
 
 def require_ac(timeout):
@@ -96,15 +97,42 @@ class Attempt:
                     child.wait()
 
 
+def validate_export(job, export, games):
+    work = job.work
+    preflight = work / "preflight.log"
+    job.run([*export, "--dry-run"], preflight)
+    reports = [json.loads(line) for line in preflight.read_text().splitlines() if line.startswith("{")]
+    if len(reports) != 1 or reports[0].get("dry_run") is not True or reports[0].get("games") != games:
+        raise ValueError
+
+
+def ranked_stages(job, plan, seed, epochs):
+    work = job.work
+    inputs = [f"--training-plan={plan}", f"--checkpoint={work / 'checkpoint.pt'}", f"--seed-base={seed}"]
+    export = [*job.engine, "res://tools/neural_policy_dataset.tscn", "--", "--preset=smoke",
+              "--profile=balanced", "--shard-count=2", *inputs]
+    validate_export(job, export, 4)
+    if not job.measured:
+        return
+    shards = work / "shards"
+    for index in range(2):
+        job.run([*export, f"--shard-index={index}", f"--out={shards / str(index)}"])
+    inputs.append(f"--shards={shards}")
+    merged = work / "merged"
+    job.run([sys.executable, "-m", "ml.neural_supervision", *inputs, "--output", merged])
+    trainer = [sys.executable, "-m", "ml.value_model.train_ranked", *inputs,
+               "--data", merged / "examples.jsonl", "--ranking-data", merged / "ranking_pairs.jsonl",
+               "--split-key", "source.base_scenario_id", "--validation-fraction", "0.5",
+               "--device", "cpu", "--epochs", str(epochs), "--output", work / "ranked.pt"]
+    job.run([*trainer, "--preflight-only"])
+    job.run(trainer, work / "metrics.json")
+
+
 def value_stages(job, plan, revision, epochs):
     work = job.work
     export = [*job.engine, "res://tools/self_play_dataset.tscn", "--", "--preset=diverse",
               f"--training-plan={plan}", f"--rules-version={revision}", "--max-games=46"]
-    preflight = work / "preflight.log"
-    job.run([*export, "--dry-run"], preflight)
-    reports = [json.loads(line) for line in preflight.read_text().splitlines() if line.startswith("{")]
-    if len(reports) != 1 or reports[0].get("dry_run") is not True or reports[0].get("games") != 46:
-        raise ValueError
+    validate_export(job, export, 46)
     if not job.measured:
         return
     shards = work / "shards"
@@ -153,11 +181,28 @@ def execute(args):
     private = args.private.resolve()
     if any((parent / ".git").exists() for parent in (private, *private.parents)):
         raise ValueError
-    plan = private / "plan.json"
-    verify_private(plan)
-    raw = plan.read_bytes()
+    ranked = args.kind == "ranked"
+    inputs = {}
+    for name in (("plan.json", "checkpoint.pt", "seed-base") if ranked else ("plan.json",)):
+        path = private / name
+        verified = verify_private(path)
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not os.path.samestat(info, verified):
+                raise ValueError
+            inputs[name] = stream.read()
+    raw = inputs["plan.json"]
     parsed = json.loads(raw)
-    if parsed["source_id"] != "diverse-variations" or parsed["record"]["frozen_conditions"]["execution"]["worker_count"] != 1:
+    if parsed["record"]["frozen_conditions"]["execution"]["worker_count"] != 1:
+        raise ValueError
+
+    if ranked:
+        if not re.fullmatch(rb"[1-9][0-9]{0,9}\n?", inputs["seed-base"]):
+            raise ValueError
+        seed = int(inputs["seed-base"])
+        if seed > 2147475728:
+            raise ValueError
+    elif parsed["source_id"] != "diverse-variations":
         raise ValueError
 
     def git(*command):
@@ -179,8 +224,25 @@ def execute(args):
     report = {"kind": args.kind, "games": 46, "seconds": args.seconds, "epochs": args.epochs,
               "workers": 1, "incremental_usd": 0,
               "stages": ["preflight", "generate", "verify", "holdout", "baseline", "train", "assess"]}
+    if ranked:
+        report.update(games=4, stages=["preflight", "generate", "verify", "verify-pairs", "train", "assess"])
+
+    def stages(job):
+        for name, data in inputs.items():
+            with (job.work / name).open("xb") as stream:
+                stream.write(data)
+                os.fchmod(stream.fileno(), 0o400)
+        staged = job.work / "plan.json"
+        if ranked:
+            ranked_stages(job, staged, seed, args.epochs)
+        else:
+            value_stages(job, staged, revision, args.epochs)
+
     binding = dict(report, attempt=args.attempt, private=str(private), revision=revision,
                    plan_sha256=hashlib.sha256(raw).hexdigest())
+    if ranked:
+        binding.update(checkpoint_sha256=hashlib.sha256(inputs["checkpoint.pt"]).hexdigest(),
+                       seed_sha256=hashlib.sha256(inputs["seed-base"]).hexdigest())
     digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
     if args.approve_training is not None and args.approve_training != digest:
         raise ValueError
@@ -194,7 +256,7 @@ def execute(args):
     if args.approve_training is None:
         with tempfile.TemporaryDirectory(dir=private) as tmp:
             job = Attempt(Path(tmp), engine, deadline, False)
-            value_stages(job, plan, revision, args.epochs)
+            stages(job)
         return dict(report, dry_run=True, approval_digest=digest)
 
     # A per-user lock spans independent checkouts and private directories.
@@ -210,9 +272,7 @@ def execute(args):
         record_status(work, "incomplete", started)
         try:
             persist(work / "approval.json", dict(binding, approval_digest=digest))
-            staged = work / "plan.json"
-            staged.write_bytes(raw)
-            value_stages(job, staged, revision, args.epochs)
+            stages(job)
             summary = assessment(work, args.kind, args.epochs)
             if summary["plan_sha256"] != binding["plan_sha256"] or summary["code_revision"] != "git:" + revision:
                 raise ValueError

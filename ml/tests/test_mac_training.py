@@ -22,7 +22,8 @@ class MacTrainingTests(unittest.TestCase):
         self.plan = self.private / "plan.json"
         self.run_dir = self.private / "trial"
         for relative in ("scripts/ai", "hex-strategy-game/tools/ai_cli.py", "ml/private_assessment.py",
-                         "ml/mac_training.py"):
+                         "ml/mac_training.py", "ml/neural_supervision.py", "hex-strategy-game/tools/training_export.py",
+                         "hex-strategy-game/tools/experiment_records.py", "hex-strategy-game/tools/known_datasets.json"):
             target = self.repo / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(REPO_ROOT / relative, target)
@@ -33,6 +34,33 @@ class MacTrainingTests(unittest.TestCase):
 import sys
 if '--version' in sys.argv:
     print("4.6.0")
+elif 'res://tools/neural_policy_dataset.tscn' in sys.argv:
+    import subprocess, json
+    args = dict(arg.split('=', 1) for arg in sys.argv if '=' in arg)
+    assert args['--preset'] == 'smoke' and args['--profile'] == 'balanced' and args['--shard-count'] == '2'
+    seed = int(args['--seed-base'])
+    subprocess.run([sys.executable, 'hex-strategy-game/tools/training_export.py', args['--training-plan'],
+                    json.dumps([seed, seed + 7919]), args['--checkpoint']], check=True, capture_output=True)
+    if '--dry-run' in sys.argv:
+        assert '--shard-index' not in args
+        import os
+        from pathlib import Path
+        if os.environ.get("SIMULATE") == "replace":
+            Path(args["--checkpoint"]).write_bytes(b"other")
+        print('{"dry_run":true,"games":4}')
+    else:
+        import shutil
+        from pathlib import Path
+        shutil.copytree(Path(__file__).parent / "shards" / args['--shard-index'], args['--out'])
+elif 'res://tools/neural_training_openings.gd' in sys.argv:
+    import json
+    assert sys.argv[-1] == '800000'
+    print('OPENINGS=' + json.dumps([
+        dict(scenario_seed=800000, base_scenario_id="mixed_force", max_turns=10,
+             arena_suite_version=4, rotation_steps=3, variation_seed=3491763856, variation_passes=1),
+        dict(scenario_seed=807919, base_scenario_id="fester_siege", max_turns=17,
+             arena_suite_version=4, rotation_steps=2, variation_seed=1858592555, variation_passes=1),
+    ]))
 elif '--dry-run' in sys.argv and '--preset=diverse' in sys.argv:
     print("PRIVATE DATA")
     print('{"dry_run":true,"games":46}')
@@ -110,6 +138,31 @@ print(json.dumps(dict(validation_examples=6, eval_mse=.75, validation_conflictin
                       eval_nonterminal_examples=4, neural_eval_sign_accuracy_nonterminal=.25,
                       handwritten_eval_sign_accuracy_nonterminal=.5)))
 """)
+        (modules / "train_ranked.py").write_text("""
+import argparse, json, sys, os
+from pathlib import Path
+from ml import neural_supervision
+parser = argparse.ArgumentParser()
+neural_supervision.add_inputs(parser)
+for option in ("data", "ranking-data", "output", "epochs", "split-key", "validation-fraction", "device"):
+    parser.add_argument("--" + option, required=True)
+parser.add_argument("--preflight-only", action="store_true")
+args = parser.parse_args()
+assert args.device == "cpu" and args.validation_fraction == "0.5" and args.split_key == "source.base_scenario_id"
+pairs = Path(args.ranking_data)
+if os.environ.get("SIMULATE") == "tamper":
+    pairs.write_bytes(pairs.read_bytes().replace(b"mixed_force", b"forged"))
+_, verified = neural_supervision.verified_inputs(args)
+assert len({p['source']['base_scenario_id'] for p in verified}) == 2
+marker = pairs.parent / "verified"
+if args.preflight_only:
+    marker.touch()
+else:
+    assert marker.exists()
+    Path(args.output).write_text("PRIVATE DATA")
+    print(json.dumps(dict(validation_examples=8, eval_mse=.5, validation_conflicting_input_groups=0,
+                          validation_ranking_pairs=1, eval_ranking_accuracy=1., eval_ranking_loss=.25)))
+""")
         self.engine.chmod(0o700)
         for args in (["init", "-q"], ["add", "."],
                      ["-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "fixture"]):
@@ -130,8 +183,8 @@ print(json.dumps(dict(validation_examples=6, eval_mse=.75, validation_conflictin
         }))
         self.plan.chmod(0o600)
 
-    def command(self, *args, simulate=""):
-        result = subprocess.run(["scripts/ai", "train-local", "value", self.private, "--attempt", "trial", *args],
+    def command(self, *args, simulate="", kind="value"):
+        result = subprocess.run(["scripts/ai", "train-local", kind, self.private, "--attempt", "trial", *args],
                                 cwd=self.repo, capture_output=True, text=True, timeout=15,
                                 env=dict(os.environ, PYTHON=sys.executable, GODOT=str(self.engine), SIMULATE=simulate))
         self.assertNotIn("PRIVATE DATA", result.stdout + result.stderr)
@@ -199,3 +252,89 @@ print(json.dumps(dict(validation_examples=6, eval_mse=.75, validation_conflictin
     def test_whole_attempt_timeout_stops_the_process_group(self):
         status = self.interrupted("hang", "2")
         self.assertLess(status["elapsed_seconds"], 4)
+
+    def ranked_inputs(self):
+        from ml.tests.test_training_export import TrainingExportTests
+        fixture = TrainingExportTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.plan["record"]["frozen_conditions"].update({
+            key: value for key, value in json.loads(self.plan.read_bytes())["record"]["frozen_conditions"].items()
+            if key in ("code_revision", "rules_version", "execution")
+        })
+        self.plan.write_text(json.dumps(fixture.plan))
+        self.checkpoint = self.private / "checkpoint.pt"
+        self.checkpoint.write_bytes(fixture.checkpoint.read_bytes())
+        self.seed = self.private / "seed-base"
+        self.seed.write_text("800000\n")
+        for path in (self.checkpoint, self.seed):
+            path.chmod(0o600)
+        return fixture.plan
+
+    def test_ranked_dry_run_binds_both_openings_and_ancestry(self):
+        plan = self.ranked_inputs()
+        result = self.command(kind="ranked")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertTrue(report["dry_run"])
+        self.assertEqual(report["games"], 4)
+        self.checkpoint.write_bytes(b"wrong")
+        self.assertNotEqual(self.command(kind="ranked").returncode, 0)
+        self.checkpoint.write_bytes(b"fixture")
+        plan["ancestry"][0]["parent"] = "a" * 64
+        self.plan.write_text(json.dumps(plan))
+        self.assertNotEqual(self.command(kind="ranked").returncode, 0)
+        plan["ancestry"][0]["parent"] = None
+        plan["registry"]["datasets"][0]["seeds"] = [807919]
+        self.plan.write_text(json.dumps(plan))
+        self.assertNotEqual(self.command(kind="ranked").returncode, 0)
+        self.assertFalse(self.run_dir.exists())
+
+    def run_ranked(self, simulate=""):
+        from ml.tests.test_training_export import TrainingExportTests
+        self.ranked_inputs()
+        receipt = subprocess.check_output([
+            sys.executable, "hex-strategy-game/tools/training_export.py", self.plan,
+            "[800000,807919]", self.checkpoint,
+        ], cwd=self.repo, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        TrainingExportTests.write_neural_shards(self.engine.parent / "shards", json.loads(receipt))
+        approval = json.loads(self.command(kind="ranked").stdout)["approval_digest"]
+        return self.command("--approve-training", approval, kind="ranked", simulate=simulate)
+
+    def test_ranked_assessment_records_generator_and_verified_pairs(self):
+        result = self.run_ranked()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for path in (self.plan, self.checkpoint, self.seed):
+            staged = self.run_dir / path.name
+            self.assertEqual(staged.stat().st_mode & 0o777, 0o400)
+            self.assertEqual(staged.read_bytes(), path.read_bytes())
+        assessment = json.loads((self.run_dir / "assessment.json").read_bytes())
+        self.assertEqual(assessment["metrics"]["validation_ranking_pairs"], 1)
+        self.assertEqual(assessment["generator_ancestry"], [json.loads(self.plan.read_bytes())["ancestry"][0]["sha256"]])
+        self.assertIsNone(assessment["training_parent_sha256"])
+
+    def test_ranked_rechecks_pairs_from_original_shards(self):
+        result = self.run_ranked("tamper")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ranking provenance differs", (self.run_dir / "run.log").read_text())
+        self.assertFalse((self.run_dir / "ranked.pt").exists())
+        self.assertFalse((self.run_dir / "assessment.json").exists())
+
+    def test_ranked_approval_freezes_private_files(self):
+        self.ranked_inputs()
+        approval = json.loads(self.command(kind="ranked").stdout)["approval_digest"]
+        for path in (self.seed, self.checkpoint):
+            original = path.read_bytes()
+            path.write_bytes(original.rstrip() if path == self.seed else b"other")
+            self.assertNotEqual(self.command("--approve-training", approval, kind="ranked").returncode, 0)
+            self.assertFalse(self.run_dir.exists())
+            path.write_bytes(original)
+            target = path.with_suffix(".linked")
+            path.rename(target)
+            path.symlink_to(target)
+            self.assertNotEqual(self.command(kind="ranked").returncode, 0)
+            path.unlink()
+            target.rename(path)
+        result = self.command("--approve-training", approval, kind="ranked", simulate="replace")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.run_dir / "shards").exists())
