@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -114,7 +116,76 @@ def _assert_unique(values: Iterable[str], label: str) -> None:
         raise ValueError(f"duplicate {label}: {sorted(duplicates)}")
 
 
-def merge_self_play(root: Path, output: Path) -> dict[str, Any]:
+def _check_handwritten_plan(shards: list[tuple[Path, dict[str, Any]]], plan: Path) -> None:
+    # Re-run the exporter preflight on the actual starts, independently of
+    # receipts supplied by the shards. This also binds the exact plan bytes.
+    seeds = [game["variation_seed"] for _, shard in shards for game in shard["games"]]
+    preflight = Path(__file__).resolve().parents[2] / "hex-strategy-game/tools/training_export.py"
+    result = subprocess.run(
+        [sys.executable, preflight, plan, json.dumps(seeds), ""], capture_output=True, check=False,
+    )
+    if result.returncode:
+        raise ValueError("handwritten training plan or starts refused")
+    receipt = json.loads(result.stdout)
+    first = shards[0][1]
+    if (receipt["source_id"] != "diverse-variations" or first.get("preset") != "diverse"
+            or first.get("rules_version") != receipt["rules_version"]
+            or first.get("training_export") != receipt):
+        raise ValueError("expected the approved diverse training receipt")
+    if len(seeds) != first.get("preset_jobs_considered"):
+        raise ValueError("incomplete diverse shard set")
+
+
+def _check_handwritten_rows(manifest, traces, rows):
+    # A labeled exploration replay may have zero rows if it never diverged.
+    # Otherwise require both seats from the first divergent state to the end.
+    games = manifest["games"]
+    if ([trace["game_id"] for trace in traces] != [game["game_id"] for game in games]
+            or manifest["games_labeled"] != sum(game["labeled"] for game in games)
+            or manifest["games_failed"] != sum(not game["valid"] for game in games)
+            or manifest["self_play_suite_version"] != 5 or manifest["self_play_diversity_version"] != 2):
+        raise ValueError("inconsistent diverse shard")
+    values = iter(rows)
+    for game, trace in zip(games, traces, strict=True):
+        if not game["labeled"]:
+            continue
+        winner = game["winner"]
+        end = game["turns_played"]
+        start = trace["source"]["training_start_turn"]
+        if (not game["valid"] or game["status"] != "terminal" or winner not in ("terran", "zerg", "")
+                or game["termination_reason"] in ("turn_limit", "turn_limit_adjudication")
+                or not 0 <= end <= game["max_turns"]
+                or type(start) is not int or not -1 <= start <= end
+                or (not game["policy_replay"] and start != 0)
+                or any(trace[key] != game[key] for key in ("winner", "turns_played", "status", "termination_reason"))):
+            raise ValueError("invalid labeled game")
+        source = {key: game[key] for key in (
+            "budget_profile", "rotation_steps", "variation_seed", "training_variant", "policy_replay",
+            "policy_exploration_profile", "policy_exploration_seed", "max_turns", "own_max_plans",
+            "opponent_max_plans", "turn_limit_winner",
+        )}
+        source.update(training_export=manifest["training_export"], rules_version=manifest["rules_version"],
+                      dataset_preset="diverse", self_play_suite_version=5, self_play_diversity_version=2,
+                      base_scenario_id=game["scenario_id"], max_actions_per_unit=8, training_start_turn=start)
+        count = 0 if start == -1 else 2 * (end - start + 1)
+        if trace["source"] != source or count != game["example_count"]:
+            raise ValueError("inconsistent labeled game source or example count")
+        for index in range(count):
+            row = next(values, None)
+            group, opponent = ("terran", "zerg") if index % 2 == 0 else ("zerg", "terran")
+            turn = start + index // 2
+            if (not row or row["game_id"] != game["game_id"] or row["source"] != source
+                    or row.get("scenario_id") != "training_" + game["scenario_id"]
+                    or row["schema_version"] != 1 or row["turn_index"] != turn
+                    or row["perspective_group"] != group or row["opponent_group"] != opponent
+                    or row["state"]["observer_group"] != group or row["terminal"] is not (turn == end)
+                    or row["winner"] != winner or row["outcome"] != (0 if not winner else 1 if group == winner else -1)):
+                raise ValueError("expected a value row from a labeled game in this shard")
+    if next(values, None) is not None:
+        raise ValueError("unexpected diverse training rows")
+
+
+def merge_self_play(root: Path, output: Path, *, training_plan: Path | None = None) -> dict[str, Any]:
     shards = _load_shards(root)
     shard_count = _validate_shard_set(
         shards,
@@ -132,6 +203,9 @@ def merge_self_play(root: Path, output: Path) -> dict[str, Any]:
             "preset_jobs_considered",
         ),
     )
+
+    if training_plan is not None:
+        _check_handwritten_plan(shards, training_plan)
 
     examples: list[dict[str, Any]] = []
     traces: list[dict[str, Any]] = []
@@ -155,6 +229,9 @@ def merge_self_play(root: Path, output: Path) -> dict[str, Any]:
                         or row.get("target_kind") != "terminal_value"):
                     raise ValueError(f"expected terminal_value with matching training receipt in {directory}")
         shard_games = list(manifest.get("games", []))
+        shard_traces = _read_jsonl(directory / "traces.jsonl")
+        if training_plan is not None:
+            _check_handwritten_rows(manifest, shard_traces, shard_examples)
         for game in shard_games:
             game_id = str(game.get("game_id", ""))
             if not game_id:
@@ -163,7 +240,7 @@ def merge_self_play(root: Path, output: Path) -> dict[str, Any]:
                 raise ValueError(f"game {game_id} is in the wrong shard {shard_index}")
         games.extend(shard_games)
         examples.extend(shard_examples)
-        traces.extend(_read_jsonl(directory / "traces.jsonl"))
+        traces.extend(shard_traces)
         for faction in outcomes:
             outcomes[faction] += int(manifest.get("outcomes", {}).get(faction, 0))
 
@@ -302,9 +379,10 @@ def main() -> None:
     parser.add_argument("--counterfactual-root", type=Path, required=True)
     parser.add_argument("--self-play-output", type=Path, required=True)
     parser.add_argument("--counterfactual-output", type=Path, required=True)
+    parser.add_argument("--training-plan", type=Path, help="require a guarded handwritten merge")
     args = parser.parse_args()
 
-    self_play = merge_self_play(args.self_play_root, args.self_play_output)
+    self_play = merge_self_play(args.self_play_root, args.self_play_output, training_plan=args.training_plan)
     counterfactual = merge_counterfactual(args.counterfactual_root, args.counterfactual_output)
     print(
         "[merge] self-play games=%d examples=%d traces=%d shards=%d"

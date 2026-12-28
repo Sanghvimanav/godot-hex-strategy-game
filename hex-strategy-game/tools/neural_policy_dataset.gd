@@ -36,7 +36,7 @@ func _run() -> void:
 		push_error("--checkpoint is required")
 		get_tree().quit(1)
 		return
-	if shard_count <= 0 or shard_index < 0 or shard_index >= shard_count:
+	if shard_count <= 0 or shard_count > 2 or shard_index < 0 or shard_index >= shard_count:
 		push_error("Invalid shard %d/%d" % [shard_index, shard_count])
 		get_tree().quit(1)
 		return
@@ -142,6 +142,12 @@ func _run() -> void:
 				var perspective_group: String = str(example.get("perspective_group", ""))
 				example_source["perspective_policy"] = "neural" if perspective_group == neural_group else "handwritten"
 				example_source["opponent_policy"] = "handwritten" if perspective_group == neural_group else "neural"
+				if example.turn_index > 0:
+					var turn: Dictionary = result.history[example.turn_index - 1]
+					example_source["previous_orders"] = {
+						"terran": JSON.stringify(turn.terran_actions).sha256_text(),
+						"zerg": JSON.stringify(turn.zerg_actions).sha256_text(),
+					}
 				example["source"] = example_source
 				examples.append(example)
 			var winner: String = str(result.get("winner", ""))

@@ -80,21 +80,87 @@ emitted here. Offline decision matrices contain privileged teacher data.
 A separate proposal dataset needs legal candidates, observation-aligned
 targets and training provenance before use.
 
-Ranked training rejects these exports until ranking pairs have verifiable
-training provenance. The value-only trainer requires `--split-key source.base_scenario_id` with
+Ranked training accepts only verified neural exports. The trainer reconstructs
+the value rows and ranking pairs from the original private shards and requires
+usable pairs in both family splits. The value-only trainer requires `--split-key source.base_scenario_id` with
 a positive validation fraction for these rows. At least two labeled families
 must survive. Keep all rotations, mirrored seats, policy repeats and sibling
 examples in the same family. Mixing with legacy rows or smoke diagnostics
-fails. Historical standalone datasets retain their existing behavior.
+fails. Historical standalone value-only datasets retain their existing behavior.
 
-The manual Value Model Experiment lacks a training plan. Neural Policy
-Follow-up additionally requests frozen Arena starts and mines Arena results.
-Both must migrate to the arguments above, private plan handling and eligible
-training-only sources before use. Do not repurpose Arena hard negatives.
-Neither workflow is needed for local fixture tests.
+## Manual Value Model Experiment
+
+The [private value workflow](../../.github/workflows/value-model-experiment.yml)
+is manual only. Do not dispatch for engineering checks. Obtain separate approval
+for generation, training, resources and cost first. No runner is provisioned by this change.
+
+1. Restrict the `private-training` runner group to the reviewed workflow path
+   on `refs/heads/main` and protect the `private-training` environment with
+   reviewers and main-only deployment. A label alone cannot enforce isolation.
+   Use a fresh single-job Linux x64 runner labeled `self-hosted`, `linux`,
+   `x64`, `ephemeral` with Git, Bash, Godot 4.6 and Python 3.11 with CPU
+   PyTorch preinstalled. Disable debug logging and log forwarding of private files.
+2. Before accepting the approved job, mount a fresh private tmpfs at
+   `/run/private-training`, owned by the runner with mode 0700. Provision
+   only the evaluator-approved handwritten `plan.json` (0600) there via the
+   trusted runner provisioner. Bind it to the exact approved main SHA.
+   Keep the original in private storage. Never use dispatch inputs for plans.
+3. Select **Value Model Experiment (private)** on main with approved positive
+   epochs and an evaluation suite. The dry run checks all starts before the
+   four sequential diverse shards. Merge repeats preflight against the actual
+   seeds and compares the approved receipt, row provenance and byte digests.
+   The diverse quality gate retains its stricter four labeled game families.
+   At least two families must supply value rows. The baseline scores only
+   nonterminal validation rows from the same 25% family split (seed 0) as
+   the trainer. Counterfactual candidates enter evaluation only.
+4. Before dispatch, follow the [private assessment procedure](#private-assessment-and-cleanup).
+   All stages run in one job. No inter-job transfer, Actions cache or artifact
+   is needed. Only numeric aggregates reach the summary. This workflow cannot
+   retain a promotion checkpoint or trigger the legacy ranked follow-up.
+
+The separate [Neural Policy Follow-up](neural-policy-followup.md) defaults
+to a dry run and requires a private checkpoint and dedicated training starts.
+Ranked runs need separate approval for each attempt. Keep Arena results and
+hard negatives out of training.
+
+## Private assessment and cleanup
+
+For each measured value or ranked attempt, obtain explicit owner approval
+for immediate cleanup of raw traces, logs and intermediate checkpoints as
+an exception to the [30-day default](../experiments/agent-operations.md).
+Record approval privately with the attempt. Without that exception, or if
+a reusable checkpoint or promotion evidence is needed, do not dispatch.
+
+Have the trusted provisioner mount a fresh, durable private filesystem at
+`/mnt/private-assessments`, runner-owned mode 0700, outside the checkout
+and scratch volume. Use a dedicated mount supporting hard links and fsync.
+Give the job access only to this attempt. Preflight checks mount isolation,
+permissions and writes before generation. The provisioner must verify that
+storage survives runner destruction. No storage credentials go to Actions.
+
+Immediately after training, preserve the mode 0600 `assessment.json` on
+that volume under [ADR 0006](../adr/0006-retain-promotion-eligible-checkpoints.md).
+It records checkpoint and plan digests, Experiment identity, held-out
+measurements, diagnostics, rationale and suggested use. Both trainers start
+fresh. Generator ancestry identifies the policy that produced the examples.
+These diagnostics cannot justify promotion or reuse as a training parent.
+The value assessment precedes the separate counterfactual evaluation.
+
+Keep the assessment privately with the original plan and attempt history.
+Cleanup removes staged inputs and scratch files including the model. Destroy
+the runner and tmpfs on every exit, including cancellation or worker loss.
+Detach and preserve the assessment volume. If a trained model lacks an
+assessment after an interruption or storage failure, flag the attempt as
+incomplete for owner review. Never substitute a public upload.
+
+## Local checks
+
+For synthetic checks without games or training, run the following after import.
 
 ```sh
-GODOT="$(command -v godot)" "$PYTHON" -m unittest discover -s ml/tests -p test_training_export.py -v
+GODOT="$(command -v godot)" "$PYTHON" -m unittest \
+  ml.tests.test_training_export.TrainingExportTests.test_self_play_dry_run_expands_only_seeded_jobs \
+  ml.tests.test_training_export.TrainingExportTests.test_handwritten_merge_binds_receipts_to_private_plan
 "$PYTHON" -m unittest ml.tests.test_merge_generation_shards \
   ml.tests.test_value_model.ValueModelTests.test_training_exports_require_complete_family_holdouts
 ```

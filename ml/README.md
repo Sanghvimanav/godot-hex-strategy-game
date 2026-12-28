@@ -29,55 +29,19 @@ That means dataset quality depends on the policies that generate it. The current
 
 The game rules are still evolving, so generated datasets should be treated as disposable, versioned artifacts. The batch generator records the current git SHA in both `manifest.json` and every training example's `source.rules_version` field.
 
-For the current richer experiment, from the Godot project directory:
-
-```bash
-./tools/run_self_play_dataset.sh \
-  --preset=diverse \
-  --out=user://self_play_dataset
-```
-
-Outputs:
-
-- `examples.jsonl` — terminal-outcome-supervised value examples
-- `manifest.json` — rules SHA, suite version, search budgets, deterministic variation seeds, per-game status/outcome, and example counts
-
-Presets:
-
-- `smoke` — one cheap terminal pipeline check
-- `starter` — the original 10-job / four-family benchmark retained for historical comparison
-- `diverse` — 26 jobs across 11 tactical families, including Hydralisk range/stun, Medic sustain, Scout kiting, worker/economy screens, Baneling flanks, mixed attrition, and a long-horizon Fester siege
-
-Fourteen added `diverse` jobs use fixed variation seeds. Each seed can perturb unit positions by at most one legal hex and vary HP, energy, and resource context. Two additional Fester siege jobs keep the producer and its people town at the rotation-invariant origin and allow 14 turns: Zerg starts one people short of spawning, so its screen must buy time to consume and reinforce while Terran must attack before production compounds. The same rules commit + suite version + seed reproduces the same starting state.
-
-Campaign scenarios are intentionally excluded for now. The pure rollout currently ends on unit elimination, while some campaigns have scenario-specific objectives; those should become first-class value-model inputs before campaign self-play is used for training.
-
-Repeated identical deterministic games are not useful training data, so the generator varies curated starting states/rotations rather than blindly replaying the same job N times.
+Follow the [private training export instructions](../docs/ai/training-export.md)
+for a dry run. Handwritten training requires a private plan and seeded
+`diverse` jobs. The 46 eligible jobs exclude unseeded legacy starts.
+`starter` is ineligible and `smoke` writes diagnostic rows only.
 
 ## Train
 
-```bash
-python -m pip install -r ml/requirements.txt
-python -m ml.value_model.train \
-  --data path/to/examples.jsonl \
-  --output artifacts/value_model.pt
-```
-
-The default trainer splits by `game_id`, never by individual rows, so states and opposite-perspective copies from the same game cannot leak between training and validation sets.
-
-For experiments where multiple games are transformed variants of the same tactical setup, use a broader grouping key so those variants stay together:
-
-```bash
-python -m ml.value_model.train \
-  --data artifacts/self_play/examples.jsonl \
-  --output artifacts/value_model.pt \
-  --validation-fraction 0.25 \
-  --split-key source.base_scenario_id
-```
-
-This holds out entire tactical scenario families rather than allowing rotations/seeded variants of the same setup to appear on both sides of the split.
-
-The printed report includes model MSE/sign accuracy, train/validation split groups, and the current `PureStateEvaluator` sign accuracy on the same held-out nonterminal evaluation states.
+Use the [manual value workflow](../docs/ai/training-export.md#manual-value-model-experiment)
+only with separate approval. The value trainer requires guarded examples to
+use `--split-key source.base_scenario_id` with a positive validation fraction
+and at least two labeled families. The historical game-level split remains
+available for legacy standalone datasets. Keep all private files outside
+the repository.
 
 ### Decision-quality metrics
 
@@ -125,19 +89,13 @@ Candidate predictions are weighted over the same labeled opponent/continuation s
 
 ## Generalization experiment
 
-`.github/workflows/value-model-experiment.yml` is an on-demand experiment runner and runs when experiment-related files change in a pull request. Its default preset is now `diverse`.
-
-It performs the complete pipeline:
-
-1. generate the versioned self-play dataset
-2. audit terminal/unlabeled/failed game counts and require multiple labeled tactical families
-3. train `HexValueNet` on CPU
-4. hold out whole `source.base_scenario_id` families
-5. compare neural and handwritten evaluator sign accuracy on the held-out states
-6. generate same-commit counterfactual candidates and report candidate ranking plus top-plan regret for the neural, handwritten, and planner proposal evaluators
-7. upload datasets, manifests, metrics, summary, and the PyTorch checkpoint as a 14-day workflow artifact
-
-The standalone Counterfactual Benchmark workflow remains the correctness and scenario-validation gate. The Value Model Experiment uses the separate `curated` decision suite by default and generates same-commit inputs instead of triggering or downloading another workflow's artifacts, so every model result is reproducible from one commit and one run.
+**Value Model Experiment (private)** is manual only. Follow the
+[operator instructions](../docs/ai/training-export.md#manual-value-model-experiment).
+It compares CPU-trained `HexValueNet` and the handwritten evaluator on the
+same held-out nonterminal examples. A separate same-commit counterfactual
+suite (default `curated`) measures ranking and regret for both evaluators and
+the planner proposal. Only aggregate scores reach the summary. There are no
+downloadable datasets or checkpoints.
 
 These experiments are still directional, not production-quality benchmarks. The eventual strength benchmark is direct gameplay: identical search driven by the neural evaluator versus identical search driven by the handwritten evaluator. Opponent interestingness should be tracked separately from strength.
 
