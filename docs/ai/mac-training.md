@@ -1,0 +1,63 @@
+# Local training diagnostics on a Mac
+
+This is a manual command. A successful dry run or throughput calibration
+does not authorize generation or training. The command never dispatches
+a workflow, uploads data or promotes a model.
+
+## Prepare and validate
+
+Use an isolated clean checkout and the Python 3.11 CPU PyTorch environment
+from [AI checks](checks.md). Run `scripts/ai doctor`, then import Godot 4.6
+once from the repository root. Keep this checkout unchanged through the run.
+Untracked Godot UID sidecars for tracked scripts are allowed after import.
+
+```sh
+export GODOT=/Applications/Godot.app/Contents/MacOS/Godot
+"$GODOT" --headless --path hex-strategy-game --import
+umask 077
+PRIVATE="$HOME/.local/share/hex-strategy-training"
+mkdir -p -m 700 "$PRIVATE"
+```
+
+Use a private, unsynced local disk outside every Git checkout. Provision
+the evaluator-approved [handwritten plan](training-export.md#prepare-a-plan)
+as `$PRIVATE/plan.json`, owner-only mode 0600. Use ordinary files without
+links. Freeze HEAD for both revision fields, declare one local worker
+in `record.frozen_conditions.execution.worker_count` and reserve the built-in
+`diverse-variations` source. Use a fresh attempt name.
+
+```sh
+scripts/ai train-local value "$PRIVATE" --attempt value01 --seconds 3600 --epochs 60
+```
+
+The default runs the actual exporter preflight without games, then removes
+temporary logs. Review the stages, limits and USD 0 incremental cost.
+The value diagnostic covers 46 seeded diverse jobs in one shard. Merge
+verifies receipts and applies the hosted diverse quality thresholds.
+Validation export and CPU training share a 25% base-scenario family holdout
+with seed 0. The handwritten evaluator scores its nonterminal rows.
+
+## Authorize one attempt and recover
+
+Obtain separate owner approval for this exact training attempt and digest.
+After approval only, repeat the identical command with
+`--approve-training "$APPROVED_DIGEST"`. The digest binds the private path,
+attempt name, plan bytes, revision, stages and limits. It records operator
+confirmation and cannot independently authenticate the owner.
+Allow 1–3600 seconds for the whole command and 1–60 epochs.
+Only one measured invocation can run per Mac user. Connect AC power on
+a Mac laptop. The launcher checks both the reported source and battery
+hardware flags before and during work. Missing telemetry stops the attempt.
+
+Use Ctrl-C to stop. Watch for a nonzero exit, timeout or power loss.
+Keep the entire private attempt directory, including the approval, staged
+inputs, logs, traces, examples, checkpoint, assessment and status where
+available. Only `status.json` marked `complete` with `assessment.json` counts
+as finished. After an abrupt system or launcher failure, verify no workers
+remain before another attempt. Never reuse an attempt directory or retry
+under an earlier approval. Review incomplete work with the owner.
+
+Keep compact assessments and attempt history privately. Apply the
+[30-day default](../experiments/agent-operations.md) to raw evidence and
+intermediate files. A diagnostic checkpoint is ineligible for promotion or
+reuse as a parent. Hosted mount and cleanup procedures remain separate.

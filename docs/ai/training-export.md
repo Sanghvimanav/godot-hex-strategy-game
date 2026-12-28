@@ -4,6 +4,8 @@ Issue #156 covers engineering only. The local dry run costs USD 0 incremental.
 No calibration or training is authorized. Use synthetic fixtures for checks.
 Keep plans, traces, examples and checkpoints private.
 
+For local diagnostics, see [Mac training](mac-training.md).
+
 ## Prepare a plan
 
 Pass one private JSON object per exporter with these fields.
