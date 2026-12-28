@@ -80,16 +80,22 @@ class StatusTests(unittest.TestCase):
 
     def test_saved_supervised_report_and_recovery_preview_are_bound_to_the_queue(self):
         self.controller.queue(self.plan, "PRIVATE")
+        from research_recovery import Recovery
+        exp = "exp-defense-smoke"
+        self.controller.start("PRIVATE")
+        recovery = Recovery(self.controller)
+        recovery.assign(exp, exp+":1", "sample", [f"game-{i}" for i in range(16)])
+        recovery.reconcile(exp, exp+":1", {"sample"}, [dict(game_id="game-0", outcome="draw", sha256="a"*64)])
         sha = json.loads((self.root / "queue.json").read_text())["sha256"]
         arm = dict(experiment_id="exp-defense-smoke", attempt_id="exp-defense-smoke:1",
-                   completed=["game-0"], missing=[], active=[], uncertain=["game-1"],
-                   unstarted=[f"game-{i}" for i in range(2,16)], approval_sha256="PRIVATE")
+                   completed=["game-0"], missing=[], active=[], uncertain=[f"game-{i}" for i in range(1,16)],
+                   unstarted=[], approval_sha256="PRIVATE")
         dashboard = Dashboard(root=self.root)
         inventory = self.root / "recovery-preview.json"
         inventory.write_text(json.dumps(dict(journal_sha256=sha, arms=[arm])))
         data = dashboard.summary()["operations"]
-        self.assertEqual(data["recovery"]["uncertain"], 1)
-        self.assertEqual(data["recovery"]["unstarted"], 14)
+        self.assertEqual(data["recovery"]["uncertain"], 15)
+        self.assertEqual(data["recovery"]["unstarted"], 0)
         self.assertEqual(data["last_verified_run"], "unknown")
         report = self.root / "supervised-report.json"
         report.write_text(json.dumps(dict(journal=sha, arms=[dict(arm, verified=1, expected=16, complete=False)],
@@ -98,6 +104,8 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(data["supervised"]["verified"], 1)
         self.assertEqual(data["supervised"]["pending_games"], 15)
         self.assertNotIn("PRIVATE", json.dumps(data))
+        report.write_text(report.read_text().replace("game-0", "game-unknown"))
+        self.assertEqual(dashboard.summary()["operations"]["supervised"], "unknown")
         self.controller.stop("PRIVATE")
         stale = dashboard.summary()["operations"]
         self.assertEqual(stale["supervised"], "stale")
@@ -114,3 +122,13 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(self.controller.read_snapshot()["mode"], "running")
         self.controller.stop("PRIVATE")
         self.assertIn("stopped", dashboard.summary()["operations"]["admission_blockers"])
+
+    def test_unknown_champion_does_not_hide_a_meter_discrepancy(self):
+        reset = datetime.now(timezone.utc) + timedelta(days=1)
+        self.controller.record_meter(80, reset, "PRIVATE")
+        self.controller.record_meter(10, reset, "PRIVATE")
+        data = Dashboard(root=self.root, roster={}).summary()["operations"]
+        self.assertEqual(data["champion"], "unknown")
+        self.assertEqual(data["weekly_meter"]["status"], "blocked")
+        self.assertIn("weekly_usage_decreased", data["admission_blockers"])
+        self.assertNotIn("PRIVATE", json.dumps(data))

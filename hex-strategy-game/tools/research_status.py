@@ -10,6 +10,7 @@ from research_controller import _checksum
 from research_execution import local_conditions
 import research_meter
 from research_resources import resource_blockers
+from research_recovery import _summary
 
 
 def local_json(path):
@@ -57,6 +58,20 @@ def revision():
     return "unknown"
 
 
+def receipts(state, arm):
+    """Include prior attempts only along the journal's replacement chain."""
+    exp = arm["experiment_id"]
+    completed = set()
+    for event in state["events"]:
+        if event["action"] == "queue" and event.get("replaces") == exp + ":1":
+            completed.update(_summary(state, exp)["results"])
+            exp = event["experiment_id"]
+    current = _summary(state, exp)
+    if current["attempt_id"] != arm["attempt_id"]:
+        raise ValueError("Wrong attempt")
+    return completed.union(current["results"])
+
+
 def saved_report(controller, now, journal, *, supervised):
     """Read a #197 preview or #198 report without disclosing IDs, plans or approval digests."""
     if not controller:
@@ -74,7 +89,12 @@ def saved_report(controller, now, journal, *, supervised):
             if exp in seen:
                 return "unknown"
             seen.add(exp)
-            budget = controller.state["experiments"][exp]["plan"]["budget"]["games"]
+            plan = controller.state["experiments"][exp]["plan"]
+            budget = plan["budget"]["games"]
+            if receipts(controller.state, arm) != set(arm["completed"]):
+                return "unknown"
+            if supervised and record["plans"][len(seen)-1] != plan:
+                return "unknown"
             ids = set()
             for field in totals:
                 games = arm[field]
@@ -91,7 +111,7 @@ def saved_report(controller, now, journal, *, supervised):
             return totals
         expected = sum(totals.values())
         verified = totals["completed"]
-        if (record["expected"] != expected or record["verified"] != verified
+        if (len(record["plans"]) != len(seen) or record["expected"] != expected or record["verified"] != verified
                 or type(record["complete"]) is not bool or (record["complete"] and verified != expected)):
             return "unknown"
         return dict(expected=expected, verified=verified, pending_games=expected-verified,
@@ -122,13 +142,19 @@ def overview(data, roster, now, controller=None, probe=None):
     if controller and all(row["status"] != "unavailable" for row in rows):
         pending = sum(row["limit"] - len(row.get("games", [])) for row in rows
                       if row["status"] in ("planned", "in_progress"))
+    try:
+        champion = roster["opponents"]["champion"][0]["name"]
+        if not re.fullmatch("[a-zA-Z0-9_-]+", champion):
+            champion = "unknown"
+    except BAD_INPUT:
+        champion = "unknown"
     sha = revision()
     journal = _checksum(controller.state["events"]) if controller else None
     return dict(as_of=now.isoformat(), integration_revision=sha, **context(controller, sha, now),
                 **admission(controller, now, probe),
                 recovery=saved_report(controller, now, journal, supervised=False),
                 supervised=saved_report(controller, now, journal, supervised=True),
-                champion=roster["opponents"]["champion"][0]["name"],
+                champion=champion,
                 controller=data["mode"], index=data["index"], campaign="inactive",
                 resources=data["resources"], pending_games=pending,
                 last_verified_run=dict(id=last["id"], at=last["at"]) if last else "unknown")
