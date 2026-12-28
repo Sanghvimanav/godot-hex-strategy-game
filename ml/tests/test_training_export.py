@@ -1,0 +1,142 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from ml.tests.test_experiment_records import arena_planned_record, REPO_ROOT
+
+
+PROJECT = REPO_ROOT / "hex-strategy-game"
+
+
+class TrainingExportTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.checkpoint = self.root / "synthetic.pt"
+        self.checkpoint.write_bytes(b"fixture")
+        self.digest = hashlib.sha256(b"fixture").hexdigest()
+        record = arena_planned_record()
+        record["frozen_conditions"]["fixture_or_seed_source"] = "validation"
+        record["frozen_conditions"]["challenger"]["model_or_checkpoint"] = self.digest
+        record["pipeline"]["training_source_ids"] = ["new", "old"]
+        record["data_sources"] = [
+            {"source_id": "validation", "role": "unfamiliar_evaluation"},
+            {"source_id": "new", "role": "self_play_training"},
+            {"source_id": "old", "role": "self_play_training"},
+        ]
+        self.plan = {
+            "record": record,
+            "registry": {"datasets": [
+                {"source_id": "validation", "pool": "validation", "seeds": [777]},
+                {"source_id": "new", "pool": "development", "training": True, "seeds": [800000, 807919]},
+                {"source_id": "old", "pool": "development", "training": True, "seeds": [888]},
+            ]},
+            "source_id": "new",
+            "ancestry": [{"sha256": self.digest, "parent": None, "sources": ["old"]}],
+        }
+
+    def validate(self, seeds=(800000, 807919)):
+        path = self.root / "plan.json"
+        path.write_text(json.dumps(self.plan))
+        return subprocess.run([
+            sys.executable, PROJECT / "tools/training_export.py", path,
+            json.dumps(list(seeds)), self.checkpoint,
+        ], capture_output=True, text=True)
+
+    def test_only_explicit_disjoint_training_starts(self):
+        result = self.validate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["source_id"], "new")
+        for seeds in ((), (1701, 9620), (800000, 777), (888, 807919)):
+            with self.subTest(seeds=seeds):
+                self.assertNotEqual(self.validate(seeds).returncode, 0)
+        source = self.plan["registry"]["datasets"][1]
+        for pool in ("development", "validation", "sealed", "human"):
+            source.update(pool=pool, training=False)
+            self.assertNotEqual(self.validate().returncode, 0)
+        source.update(pool="development", training=True, seeds=[1701, 9620])
+        self.assertNotEqual(self.validate((1701, 9620)).returncode, 0)
+
+    def test_checkpoint_bytes_and_complete_parent_chain(self):
+        first = self.plan["ancestry"][0]
+        first["parent"] = "b" * 64
+        self.assertNotEqual(self.validate().returncode, 0)
+        parent = {"sha256": "b" * 64, "parent": None, "sources": ["old"]}
+        self.plan["ancestry"].append(parent)
+        self.assertEqual(self.validate().returncode, 0)
+        parent["parent"] = self.digest
+        self.assertNotEqual(self.validate().returncode, 0)
+        parent.update(parent=None, sources=["validation"])
+        self.assertNotEqual(self.validate().returncode, 0)
+        parent.update(sources=["old"])
+        self.checkpoint.write_bytes(b"changed")
+        self.assertNotEqual(self.validate().returncode, 0)
+
+    def export(self, scene, *args):
+        if not os.getenv("GODOT"):
+            self.skipTest("set GODOT to run exporter fixtures after project import")
+        plan = self.root / "plan.json"
+        plan.write_text(json.dumps(self.plan))
+        return subprocess.run([
+            os.environ["GODOT"], "--headless", "--path", PROJECT, "--log-file", self.root / "log",
+            f"res://tools/{scene}_dataset.tscn", "--", f"--training-plan={plan}",
+            f"--out={self.root}/output", *args,
+        ], env=dict(os.environ, PYTHON=sys.executable), capture_output=True, text=True, timeout=60)
+
+    def test_neural_export_requires_explicit_movable_seed(self):
+        result = self.export("neural_policy", "--preset=smoke", "--dry-run", "--profile=invalid",
+                             f"--checkpoint={self.checkpoint}")
+        self.assertIn("training seed", result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_neural_dry_run_checks_expanded_openings_before_sharding(self):
+        args = ("--preset=smoke", "--dry-run", "--seed-base=800000", f"--checkpoint={self.checkpoint}")
+        result = self.export("neural_policy", *args, "--shard-count=2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('"games":4', result.stdout)
+        self.assertIn('"incremental_usd":0', result.stdout)
+        self.assertFalse((self.root / "output").exists())
+        self.plan["registry"]["datasets"][1]["seeds"] = [800000]
+        self.assertNotEqual(self.export("neural_policy", *args, "--shard-count=2").returncode, 0)
+        self.assertNotEqual(self.export("neural_policy", *args, "--preset=fast").returncode, 0)
+
+    def test_smoke_fixture_reproduces_observations_and_labels_without_training_rows(self):
+        def generate():
+            result = self.export("self_play", "--preset=smoke", "--rules-version=fixture")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            out = self.root / "output"
+            manifest = json.loads((out / "manifest.json").read_text())
+            self.assertEqual((out / "examples.jsonl").read_text(), "")
+            data = (out / "diagnostic.jsonl").read_bytes()
+            self.assertEqual(manifest["value_sha256"], hashlib.sha256(data).hexdigest())
+            rows = [json.loads(line) for line in data.splitlines()]
+            self.assertEqual({row["outcome"] for row in rows}, {-1, 1})
+            for row in rows:
+                self.assertEqual(row["state"]["observer_group"], row["perspective_group"])
+                self.assertEqual(row["target_kind"], "terminal_value")
+                self.assertNotIn("submitted_actions", row["state"])
+            trace = json.loads((out / "traces.jsonl").read_text())
+            self.assertTrue(trace["replay"]["result"]["source_final_state_matches"])
+            return data, trace["replay"]
+
+        self.assertEqual(generate(), generate())
+
+    def test_self_play_dry_run_expands_only_seeded_jobs(self):
+        record = self.plan["record"]
+        record["pipeline"]["training_source_ids"] = ["diverse-variations"]
+        record["data_sources"] = [record["data_sources"][0],
+                                  {"source_id": "diverse-variations", "role": "self_play_training"}]
+        self.plan.update(source_id="diverse-variations", ancestry=[])
+        args = ("--dry-run", "--rules-version=rules-v1")
+        result = self.export("self_play", "--preset=diverse", *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('"games":46', result.stdout)
+        self.assertFalse((self.root / "output").exists())
+        self.assertNotEqual(self.export("self_play", *args).returncode, 0)
+        self.assertNotEqual(self.export("self_play", "--preset=starter", *args).returncode, 0)

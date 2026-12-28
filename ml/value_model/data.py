@@ -293,12 +293,22 @@ def split_examples_by_group(
     """Split whole groups so related examples never leak across train/validation."""
     if not 0.0 <= validation_fraction < 1.0:
         raise ValueError("validation_fraction must be in [0, 1)")
+    guarded = any("training_export" in row.get("source", {}) for row in examples)
+    if guarded:
+        if group_key != "source.base_scenario_id" or not validation_fraction:
+            raise ValueError("training exports require a nonempty scenario family holdout")
+        for row in examples:
+            receipt = row.get("source", {}).get("training_export", {})
+            if not receipt.get("source_id") or receipt.get("diagnostic") or row.get("target_kind") != "terminal_value":
+                raise ValueError("cannot mix training exports with diagnostics, legacy rows or proposal targets")
     by_group: dict[str, list[dict[str, Any]]] = {}
     for example in examples:
         group_value = example_group_value(example, group_key)
         by_group.setdefault(group_value, []).append(example)
 
     group_values = sorted(by_group)
+    if guarded and len(group_values) < 2:
+        raise ValueError("training exports require at least two labeled scenario families")
     random.Random(seed).shuffle(group_values)
     if len(group_values) <= 1 or validation_fraction == 0.0:
         validation_values: set[str] = set()
