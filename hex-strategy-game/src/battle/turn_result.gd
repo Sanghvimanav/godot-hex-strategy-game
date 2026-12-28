@@ -139,6 +139,64 @@ func record_move(entry: Dictionary, origin: Array, path: Array) -> void:
 	change.after.cell = destination
 
 
+## Called by the match owner when play continues. Hypothetical turns and
+## ReplayV1 keep the input's planning metadata unchanged.
+func advance_turn() -> void:
+	final_state["turn"] = resolved_turn + 1
+	phases.back()["next_turn"] = resolved_turn + 1
+
+
+## Zero checkpoints returns the opening. The last includes match adjudication.
+func reconstruct(phase_count: int) -> Dictionary:
+	return rebuild_state(starting_state, phases, phase_count)
+
+
+## A player view can supply its own filtered opening and checkpoints.
+## Apply absolute values only. Never re-resolve orders or read the final snapshot.
+static func rebuild_state(opening: Dictionary, checkpoints: Array, phase_count: int) -> Dictionary:
+	if phase_count < 0 or phase_count > checkpoints.size():
+		return {}
+	var state := opening.duplicate(true)
+	var groups := {}
+	var units := {}
+	for group in state.groups:
+		groups[group.name] = group
+		for unit in group.units:
+			units[unit.unit_id] = unit
+	for index in phase_count:
+		var phase: Dictionary = checkpoints[index]
+		# The resolver assigns increasing spawn IDs. JSON sorts keys as strings.
+		var changed_ids: Array = phase.unit_changes.keys()
+		changed_ids.sort()
+		for uid in changed_ids:
+			var change: Dictionary = phase.unit_changes[uid]
+			if not groups.has(change.group) or change.created == units.has(uid) or (change.created and change.removed):
+				return {}
+			var roster: Array = groups[change.group].units
+			if change.removed:
+				roster.erase(units[uid])
+				units.erase(uid)
+			elif change.created:
+				units[uid] = change.after.duplicate(true)
+				roster.append(units[uid])
+			else:
+				units[uid].merge(change.after.duplicate(true), true)
+		for side in phase.group_changes:
+			if not groups.has(side):
+				return {}
+			groups[side].resources = phase.group_changes[side].after.duplicate(true)
+		for key in phase.tile_changes:
+			var value = phase.tile_changes[key].after
+			state.tile_resources[key] = value.duplicate(true) if value is Dictionary else value
+		if phase.has("next_turn"):
+			state["turn"] = phase.next_turn
+		if phase.has("turn_outcome"):
+			state.erase("turn_outcome")
+			if not phase.turn_outcome.is_empty():
+				state.turn_outcome = phase.turn_outcome.duplicate(true)
+	return state
+
+
 func to_dict() -> Dictionary:
 	var data := {
 		"version": VERSION, "match_id": match_id, "instance_id": instance_id,
@@ -242,6 +300,10 @@ static func _valid(data: Dictionary) -> bool:
 
 
 static func _valid_phase(phase: Dictionary) -> bool:
+	if phase.has("next_turn") and (phase.name != "end of turn" or not phase.next_turn is int):
+		return false
+	if phase.has("turn_outcome") and (phase.name != "end of turn" or not phase.turn_outcome is Dictionary):
+		return false
 	if not (phase.get("actions") is Array and phase.get("hits") is Array and phase.get("unit_changes") is Dictionary):
 		return false
 	if not (phase.get("cancellations") is Array and phase.get("totals") is Dictionary):

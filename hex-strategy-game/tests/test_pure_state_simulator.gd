@@ -6,6 +6,9 @@ const PureStateSimulator = preload("res://src/simulation/pure_state_simulator.gd
 
 static func run_all(tests: Node) -> bool:
 	var ok := true
+	ok = _test_spawn_order(tests) and ok
+	ok = _test_planning_turn(tests) and ok
+	ok = _test_reconstruction(tests) and ok
 	ok = _test_effects(tests) and ok
 	ok = _test_economy(tests) and ok
 	ok = _test_spawn_cost(tests) and ok
@@ -324,8 +327,8 @@ static func _test_cancel_after_contact(tests: Node) -> bool:
 	return true
 
 
-static func _resolved(state: Dictionary, orders: Dictionary) -> TurnResult:
-	var result := PureStateSimulator.resolve_turn(state, orders, "battle", "one", 1)
+static func _resolved(state: Dictionary, orders: Dictionary, turn := 1) -> TurnResult:
+	var result := PureStateSimulator.resolve_turn(state, orders, "battle", "one", turn)
 	return TurnResult.from_dict(JSON.parse_string(JSON.stringify(result.to_dict())))
 
 
@@ -405,4 +408,85 @@ static func _test_effects(tests: Node) -> bool:
 		tests._fail("active stun blocks movement before both effects tick and expire once")
 		return false
 	tests._pass("effects across two turns")
+	return true
+
+
+static func _test_reconstruction(tests: Node) -> bool:
+	var key := HexGrid.get_cell_key(0, 0)
+	var opening := {
+		"command_hexes": {"a": [-4, 0], "b": [4, 0]},
+		"tile_resources": {key: {"resource_type": "people", "amount": 5}},
+		"groups": [
+			{"name": "a", "resources": {"people": 5}, "units": [
+				{"unit_id": 1, "cell": [0, 0], "health": 4, "max_health": 6},
+				{"unit_id": 2, "cell": [2, 0], "health": 3, "max_health": 6},
+				{"unit_id": 3, "cell": [3, 0], "health": 1, "max_health": 3,
+					"effects": [{"kind": "HealOverTime", "duration": 1, "params": {"heal_per_turn": 1}}]},
+			]},
+			{"name": "b", "units": [{"unit_id": 4, "cell": [-3, 0], "health": 2}]},
+		],
+	}
+	var orders := {"a": [
+		{"unit_id": 1, "action_key": "consume"},
+		{"unit_id": 2, "action_key": "spawn_fester_zergling"},
+		{"unit_id": 3, "action_key": "move_short", "path": [[3, 0]], "end_point": [4, 0]},
+	], "b": []}
+	var first := _resolved(opening, orders)
+	var second := _resolved(first.final_state, {"a": [], "b": []}, 2)
+	var before_tick: Dictionary = first.reconstruct(7)
+	if before_tick.groups[0].units[1].health != 1 or before_tick.groups[0].units[1].cell != [4, 0] \
+			or before_tick.groups[0].units[2].unit_id != 5 or before_tick.groups[0].resources.people != 3:
+		tests._fail("spawn checkpoint must include movement, inventory and replacement before healing")
+		return false
+	if first.final_state.groups[0].units[1].health != 2 or first.capture.occupants.a != [3] \
+			or second.outcome.termination_reason != "command_hex_capture":
+		tests._fail("expected healing on arrival followed by command capture on the next turn")
+		return false
+	var turns := []
+	for result: TurnResult in [first, second]:
+		var simulation := PureStateSimulator.simulate_turn(result.starting_state, result.orders)
+		if simulation.next_state != result.final_state or simulation.capture != result.capture or simulation.outcome != result.outcome:
+			tests._fail("recording changed the resolved position or verdict")
+			return false
+		var expected := result.final_state
+		result.final_state = {}
+		if result.reconstruct(8) != expected or result.reconstruct(0) != result.starting_state:
+			tests._fail("the opening and ordered changes must reproduce the complete position")
+			return false
+		turns.append({"turn": result.resolved_turn, "submitted_actions": result.orders})
+	var replay := PureStateReplayV1.build(opening, turns)
+	if not PureStateReplayV1.verify(replay).verified or replay.turns[0].state_hash_after != PureStateHash.hash_state(second.starting_state) \
+			or replay.turns[1].state_hash_after != PureStateHash.hash_state(second.reconstruct(8)):
+		tests._fail("independently replayed orders must match both recorded boundaries")
+		return false
+	tests._pass("mixed turn reconstruction and independent replay")
+	return true
+
+
+static func _test_planning_turn(tests: Node) -> bool:
+	var opening := {"turn": 6, "groups": [{"name": "a", "units": []}]}
+	var result := PureStateSimulator.resolve_turn(opening, {"a": []}, "game", "one", 6)
+	result.advance_turn()
+	var restored := TurnResult.from_dict(JSON.parse_string(JSON.stringify(result.to_dict())))
+	if restored.reconstruct(7).turn != 6 or restored.reconstruct(8).turn != 7 \
+			or restored.final_state.turn != 7 or restored.resolved_turn != 6:
+		tests._fail("only the final checkpoint should advance planning")
+		return false
+	tests._pass("recorded turn advancement")
+	return true
+
+
+static func _test_spawn_order(tests: Node) -> bool:
+	var opening := {"groups": [{"name": "a", "resources": {"people": 8}, "units": [
+		{"unit_id": 7, "cell": [2, 0], "health": 3},
+		{"unit_id": 8, "cell": [1, 0], "health": 3},
+	]}]}
+	var result := _resolved(opening, {"a": [
+		{"unit_id": 7, "action_key": "spawn_fester_zergling"},
+		{"unit_id": 8, "action_key": "spawn_fester_zergling"},
+	]})
+	if result.final_state.groups[0].units.size() != 2 or result.reconstruct(8) != result.final_state:
+		tests._fail("JSON key sorting must preserve spawn order across IDs 9 and 10")
+		return false
+	tests._pass("multiple spawns preserve roster order")
 	return true
