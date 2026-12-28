@@ -12,6 +12,9 @@ static func run_all(tests: Node) -> bool:
 	ok = _test_damage_cells_ray_matches(tests) and ok
 	ok = _test_damage_cells_target_matches(tests) and ok
 	ok = _test_execute_turn_recording_structure(tests) and ok
+	ok = _test_commit(tests) and ok
+	ok = _test_rollback(tests) and ok
+	ok = _test_terminal(tests) and ok
 	return ok
 
 static func _test_damage_cells_self_matches(tests: Node) -> bool:
@@ -108,4 +111,74 @@ static func _test_execute_turn_recording_structure(tests: Node) -> bool:
 		tests._fail("recording should have ability action (passive)")
 		return false
 	tests._pass("execute_turn produces valid recording structure")
+	return true
+
+
+static func _match_position() -> Dictionary:
+	return MatchOpening.new({"groups": [
+		{"name": "red", "units": [{"def_path": "res://src/unit/definitions/marine.tres",
+			"health": 1, "max_health": 4, "cell": [0, 0],
+			"effects": [{"kind": "HealOverTime", "params": {"heal_per_turn": 1}, "duration": 2}]}]},
+		{"name": "blue", "units": [{"def_path": "res://src/unit/definitions/zergling.tres", "cell": [4, 0]}]},
+	]}).state()
+
+
+static func _test_commit(tests: Node) -> bool:
+	var session := MatchSession.new(_match_position(), "local", "first")
+	var orders := {"blue": [{"unit_id": 2, "action_key": "fast_move", "path": [[3, 0]], "end_point": [3, 0]}], "red": []}
+	var first := session.submit(orders, {"score": 7})
+	if first == null or first.final_state.groups[0].units[0].health != 2:
+		tests._fail("First turn should tick healing once")
+		return false
+	# Simulate a broken presentation mutating every provided copy.
+	first.final_state.groups.clear()
+	first.orders.clear()
+	orders.blue.clear()
+	var second := session.submit(orders)
+	var history := session.history()
+	if second == null or second.resolved_turn != 2 or second.starting_state.groups[1].units[0].cell != [3, 0] \
+			or second.final_state.groups[0].units[0].health != 3 or session.state().turn != 3 \
+			or history.size() != 2 or history[0].orders.blue.size() != 1 or history[0].diagnostics != {"score": 7}:
+		tests._fail("Planning and history must survive presentation failure and preserve the submitted orders")
+		return false
+	tests._pass("Consecutive commitments preserve state and exact orders independently of presentation")
+	return true
+
+
+static func _test_rollback(tests: Node) -> bool:
+	var session := MatchSession.new(_match_position(), "local", "first")
+	session.submit({"red": [], "blue": []})
+	var before := session.state()
+	var history := session.history()
+	# The move resolves, but the result cannot be stored with this non-wire value.
+	var move := {"unit_id": 2, "action_key": "fast_move", "path": [[3, 0]], "end_point": [3, 0], "extra": Vector2.ZERO}
+	var orders := {"blue": [move], "red": []}
+	if session.submit(orders) != null or session.state() != before or session.history() != history:
+		tests._fail("An invalid result must discard movement, healing and history together")
+		return false
+	var accepted := orders.duplicate(true)
+	orders.blue.clear()
+	if session.error.is_empty() or session.submit(orders) != null or session.accepted_orders() != accepted:
+		tests._fail("A failed commitment must keep the accepted orders locked")
+		return false
+	tests._pass("Failed results preserve the previous turn and lock accepted orders")
+	return true
+
+
+static func _test_terminal(tests: Node) -> bool:
+	var position := _match_position()
+	var orders := {"red": [], "blue": []}
+	var capped := MatchSession.new(position, "local", "first", 1)
+	var limit := capped.submit(orders)
+	if limit.outcome.get("status") != "turn_limit" or limit.outcome.draw or limit.final_state.turn != 1 \
+			or capped.submit(orders) != null:
+		tests._fail("A turn cap closes submissions without a draw or another planning turn")
+		return false
+	position.groups[1].units.clear()
+	var won := MatchSession.new(position, "local", "second", 1)
+	var victory := won.submit(orders)
+	if victory.outcome.winner != "red" or victory.outcome.status != "terminal" or not won.closed:
+		tests._fail("Elimination on the last turn takes precedence over the cap")
+		return false
+	tests._pass("Terminal and unresolved commitments close submissions immediately")
 	return true

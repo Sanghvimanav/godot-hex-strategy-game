@@ -15,7 +15,11 @@ const MAX_REPLAY_TURN_HISTORY: int = 8
 signal submission_changed(detail: String)
 var _submission_attempt := 0
 
+signal turn_committed(result: TurnResult)
+signal turn_presented
+
 var opening: MatchOpening
+var match_session: MatchSession
 var groups: Array = []
 var ai_group_names: Array[String] = []
 ## Drill training: group_name -> script_name. These groups are auto-planned by DrillScriptAI.
@@ -96,6 +100,7 @@ func _on_action_key_selected(action_key: String) -> void:
 func can_execute_turn() -> bool:
 	return (
 		battle_phase == BattlePhase.Phase.PLANNING and not _llm_batch_running
+		and (match_session == null or not match_session.closed)
 		and (offline_match == null or offline_match.outcome.is_empty())
 		and _all_units_have_planned_action()
 	)
@@ -220,6 +225,11 @@ func apply_scenario(scenario: Dictionary) -> void:
 			drill_scripted_groups[str(gname)] = str(scripted[gname])
 	opening = MatchOpening.new(scenario)
 	var state := opening.state()
+	var arena: Dictionary = scenario.get("arena_playtest", {})
+	var competitive := bool(arena.get("enabled", false))
+	match_session = MatchSession.new(state, opening.match_id, opening.instance_id,
+		int(arena.get("max_turns", 12)) if competitive else 0,
+		competitive or scenario.get("offline_opponent", false))
 	# Keep visual tile colors and seat choice out of the generated Arena state.
 	if scenario.has("tile_resources"):
 		state.tile_resources = scenario.tile_resources
@@ -345,14 +355,14 @@ func apply_server_state(state: Dictionary) -> void:
 		if tile_resources is Dictionary and not tile_resources.is_empty():
 			hex_map_for_resources.apply_tile_resource_state(tile_resources)
 	turn_number = int(state.get("turn", 1))
-	if offline_match == null or offline_match.outcome.is_empty():
+	if match_session == null or not match_session.closed:
 		EventBus.turn_changed.emit(turn_number)
 	_clear_all_planned_actions()
 	# Refresh fog from current unit positions (per-player vision in multiplayer).
 	var hex_map_node = get_parent().get_node_or_null("hex_map")
 	if hex_map_node and hex_map_node.has_method("refresh_fog"):
 		hex_map_node.refresh_fog()
-	if offline_match == null or offline_match.outcome.is_empty():
+	if match_session == null or not match_session.closed:
 		_begin_planning()
 
 func _submission_scope() -> Dictionary:
@@ -1533,7 +1543,7 @@ func _build_game_state_from_scene() -> Dictionary:
 	return out_state
 
 ## Build player_actions from planned actions and passives for all groups.
-func _build_player_actions_from_units(game_state: Dictionary) -> Dictionary:
+func _build_player_actions_from_units(_game_state := {}) -> Dictionary:
 	var player_actions: Dictionary = {}
 	for group in groups:
 		if not group is Node2D:
@@ -1575,19 +1585,22 @@ func _execute_planned_actions() -> void:
 	EventBus.show_selected_unit_cell.emit(null)
 	EventBus.show_move_path.emit(null, Vector2.ZERO)
 	EventBus.show_move_acs.emit([])
-	var game_state := _build_game_state_from_scene()
-	var player_actions := _build_player_actions_from_units(game_state)
-	var recording := TurnExecutionCore.execute_turn(game_state, player_actions)
-	await play_resolved_turn(recording, game_state)
+	var orders := _build_player_actions_from_units()
+	var diagnostics: Dictionary = offline_match.diagnostics() if offline_match else {}
+	var result := match_session.submit(orders, diagnostics)
+	if result == null:
+		push_error(match_session.error)
+		var ui := get_parent().get_node_or_null("turn_ui")
+		if ui:
+			ui.show_offline_result({"winner": "", "termination_reason": "resolution_failed"})
+		return
+	turn_committed.emit(result)
+	await play_resolved_turn(result.legacy_recording, result.final_state)
 	if offline_match != null:
-		offline_match.resolve(game_state, player_actions)
-	for u in get_all_units():
-		if is_instance_valid(u) and u is Unit and u.is_active:
-			u.tick_effects()
-	var state := game_state.duplicate()
-	state["turn"] = turn_number
-	apply_server_state(state)
-	print("[EXEC] SP turn execution DONE")
+		offline_match.present(result)
+	turn_presented.emit()
+	apply_server_state(match_session.state())
+
 
 func _record_turn_before_execution() -> void:
 	last_turn_recording = { "actions": [], "died_ids": [], "summary": [], "before_state": {}, "damage_causers": {}, "applied_effects": [] }
@@ -2183,9 +2196,8 @@ func play_resolved_turn(turn_result: Dictionary, final_state: Dictionary) -> voi
 	print("[EXEC] death anims DONE")
 	await get_tree().process_frame
 
-	# Offline play waits for authoritative resync before starting the next plan.
-	if offline_match != null:
-		turn_number += 1
+	# Local planning starts only after the committed position is applied.
+	if match_session != null:
 		EventBus.replay_available_changed.emit(not replay_turn_history.is_empty())
 		_emit_replay_history_changed()
 		return
