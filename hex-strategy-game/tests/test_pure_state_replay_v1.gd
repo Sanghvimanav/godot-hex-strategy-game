@@ -7,6 +7,7 @@ const PureStateReplayV1 = preload("res://src/simulation/pure_state_replay_v1.gd"
 
 static func run_all(tests: Node) -> bool:
 	var ok := true
+	ok = _test_replay_boundaries(tests) and ok
 	ok = _test_hash_ignores_dictionary_insertion_order(tests) and ok
 	ok = _test_hash_changes_when_state_changes(tests) and ok
 	ok = _test_replay_round_trip_verifies(tests) and ok
@@ -144,4 +145,34 @@ static func _test_replay_reports_first_divergent_turn(tests: Node) -> bool:
 		tests._fail("expected state_hash_after_mismatch, got %s" % [verified.get("error", "")])
 		return false
 	tests._pass("tampered replay reports divergence")
+	return true
+
+
+static func _test_replay_boundaries(tests: Node) -> bool:
+	var fixture := _make_fixture()
+	var wait_orders := {"terran": [], "zerg": []}
+	var replay := PureStateReplayV1.build(fixture.game_state, [
+		{"turn": 6, "submitted_actions": wait_orders},
+		{"turn": 7, "submitted_actions": fixture.player_actions},
+	])
+	# A separate policy check expected another wait on turn 7.
+	var expected_policy_orders: Array = wait_orders.terran
+	var check := PureStateReplayV1.verify(replay)
+	if replay.turns[1].submitted_actions.terran == expected_policy_orders or not check.verified \
+			or not check.final_state.groups[1].units.is_empty() or check.get("diverged_at_boundary") != "":
+		tests._fail("recorded attack must reconstruct the elimination despite a different policy decision")
+		return false
+
+	var recorded := replay.turns[1].duplicate(true) as Dictionary
+	replay.result.final_state_hash = "wrong"
+	replay.turns[1].state_hash_after = "wrong"
+	replay.turns[1].state_hash_before = "wrong"
+	for boundary in ["before", "after", "final"]:
+		check = PureStateReplayV1.verify(replay)
+		if check.verified or check.diverged_at_turn != 7 or check.diverged_at_boundary != boundary:
+			tests._fail("expected first mismatch at recorded turn 7, boundary %s" % boundary)
+			return false
+		if boundary != "final":
+			replay.turns[1]["state_hash_" + boundary] = recorded["state_hash_" + boundary]
+	tests._pass("replay reports the first divergent recorded turn and boundary independently of policy")
 	return true

@@ -118,6 +118,9 @@ static func build_from_rollout(
 	return replay
 
 
+## State and event checks use submitted orders only. A mismatch reports the
+## recorded turn number (or one-based position for unnumbered turns) and the
+## first divergent boundary. Initial-state mismatches precede play at turn 0.
 static func verify(replay: Dictionary) -> Dictionary:
 	if str(replay.get("schema", "")) != SCHEMA_NAME or int(replay.get("schema_version", 0)) != SCHEMA_VERSION:
 		return _verify_error("unsupported_schema", 0, "", "")
@@ -128,52 +131,56 @@ static func verify(replay: Dictionary) -> Dictionary:
 	var initial_actual := PureStateHash.hash_state(state)
 	var initial_expected := str(replay.get("initial_state_hash", ""))
 	if initial_actual != initial_expected:
-		return _verify_error("initial_state_hash_mismatch", 0, initial_expected, initial_actual)
+		return _verify_error("initial_state_hash_mismatch", 0, initial_expected, initial_actual, "initial")
 
 	var turns_variant: Variant = replay.get("turns", [])
 	if not (turns_variant is Array):
 		return _verify_error("invalid_turns", 0, "", "")
 	var turns: Array = turns_variant
+	var recorded_turn := 0
 	for turn_index in range(turns.size()):
 		var turn_variant: Variant = turns[turn_index]
 		if not (turn_variant is Dictionary):
 			return _verify_error("invalid_turn", turn_index + 1, "", "")
 		var turn: Dictionary = turn_variant
+		var number = turn.get("turn", turn_index + 1)
+		recorded_turn = int(number) if number is int or number is float else turn_index + 1
 		var before_actual := PureStateHash.hash_state(state)
 		var before_expected := str(turn.get("state_hash_before", ""))
 		if before_actual != before_expected:
-			return _verify_error("state_hash_before_mismatch", turn_index + 1, before_expected, before_actual)
+			return _verify_error("state_hash_before_mismatch", recorded_turn, before_expected, before_actual, "before")
 		var submitted_variant: Variant = turn.get("submitted_actions", {})
 		if not (submitted_variant is Dictionary):
-			return _verify_error("invalid_submitted_actions", turn_index + 1, "", "")
+			return _verify_error("invalid_submitted_actions", recorded_turn, "", "")
 		var simulation := PureStateSimulator.simulate_turn(state, submitted_variant)
 		var next_state_variant: Variant = simulation.get("next_state", {})
 		if not (next_state_variant is Dictionary):
-			return _verify_error("simulation_failed", turn_index + 1, "", "")
+			return _verify_error("simulation_failed", recorded_turn, "", "")
 		var next_state: Dictionary = next_state_variant
 		var after_actual := PureStateHash.hash_state(next_state)
 		var after_expected := str(turn.get("state_hash_after", ""))
 		if after_actual != after_expected:
-			return _verify_error("state_hash_after_mismatch", turn_index + 1, after_expected, after_actual)
+			return _verify_error("state_hash_after_mismatch", recorded_turn, after_expected, after_actual, "after")
 		var expected_events_variant: Variant = turn.get("resolution_events", [])
 		if expected_events_variant is Array:
 			var actual_events := _reason_coded_events(_dictionary_copy(simulation.get("recording", {})))
 			if actual_events != expected_events_variant:
-				return _verify_error("resolution_events_mismatch", turn_index + 1, PureStateHash.hash_value(expected_events_variant), PureStateHash.hash_value(actual_events))
+				return _verify_error("resolution_events_mismatch", recorded_turn, PureStateHash.hash_value(expected_events_variant), PureStateHash.hash_value(actual_events), "events")
 		state = next_state
 
 	var final_actual := PureStateHash.hash_state(state)
 	var result: Dictionary = _dictionary_copy(replay.get("result", {}))
 	var final_expected := str(result.get("final_state_hash", ""))
 	if not final_expected.is_empty() and final_actual != final_expected:
-		return _verify_error("final_state_hash_mismatch", turns.size(), final_expected, final_actual)
+		return _verify_error("final_state_hash_mismatch", recorded_turn, final_expected, final_actual, "final")
 	var source_expected := str(result.get("source_final_state_hash", ""))
 	if not source_expected.is_empty() and final_actual != source_expected:
-		return _verify_error("source_final_state_hash_mismatch", turns.size(), source_expected, final_actual)
+		return _verify_error("source_final_state_hash_mismatch", recorded_turn, source_expected, final_actual, "source_final")
 	return {
 		"valid": true,
 		"verified": true,
 		"diverged_at_turn": 0,
+		"diverged_at_boundary": "",
 		"turns_replayed": turns.size(),
 		"final_state_hash": final_actual,
 		"final_state": state,
@@ -249,12 +256,13 @@ static func _build_error(error: String, turn: int) -> Dictionary:
 	}
 
 
-static func _verify_error(error: String, turn: int, expected: String, actual: String) -> Dictionary:
+static func _verify_error(error: String, turn: int, expected: String, actual: String, boundary := "") -> Dictionary:
 	return {
 		"valid": false,
 		"verified": false,
 		"error": error,
 		"diverged_at_turn": turn,
+		"diverged_at_boundary": boundary,
 		"expected": expected,
 		"actual": actual,
 	}
