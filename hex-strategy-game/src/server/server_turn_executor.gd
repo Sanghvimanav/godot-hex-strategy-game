@@ -72,7 +72,6 @@ static func validate_action(game_state: Dictionary, action: Dictionary, group_na
 	var all_keys: Array = []
 	all_keys.append_array(def_dict.get("move_action_keys", []))
 	all_keys.append_array(def_dict.get("ability_action_keys", []))
-	all_keys.append_array(def_dict.get("passive_action_keys", []))
 	if action_key not in all_keys:
 		return { valid = false, error = "Unit cannot perform %s" % action_key }
 

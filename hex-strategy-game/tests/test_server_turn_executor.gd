@@ -6,6 +6,13 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 static func run_all(tests: Node) -> bool:
 	var ok := _test_restart_opening(tests)
+	if ServerTurnExecutor.validate_action(_make_game_state(), {
+		unit_id = 2, action_key = "attack_passive", path = [], end_point = [-1, 1]
+	}, "zerg").valid:
+		tests._fail("Automatic passive triggers cannot be submitted as a player order")
+		ok = false
+	ok = _test_submission(tests) and ok
+	ok = _test_remote_submission(tests) and ok
 	ok = _test_validate_action_valid_move(tests) and ok
 	ok = _test_validate_action_invalid_path(tests) and ok
 	ok = _test_validate_action_unit_not_found(tests) and ok
@@ -289,4 +296,135 @@ static func _test_restart_opening(tests: Node) -> bool:
 		tests._fail("Restart must retain seats and scenario HP in a fresh instance of the same lobby")
 		return false
 	tests._pass("Server restarts with the configured opening in a new match instance")
+	return true
+
+
+static func _test_submission(tests: Node) -> bool:
+	var server := preload("res://src/server/game_server.gd").new()
+	server.register_host_player()
+	var messages := []
+	server.host_message_received.connect(messages.append)
+	server.receive_host_packet({"type": "create_game", "scenario_id": "eval_phase_fastmove_contact_zergling_vs_scout_hp1"})
+	var state: Dictionary = messages.back().state
+	var submit := {
+		type = "submit_actions", game_id = state.game_id, instance_id = state.instance_id,
+		turn = state.turn, group = "terran", player_id = 1,
+		actions = [{unit_id = state.groups[0].units[0].unit_id, action_key = "rest_no_energy", path = [], end_point = [0, 0]}]
+	}
+	messages.clear()
+	for change in [{turn = 0}, {group = "zerg"}, {player_id = 2}, {game_id = "other"}, {actions = []}]:
+		server.receive_host_packet(submit.merged(change, true))
+	server.receive_host_packet({type = "submit_actions", actions = submit.actions})
+	server.receive_host_packet(submit)
+	server.receive_host_packet(submit.duplicate(true))
+	submit.actions[0].action_key = "attack_ray"
+	server.receive_host_packet(submit)
+	server.receive_host_packet({type = "restart"})
+	server.receive_host_packet(submit)
+	server.free()
+	var types := messages.map(func(m): return m.type)
+	if types != ["submission_rejected", "submission_rejected", "submission_rejected",
+			"submission_rejected", "submission_rejected", "submission_rejected",
+			"submission_accepted", "readiness", "submission_accepted", "submission_rejected",
+			"game_state", "submission_rejected"] or messages[7].ready_groups != ["terran"] \
+			or messages[7].has("state") or messages[7].has("actions") or messages[10].state.has("player_actions"):
+		tests._fail("Only scoped host orders may lock, retry and publish readiness. Got %s" % [types])
+		return false
+	tests._pass("Host submission locks once per match instance and turn")
+	return true
+
+
+static func _poll_until(server: MultiplayerAPI, client: MultiplayerAPI, done: Callable) -> bool:
+	var deadline := Time.get_ticks_msec() + 2000
+	while not done.call() and Time.get_ticks_msec() < deadline:
+		client.poll()
+		server.poll()
+		OS.delay_msec(1)
+	return done.call()
+
+
+static func _test_remote_submission(tests: Node) -> bool:
+	var root := Node.new()
+	tests.add_child(root)
+	var host := SceneMultiplayer.new()
+	tests.get_tree().set_multiplayer(host, root.get_path())
+	var server := preload("res://src/server/game_server.gd").new()
+	server.name = "GameServer"
+	root.add_child(server)
+	server.start_server(null, 0, "127.0.0.1")
+	var client := GameServer.multiplayer
+	var original := client.multiplayer_peer
+	var peer := ENetMultiplayerPeer.new()
+	var messages := []
+	var capture := func(m): messages.append(m)
+	GameServer.server_message_received.connect(capture)
+	var ok: bool = peer.create_client("127.0.0.1", host.multiplayer_peer.host.get_local_port()) == OK
+	if ok:
+		client.multiplayer_peer = peer
+		ok = _poll_until(host, client, func(): return server.get_connected_players().size() == 2)
+	if ok:
+		server.receive_host_packet({type = "create_game", scenario_id = "eval_phase_fastmove_contact_zergling_vs_scout_hp1"})
+		ok = _poll_until(host, client, func(): return messages.size() == 2)
+	if ok:
+		var state: Dictionary = messages.back().state
+		MultiplayerState.is_multiplayer = true
+		MultiplayerState.pending_battle_state = state
+		MultiplayerState.my_group = "zerg"
+		var battle := preload("res://src/battle/battle.tscn").instantiate()
+		tests.add_child(battle)
+		var ui = battle.get_node("turn_ui")
+		var units: UnitsContainer = battle.units
+		EventBus.action_key_selected.emit("reload")
+		var unit := units.get_active_units()[0]
+		var draft := unit.planned_action
+		EventBus.replay_history_changed.emit([1], 1)
+		EventBus.replay_available_changed.emit(true)
+		ok = ok and not ui.replay_button.disabled
+		messages.clear()
+		# The draft mistakenly refers to the opposing Scout.
+		unit.set_meta("unit_id", state.groups[0].units[0].unit_id)
+		ui.execute_button.pressed.emit()
+		ok = _poll_until(host, client, func(): return not messages.is_empty())
+		ok = ok and messages.front().type == "submission_rejected" and units.can_execute_turn() \
+			and not ui.execute_button.disabled and not ui.replay_button.disabled and unit.planned_action == draft
+		var rejection: Dictionary = messages.front()
+		messages.clear()
+		unit.set_meta("unit_id", state.groups[1].units[0].unit_id)
+		ui.execute_button.pressed.emit()
+		GameServer.client_receive_message(rejection)
+		messages.clear()
+		EventBus.execute_turn_requested.emit()
+		EventBus.unit_pick_requested.emit(unit)
+		ok = ok and draft != null and not units.can_execute_turn() and ui.execute_button.disabled and ui.replay_button.disabled and ui.execute_button.text == "Submitting…"
+		_poll_until(host, client, func(): return messages.size() >= 2)
+		ok = ok and messages.map(func(m): return m.type) == ["submission_accepted", "readiness"] \
+			and ui.replay_button.disabled and ui.execute_button.text.contains("Waiting") and unit.planned_action == draft
+		battle.free()
+		MultiplayerState.clear()
+		messages.clear()
+		var host_order := {
+			type = "submit_actions", game_id = state.game_id, instance_id = state.instance_id,
+			turn = state.turn, group = "terran", player_id = 1,
+			actions = [{unit_id = state.groups[0].units[0].unit_id, action_key = "rest_no_energy", path = [], end_point = [0, 0]}]
+		}
+		server.receive_host_packet(host_order)
+		server.receive_host_packet(host_order)
+		var retry := host_order.merged({
+			group = "zerg", player_id = 2,
+			actions = [{unit_id = state.groups[1].units[0].unit_id, action_key = "reload", path = [], end_point = [1, 0]}]
+		}, true)
+		GameServer.server_receive_packet.rpc_id(1, retry)
+		GameServer.server_receive_packet.rpc_id(1, retry.merged({player_id = 1}, true))
+		_poll_until(host, client, func(): return messages.size() >= 4)
+		ok = ok and messages.map(func(m): return m.type) == ["readiness", "game_state", "submission_accepted", "submission_rejected"] \
+			and messages[1].state.turn == 2 and messages[2].turn == 1 and messages[1].state.ready_groups.is_empty()
+	GameServer.server_message_received.disconnect(capture)
+	client.multiplayer_peer = original
+	peer.close()
+	tests.get_tree().set_multiplayer(null, root.get_path())
+	root.free()
+	if not ok:
+		tests._fail("Remote submit should freeze the draft before delivery, then wait. Got %s" % [messages.map(func(m): return m.type)])
+		return false
+	tests._pass("Remote board submits only once, even with delayed delivery")
 	return true

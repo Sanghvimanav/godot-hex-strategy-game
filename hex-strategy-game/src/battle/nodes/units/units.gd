@@ -12,6 +12,9 @@ const DrillScriptAI = preload("res://src/battle/ai/drill_script_ai.gd")
 const UNIT_SCENE := preload("res://src/unit/unit.tscn")
 const MAX_REPLAY_TURN_HISTORY: int = 8
 
+signal submission_changed(detail: String)
+var _submission_attempt := 0
+
 var opening: MatchOpening
 var groups: Array = []
 var ai_group_names: Array[String] = []
@@ -77,6 +80,8 @@ func _ready() -> void:
 	EventBus.llm_retry_requested.connect(_on_llm_retry_requested)
 
 func _on_action_key_selected(action_key: String) -> void:
+	if battle_phase != BattlePhase.Phase.PLANNING:
+		return
 	selected_action_key = action_key
 	_build_combined_acs()
 	# Auto-commit if exactly one option and it's a self-target (e.g. Rest) - no tile click needed
@@ -350,6 +355,36 @@ func apply_server_state(state: Dictionary) -> void:
 	if offline_match == null or offline_match.outcome.is_empty():
 		_begin_planning()
 
+func _submission_scope() -> Dictionary:
+	var state := MultiplayerState.pending_battle_state
+	for group in state.get("groups", []):
+		if group.name == multiplayer_my_group:
+			return {
+				game_id = state.game_id, instance_id = state.instance_id, turn = turn_number,
+				group = multiplayer_my_group, player_id = group.player_id, attempt = _submission_attempt
+			}
+	return {}
+
+
+func receive_submission_status(msg: Dictionary) -> void:
+	var scope := _submission_scope()
+	if scope.is_empty() or msg.get("game_id") != scope.game_id or msg.get("instance_id") != scope.instance_id \
+			or msg.get("turn") != turn_number or battle_phase == BattlePhase.Phase.EXECUTING:
+		return
+	if msg.type == "readiness":
+		submission_changed.emit("Ready · " + ", ".join(msg.ready_groups))
+		return
+	if battle_phase != BattlePhase.Phase.SUBMITTING or msg.get("attempt") != _submission_attempt \
+			or msg.get("player_id") != scope.player_id or msg.get("group") != multiplayer_my_group:
+		return
+	if msg.type == "submission_accepted":
+		battle_phase = BattlePhase.Phase.WAITING
+		submission_changed.emit("")
+	elif msg.type == "submission_rejected":
+		battle_phase = BattlePhase.Phase.PLANNING
+		submission_changed.emit(msg.message)
+
+
 func _submit_actions_to_server() -> void:
 	var actions: Array = []
 	for u in get_active_units():
@@ -370,16 +405,24 @@ func _submit_actions_to_server() -> void:
 	var gs = get_node_or_null("/root/GameServer")
 	if gs == null:
 		return
-	var msg: Dictionary = { type = "submit_actions", actions = actions }
+	_submission_attempt += 1
+	var msg := _submission_scope()
+	if msg.is_empty():
+		return
+	msg.type = "submit_actions"
+	msg.actions = actions
+	# The host may receive its answer synchronously inside receive_host_packet.
+	battle_phase = BattlePhase.Phase.SUBMITTING
+	EventBus.unit_selected_for_planning.emit(null)
+	submission_changed.emit("")
 	if MultiplayerState.is_host:
 		if gs.has_method("receive_host_packet"):
 			gs.receive_host_packet(msg)
 	else:
 		gs.server_receive_packet.rpc_id(1, msg)
-	# Button stays disabled until server sends game_state (turn executed)
 
 func start_battle() -> void:
-	turn_number = 1
+	turn_number = MultiplayerState.pending_battle_state.get("turn", 1) if MultiplayerState.is_multiplayer else 1
 	match_had_llm_validated_plan = false
 	_llm_previous_response_id = ""
 	_drill_llm_group_planned.clear()
@@ -999,7 +1042,7 @@ func _on_llm_retry_requested() -> void:
 	call_deferred("_llm_batch_run_async", schedule_gen)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if battle_phase == BattlePhase.Phase.EXECUTING:
+	if battle_phase != BattlePhase.Phase.PLANNING:
 		return
 
 	if event is InputEventMouseMotion:
@@ -1648,6 +1691,8 @@ func _store_replay_recording_for_turn(turn_played: int, recording: Dictionary) -
 	_emit_replay_history_changed(turn_played)
 
 func _on_unit_pick_requested(unit: Unit) -> void:
+	if battle_phase != BattlePhase.Phase.PLANNING:
+		return
 	_select_unit_for_planning(unit)
 
 func _on_replay_turn_requested(requested_turn: int) -> void:

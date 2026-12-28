@@ -30,21 +30,23 @@ func _ready() -> void:
 
 
 ## Call from the host scene (e.g. lobby _setup_host) to start listening. Pass ShareLabel to show IP.
-func start_server(share_label: Node = null) -> void:
+func start_server(share_label: Node = null, port := PORT, bind_ip := "*") -> void:
 	if _peer != null:
 		return
 	_peer = ENetMultiplayerPeer.new()
-	var err: int = _peer.create_server(PORT, MAX_CLIENTS)
+	_peer.set_bind_ip(bind_ip)
+	var err: int = _peer.create_server(port, MAX_CLIENTS)
 	if err != OK:
-		push_error("Server failed to listen on port %d: %s" % [PORT, error_string(err)])
+		push_error("Server failed to listen on port %d: %s" % [port, error_string(err)])
 		return
 	multiplayer.multiplayer_peer = _peer
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
-	print("Hex strategy game server (ENet) listening on port %d" % PORT)
+	port = _peer.host.get_local_port()
+	print("Hex strategy game server (ENet) listening on port %d" % port)
 	if share_label is Label:
 		var local_ip: String = _get_local_ip()
-		share_label.text = "Share with friend:\n%s:%d\n\n(Port 8081 must be open if they're on another network)" % [local_ip, PORT]
+		share_label.text = "Share with friend:\n%s:%d\n\n(Port 8081 must be open if they're on another network)" % [local_ip, port]
 	register_host_player()
 
 
@@ -103,6 +105,7 @@ func _initialize_match(game: Dictionary, seats: Dictionary) -> void:
 	game.scenario_id = scenario.id
 	game.phase = "planning"
 	game.player_actions = {}
+	game.accepted = {}
 	for group in game.groups:
 		group.ai = false
 		group.player_id = seats.get(group.name)
@@ -136,7 +139,7 @@ func _serialize_game_state(game: Dictionary) -> Dictionary:
 		turn = game.turn,
 		groups = groups_ser,
 		tile_resources = game.get("tile_resources", {}).duplicate(true),
-		player_actions = game.player_actions.duplicate(true),
+		ready_groups = game.player_actions.keys(),
 		roster = _build_roster(game)
 	}
 
@@ -362,70 +365,7 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 			})
 			_broadcast_to_game(game, { type = "game_state", state = _serialize_game_state(game) })
 		"submit_actions":
-			var gid: String = _player_game_id.get(player_id, "")
-			if gid == "":
-				_send_to_player(player_id, { type = "error", message = "Not in a game" })
-				return
-			var game = _games.get(gid)
-			if game == null:
-				return
-			var my_group = null
-			for g in game.groups:
-				if g.get("player_id") == player_id:
-					my_group = g
-					break
-			if my_group == null:
-				_send_to_player(player_id, { type = "error", message = "No group assigned" })
-				return
-			var actions: Array = msg.get("actions", []) if msg.get("actions") is Array else []
-			print("[SUBMIT] player_id=%d group=%s actions=%d" % [player_id, str(my_group.name), actions.size()])
-			for action in actions:
-				var result: Dictionary = ServerTurnExecutor.validate_action(game, action, my_group.name)
-				if not result.get("valid", false):
-					print("[SUBMIT] invalid action for group %s: %s" % [str(my_group.name), str(result.get("error", "Invalid action"))])
-					_send_to_player(player_id, { type = "error", message = result.get("error", "Invalid action") })
-					return
-			game.player_actions[my_group.name] = actions
-			print("[SUBMIT] stored actions for group=%s, total_groups_with_actions=%d" % [str(my_group.name), game.player_actions.size()])
-			_broadcast_to_game(game, {
-				type = "player_actions_received",
-				group = my_group.name,
-				state = _serialize_game_state(game)
-			})
-			if _all_human_groups_ready(game):
-				print("[TURN] all human groups ready; executing turn for game_id=%s turn=%d" % [game.game_id, game.turn])
-				game.phase = "executing"
-				var turn_result: Dictionary = ServerTurnExecutor.execute_turn(game, game.player_actions)
-				game.turn += 1
-				game.phase = "planning"
-				game.player_actions = {}
-				var winner: String = ServerTurnExecutor.check_win_condition(game)
-				_broadcast_to_game(game, {
-					type = "game_state",
-					state = _serialize_game_state(game),
-					turn_result = turn_result
-				})
-				if winner != "":
-					_broadcast_to_game(game, {
-						type = "game_over",
-						winner = winner,
-						message = "%s wins!" % winner
-					})
-				else:
-					var any_alive: bool = false
-					for g in game.groups:
-						if g.get("ai", false):
-							continue
-						for u in g.units:
-							if u.get("health", 0) > 0:
-								any_alive = true
-								break
-					if not any_alive:
-						_broadcast_to_game(game, {
-							type = "game_over",
-							winner = null,
-							message = "Draw!"
-						})
+			_submit_actions(player_id, msg)
 		"restart":
 			var gid: String = _player_game_id.get(player_id, "")
 			if gid == "":
@@ -470,3 +410,103 @@ func _create_game(scenario_id: String, host_player_id: int) -> Dictionary:
 	game.groups[0].player_id = host_player_id
 	_games[game_id] = game
 	return game
+
+
+func _submission_reply(player_id: int, msg: Dictionary, error := "") -> void:
+	_send_to_player(player_id, {
+		type = "submission_accepted" if error.is_empty() else "submission_rejected",
+		game_id = msg.get("game_id"), instance_id = msg.get("instance_id"), turn = msg.get("turn"),
+		group = msg.get("group"), player_id = player_id, attempt = msg.get("attempt"), message = error
+	})
+
+
+func _submit_actions(player_id: int, msg: Dictionary) -> void:
+	var game: Dictionary = _games.get(_player_game_id.get(player_id, ""), {})
+	if game.is_empty() or msg.get("game_id") != game.game_id or msg.get("instance_id") != game.instance_id \
+			or not msg.get("turn") is int or msg.get("player_id") != player_id:
+		_submission_reply(player_id, msg, "Invalid match, player or turn")
+		return
+	for group in game.groups:
+		if group.player_id != player_id or group.name != msg.get("group"):
+			continue
+		var orders: Dictionary = game.accepted.get(msg.turn, {})
+		if orders.has(player_id):
+			# A lost acknowledgement can arrive after the turn has already resolved.
+			_submission_reply(player_id, msg, "" if orders[player_id] == msg.get("actions") else "Orders already locked")
+			return
+		if msg.turn != game.turn or game.phase != "planning":
+			_submission_reply(player_id, msg, "Turn closed")
+			return
+		var error := _validate_orders(game, group, msg.get("actions"))
+		if not error.is_empty():
+			_submission_reply(player_id, msg, error)
+			return
+		orders[player_id] = msg.actions.duplicate(true)
+		game.accepted[msg.turn] = orders
+		game.player_actions[group.name] = msg.actions.duplicate(true)
+		_submission_reply(player_id, msg)
+		_broadcast_to_game(game, {
+			type = "readiness", game_id = game.game_id, instance_id = game.instance_id,
+			turn = game.turn, ready_groups = game.player_actions.keys()
+		})
+		_execute_if_ready(game)
+		return
+	_submission_reply(player_id, msg, "Wrong side")
+
+
+func _valid_cell(cell: Variant) -> bool:
+	return cell is Array and cell.size() == 2 and cell[0] is int and cell[1] is int
+
+
+func _validate_orders(game: Dictionary, group: Dictionary, actions: Variant) -> String:
+	var alive: int = group.units.filter(func(u): return u.health > 0).size()
+	if not actions is Array or actions.is_empty() or actions.size() != alive:
+		return "Choose one action per active unit"
+	var seen := {}
+	for action in actions:
+		if not action is Dictionary or not action.get("unit_id") is int or seen.has(action.unit_id) \
+				or not action.get("action_key") is String or not _valid_cell(action.get("end_point")) \
+				or not action.get("path") is Array or not action.path.all(_valid_cell):
+			return "Invalid unit or action"
+		seen[action.unit_id] = true
+		var result := ServerTurnExecutor.validate_action(game, action, group.name)
+		if not result.valid:
+			return result.error
+	return ""
+
+
+func _execute_if_ready(game: Dictionary) -> void:
+	if _all_human_groups_ready(game):
+		print("[TURN] all human groups ready; executing turn for game_id=%s turn=%d" % [game.game_id, game.turn])
+		game.phase = "executing"
+		var turn_result: Dictionary = ServerTurnExecutor.execute_turn(game, game.player_actions)
+		game.turn += 1
+		game.phase = "planning"
+		game.player_actions = {}
+		var winner: String = ServerTurnExecutor.check_win_condition(game)
+		_broadcast_to_game(game, {
+			type = "game_state",
+			state = _serialize_game_state(game),
+			turn_result = turn_result
+		})
+		if winner != "":
+			_broadcast_to_game(game, {
+				type = "game_over",
+				winner = winner,
+				message = "%s wins!" % winner
+			})
+		else:
+			var any_alive: bool = false
+			for g in game.groups:
+				if g.get("ai", false):
+					continue
+				for u in g.units:
+					if u.get("health", 0) > 0:
+						any_alive = true
+						break
+			if not any_alive:
+				_broadcast_to_game(game, {
+					type = "game_over",
+					winner = null,
+					message = "Draw!"
+				})
