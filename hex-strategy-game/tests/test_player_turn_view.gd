@@ -83,6 +83,18 @@ static func _round_trip(tests: Node) -> bool:
 			or TurnResult.rebuild_state(restored.starting_state, restored.phases, 8) != restored.final_state:
 		tests._fail("The other side sees its casualty and advances to the next turn after JSON replay")
 		return false
+	var missing_change := wire.duplicate(true)
+	missing_change.phases[3].unit_changes.erase("@2")
+	var missing_visibility := wire.duplicate(true)
+	missing_visibility.phases[3].unit_changes["@2"].erase("disappeared")
+	var bad_path := wire.duplicate(true)
+	bad_path.phases[2].actions[0].path[0] = []
+	var bad_state := wire.duplicate(true)
+	bad_state.starting_state.groups[0].units[0].cell = []
+	for invalid in [missing_change, missing_visibility, bad_path, bad_state]:
+		if not View.from_dict(invalid).is_empty():
+			tests._fail("Malformed coordinates and incomplete victim changes must fail before playback")
+			return false
 	wire.phases[3].hits[0].erase("target_id")
 	if not View.from_dict(wire).is_empty():
 		tests._fail("Reject incomplete player views")

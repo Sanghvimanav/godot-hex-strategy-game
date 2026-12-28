@@ -31,7 +31,7 @@ static func prepare(record: Dictionary, before: Dictionary, after: Dictionary, o
 		if not action is Dictionary or action.get("type") != "move":
 			continue
 		var id := int(action.get("unit_id", -1))
-		var timing = action.get("movement_phase", timings.get(id, "move"))
+		var timing = action.get("movement_phase", timings.get(id, ""))
 		var path = action.get("path")
 		if timing not in TurnExecutionCore.MOVE_TYPES or not path is Array or path.size() < 2:
 			continue

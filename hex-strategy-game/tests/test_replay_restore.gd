@@ -8,6 +8,7 @@ static func run_all(tests: Node) -> bool:
 	ok = await _test_fast_move_playback(tests, false, true) and ok
 	ok = await _test_fast_move_playback(tests, false) and ok
 	ok = await _test_fast_move_playback(tests, true) and ok
+	ok = await _test_fast_move_playback(tests, true, false, true) and ok
 	ok = _test_apply_scenario_uses_health_and_energy_overrides(tests) and ok
 	ok = _test_replay_summary_panel_stays_open(tests) and ok
 	ok = await _test_restored_unit_stays_visible(tests) and ok
@@ -15,7 +16,7 @@ static func run_all(tests: Node) -> bool:
 	ok = await _test_resync_revives_hidden_unit(tests) and ok
 	return ok
 
-static func _test_fast_move_playback(tests: Node, legacy: bool, detailed := false) -> bool:
+static func _test_fast_move_playback(tests: Node, legacy: bool, detailed := false, ambiguous := false) -> bool:
 	var container := _make_container()
 	tests.add_child(container)
 	var state := {"groups": [
@@ -44,6 +45,8 @@ static func _test_fast_move_playback(tests: Node, legacy: bool, detailed := fals
 		state = turn.final_state.merged({"game_id": "match", "instance_id": "first"})
 	else:
 		result = ServerTurnExecutor.execute_turn(state, orders)
+	if ambiguous:
+		result.erase("summary")
 	if legacy:
 		# Older hosts collapsed every movement phase into "move".
 		for action in result.actions:
@@ -66,6 +69,12 @@ static func _test_fast_move_playback(tests: Node, legacy: bool, detailed := fals
 	var lines: Array = []
 	var attack_cells: Array = []
 	var expected := [["fast move", Vector2(1, 0), Vector2(1, 0)], ["move", Vector2(1, 0), Vector2(2, 0)]]
+	if ambiguous:
+		container.free()
+		if not moves.is_empty():
+			tests._fail("Unknown movement timing must be omitted while reconciling the final snapshot")
+			return false
+		return ok
 	if moves != expected:
 		tests._fail("Live playback must preserve movement timing: %s" % [moves])
 		container.free()
