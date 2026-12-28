@@ -139,7 +139,7 @@ static func _apply_stun_effect(unit_dict: Dictionary, duration: int) -> void:
 	unit_dict["effects"] = effects
 
 ## End-of-turn effect ticking for dictionary state (server/core parity with Unit.tick_effects()).
-static func _tick_unit_effects(unit_dict: Dictionary) -> void:
+static func _tick_unit_effects(unit_dict: Dictionary, result: TurnResult) -> void:
 	var effects: Array = unit_dict.get("effects", [])
 	if effects.is_empty():
 		return
@@ -152,33 +152,50 @@ static func _tick_unit_effects(unit_dict: Dictionary) -> void:
 		if duration <= 0:
 			continue
 		if bool(effect.get("pending_first_tick", false)):
+			if result != null:
+				result.record_effect(unit_dict, effect, "activate")
 			effect["pending_first_tick"] = false
 			next_effects.append(effect)
 			continue
 		var kind: String = str(effect.get("kind", ""))
+		var event_id := -1
+		if result != null:
+			event_id = result.record_effect(unit_dict, effect, "tick")
 		if kind == "HealOverTime":
 			var params: Dictionary = effect.get("params", {})
 			var heal_per_turn: int = int(params.get("heal_per_turn", 0))
 			if heal_per_turn > 0:
 				var max_health: int = int(unit_dict.get("max_health", 2))
 				var health_now: int = int(unit_dict.get("health", max_health))
+				if result != null:
+					result.record_effect_heal(event_id, unit_dict, heal_per_turn)
 				unit_dict["health"] = mini(health_now + heal_per_turn, max_health)
 		duration -= 1
 		if duration > 0:
 			effect["duration"] = duration
 			next_effects.append(effect)
+		elif result != null:
+			effect["duration"] = 0
+			result.record_effect(unit_dict, effect, "expire")
 	unit_dict["effects"] = next_effects
 
-static func _tick_all_effects(game_state: Dictionary) -> void:
+static func _tick_all_effects(game_state: Dictionary, result: TurnResult) -> void:
 	for group in game_state.get("groups", []):
 		for unit in group.get("units", []):
 			if int(unit.get("health", 0)) <= 0:
 				continue
-			_tick_unit_effects(unit)
+			if result == null or not unit.has("effects") or unit.effects.is_empty():
+				_tick_unit_effects(unit, result)
+				continue
+			var change := result.unit_change(unit, group)
+			change.before.effects = unit.effects.duplicate(true)
+			_tick_unit_effects(unit, result)
+			change.after.effects = unit.effects.duplicate(true)
+			change.after.health = unit.health
 
 ## Depletes finite resource at cell if game_state has tile_resources.
 ## Supports value form: key -> int, and dictionary form: key -> { amount = int, ... }.
-static func _deplete_tile_resource(game_state: Dictionary, cell: Variant, amount: int) -> int:
+static func _deplete_tile_resource(game_state: Dictionary, cell: Variant, amount: int, result: TurnResult) -> int:
 	if amount <= 0:
 		return 0
 	var tile_resources = game_state.get("tile_resources")
@@ -199,6 +216,10 @@ static func _deplete_tile_resource(game_state: Dictionary, cell: Variant, amount
 		return 0
 	var consumed: int = mini(current_amount, amount)
 	var next_amount: int = current_amount - consumed
+	if result != null:
+		var changes: Dictionary = result.phases.back().tile_changes
+		if not changes.has(key):
+			changes[key] = {"before": entry.duplicate(true) if entry is Dictionary else entry}
 	if entry is Dictionary:
 		entry["amount"] = next_amount
 		if entry.has("resource_amount"):
@@ -207,9 +228,11 @@ static func _deplete_tile_resource(game_state: Dictionary, cell: Variant, amount
 	else:
 		tile_resources[key] = next_amount
 	game_state["tile_resources"] = tile_resources
+	if result != null:
+		result.phases.back().tile_changes[key]["after"] = entry.duplicate(true) if entry is Dictionary else next_amount
 	return consumed
 
-static func _extract_tile_resource(game_state: Dictionary, cell: Variant, amount: int) -> Dictionary:
+static func _extract_tile_resource(game_state: Dictionary, cell: Variant, amount: int, result: TurnResult) -> Dictionary:
 	var tile_resources = game_state.get("tile_resources")
 	if not (tile_resources is Dictionary):
 		return { consumed = 0, resource_type = "" }
@@ -218,7 +241,7 @@ static func _extract_tile_resource(game_state: Dictionary, cell: Variant, amount
 	var resource_type: String = ""
 	if entry is Dictionary:
 		resource_type = str(entry.get("resource_type", ""))
-	var consumed: int = _deplete_tile_resource(game_state, cell, amount)
+	var consumed: int = _deplete_tile_resource(game_state, cell, amount, result)
 	return { consumed = consumed, resource_type = resource_type }
 
 static func _get_tile_resource_entry(game_state: Dictionary, cell: Variant) -> Variant:
@@ -322,10 +345,11 @@ static func _apply_phase_stat_deltas(game_state: Dictionary, health_delta_by_id:
 		var health_now: int = int(unit.get("health", max_h))
 		var next_health: int = maxi(0, mini(max_h, health_now + int(health_delta_by_id[uid])))
 		if result != null:
-			result.phases.back().unit_changes[uid] = {
-				"before": {"health": health_now}, "after": {"health": next_health},
-				"removed": next_health <= 0,
-			}
+			var change := result.unit_change(unit, found.group)
+			change.after.health = next_health
+			if next_health <= 0:
+				change.removed = true
+				change.before.merge(unit.duplicate(true))
 		unit["health"] = next_health
 		if next_health <= 0 and int(uid) not in recording.died_ids:
 			recording.died_ids.append(int(uid))
@@ -339,6 +363,10 @@ static func _apply_phase_stat_deltas(game_state: Dictionary, health_delta_by_id:
 			continue
 		var energy_now: int = int(unit.get("energy", 0))
 		var next_energy: int = maxi(0, mini(max_e, energy_now + int(energy_delta_by_id[uid])))
+		if result != null:
+			var change := result.unit_change(unit, found.group)
+			change.before.energy = energy_now
+			change.after.energy = next_energy
 		unit["energy"] = next_energy
 
 static func _get_unit_display_name(unit: Dictionary) -> String:
@@ -552,6 +580,8 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 				var uq: int = int(uc[0])
 				var ur: int = int(uc[1])
 				if action_key in ["reload", "recharge", "rest_no_energy"]:
+					if result != null:
+						result.record_action(entry, uc, [uc])
 					recording.actions.append({
 						type = action_type,
 						unit_id = unit.get("unit_id", -1),
@@ -566,15 +596,26 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 					var tile_resource_type: String = _get_tile_resource_type(game_state, unit_cell)
 					if not _resource_type_allowed(config, tile_resource_type):
 						continue
-					var extraction: Dictionary = _extract_tile_resource(game_state, unit_cell, extract_amount)
+					var extraction: Dictionary = _extract_tile_resource(game_state, unit_cell, extract_amount, result)
+					var extraction_id := -1
+					if result != null:
+						extraction_id = result.record_action(entry, uc, [uc])
+						result.phases.back().actions[extraction_id]["extraction"] = extraction
 					var consumed: int = int(extraction.get("consumed", 0))
 					var resource_type: String = str(extraction.get("resource_type", ""))
 					if consumed > 0:
 						var group_gain: int = int(config.get("group_resource_gain", consumed))
+						var inventory: Dictionary
+						if result != null:
+							inventory = entry.group.get("resources", {}).duplicate(true)
 						_add_group_resource(entry.group, resource_type, group_gain)
+						if result != null:
+							result.record_inventory(entry.group, inventory)
 						var heal_amount: int = int(config.get("heal_amount", 0))
 						if heal_amount > 0:
 							_add_stat_delta(phase_health_delta_by_id, int(unit.get("unit_id", -1)), heal_amount)
+							if result != null:
+								result.record_hit(extraction_id, unit, "heal", heal_amount)
 					recording.actions.append({
 						type = action_type,
 						unit_id = unit.get("unit_id", -1),
@@ -591,7 +632,7 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 				var tile_resource_depletion: int = int(config.get("tile_resource_depletion", 0))
 				if tile_resource_depletion > 0:
 					for cell in target_cells:
-						_deplete_tile_resource(game_state, cell, tile_resource_depletion)
+						_deplete_tile_resource(game_state, cell, tile_resource_depletion, result)
 				var action_id := -1
 				var attacker_group_name: String = entry.group.get("name", "")
 				if action_key in ["heal_adjacent", "support_adjacent", "resupply_adjacent"]:
@@ -636,9 +677,21 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 								result.record_hit(action_id, o.unit, "damage", damage_amount)
 							_add_stat_delta(phase_health_delta_by_id, uid, -damage_amount)
 							if stun_duration > 0:
+								if result != null:
+									var before: Dictionary = result.unit_change(o.unit, o.group).before
+									if not before.has("effects") and o.unit.has("effects"):
+										before.effects = o.unit.effects.duplicate(true)
 								_apply_stun_effect(o.unit, stun_duration)
+								if result != null:
+									result.record_effect(o.unit, o.unit.effects.back(), "apply", action_id)
+									result.unit_change(o.unit, o.group).after.effects = o.unit.effects.duplicate(true)
 					if config.get("self_damage", false):
-						_add_stat_delta(phase_health_delta_by_id, unit_id, -int(config.get("self_damage_amount", 999)))
+						var cost := int(config.get("self_damage_amount", 999))
+						_add_stat_delta(phase_health_delta_by_id, unit_id, -cost)
+						if result != null:
+							if action_id == -1:
+								action_id = result.record_targeted_action(entry, uc, target_cells)
+							result.record_hit(action_id, unit, "self_damage", cost)
 				recording.actions.append({
 					type = action_type,
 					unit_id = unit.get("unit_id", -1),
@@ -704,7 +757,13 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 					"is_active": true
 				}
 				entry.group.get("units", []).append(new_unit)
+				var inventory: Dictionary
+				if result != null:
+					result.record_spawn(entry, new_unit, spawn_self_dmg)
+					inventory = entry.group.get("resources", {}).duplicate(true)
 				_consume_group_resources_for_spawn(entry.group, config)
+				if result != null:
+					result.record_inventory(entry.group, inventory)
 				recording.actions.append({
 					type = "spawn",
 					unit_id = unit.get("unit_id", -1),
@@ -726,7 +785,7 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 		for order in submitted_by_id.values():
 			if order.cancelled:
 				result.record_cancellation(order)
-	_tick_all_effects(game_state)
+	_tick_all_effects(game_state, result)
 	recording["summary"] = _finalize_submitted_action_summary(submitted_by_id, ordered_submission_ids)
 
 	return recording
