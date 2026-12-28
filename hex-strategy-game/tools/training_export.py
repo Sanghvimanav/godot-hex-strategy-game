@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -12,9 +13,15 @@ from experiment_records import check_pools
 def validate(plan, seeds, checkpoint):
     record = plan["record"]
     registry = plan["registry"]
-    check_pools(record, registry, "selection")
+    training_seeds = check_pools(record, registry, "selection")
     if record["status"] not in {"planned", "in_progress"}:
         raise ValueError("use a planned or active Experiment record")
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent, text=True,
+    ).strip()
+    frozen = record["frozen_conditions"]
+    if frozen["code_revision"] != "git:" + revision or frozen["rules_version"] != revision:
+        raise ValueError("code revision and rules version must match the exporter checkout")
     source = plan["source_id"]
     if checkpoint and source == "diverse-variations":
         raise ValueError("neural openings require a separate training source")
@@ -24,11 +31,9 @@ def validate(plan, seeds, checkpoint):
         for item in record["data_sources"] if item["source_id"] in training
     ):
         raise ValueError("only declared self-play sources are eligible")
-    known = json.loads(Path(__file__).with_name("known_datasets.json").read_text())
-    datasets = {item["source_id"]: item for item in known["datasets"] + registry["datasets"]}
     if not seeds or any(type(seed) is not int or seed <= 0 for seed in seeds):
         raise ValueError("explicit positive training seeds required")
-    if not set(seeds) <= set(datasets[source]["seeds"]):
+    if not set(seeds) <= training_seeds[source]:
         raise ValueError("unregistered training opening")
     ancestry = plan["ancestry"]
     if not isinstance(ancestry, list) or bool(ancestry) != bool(checkpoint):
@@ -57,7 +62,8 @@ def validate(plan, seeds, checkpoint):
         "ancestry": ancestry,
         "experiment_id": record["experiment_id"],
         "source_id": source,
-        "rules_version": record["frozen_conditions"]["rules_version"],
+        "rules_version": revision,
+        "code_revision": "git:" + revision,
         "training_source_ids": sorted(training),
     }
 
@@ -68,5 +74,5 @@ if __name__ == "__main__":
         result = validate(json.loads(plan), json.loads(sys.argv[2]), sys.argv[3])
         result["plan_sha256"] = hashlib.sha256(plan).hexdigest()
         print(json.dumps(result))
-    except (ValueError, TypeError, KeyError, OSError, IndexError) as error:
+    except (ValueError, TypeError, KeyError, OSError, IndexError, subprocess.CalledProcessError) as error:
         sys.exit(f"Training preflight failed: {error}")

@@ -89,6 +89,25 @@ static func _test_terminal_game_emits_paired_value_examples(tests: Node) -> bool
 		tests._fail("training example should record self-play search budgets: %s" % source)
 		return false
 
+	for seat in [0, 1]:
+		var flipped := result.duplicate(true)
+		flipped.examples[seat].outcome *= -1
+		if TrainingExport.project(flipped, state, "fixture"):
+			tests._fail("accepted a flipped value label for seat %d" % seat)
+			return false
+	var wrong := result.duplicate(true)
+	wrong.winner = "terran"
+	wrong.trace.winner = "terran"
+	for row in wrong.examples:
+		row.winner = "terran"
+		row.outcome *= -1
+	if TrainingExport.project(wrong, state, "fixture"):
+		tests._fail("accepted a winner inconsistent with replayed elimination")
+		return false
+	if not TrainingExport.project(result.duplicate(true), state, "fixture"):
+		tests._fail("rejected paired values for replayed Zerg win")
+		return false
+
 	var jsonl := PureStateTrainingData.to_jsonl(examples)
 	var lines := jsonl.strip_edges().split("\n", false)
 	if lines.size() != 4:

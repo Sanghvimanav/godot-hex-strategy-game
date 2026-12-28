@@ -133,6 +133,8 @@ def train(args: argparse.Namespace) -> dict:
     all_examples = load_jsonl_examples(args.data)
     if not all_examples:
         raise ValueError("dataset is empty")
+    if any("training_export" in row.get("source", {}) for row in all_examples):
+        raise ValueError("training exports require verified ranking provenance before ranked training")
     all_pairs = load_ranking_pairs(args.ranking_data)
     if not all_pairs:
         raise ValueError("ranking dataset is empty")

@@ -475,13 +475,14 @@ EVALUATION_POOLS = {
 }
 
 
-def check_pools(record: dict[str, Any], registry: dict[str, Any], purpose: str) -> None:
-    """Check declared evidence for a new comparison without rewriting a verdict."""
+def check_pools(record: dict[str, Any], registry: dict[str, Any], purpose: str) -> dict[str, set[int]]:
+    """Validate the comparison and return the checked training seeds by source."""
     validate_record(record)
     datasets = _require_list(_require_mapping(registry, "registry").get("datasets"), "datasets")
     if set(registry) - {"datasets", "retired"}:
         raise ValidationError("unknown registry field")
     known = _load_json(Path(__file__).with_name("known_datasets.json"))
+    training_seeds = {}
     pools = {}
     identities = set()
     for dataset in known["datasets"] + datasets:
@@ -506,6 +507,8 @@ def check_pools(record: dict[str, Any], registry: dict[str, Any], purpose: str) 
         if identities.intersection(keys):
             raise ValidationError("datasets share an opening seed or trace")
         identities.update(keys)
+        if training:
+            training_seeds[source] = set(seeds)
 
     for source in _require_list(registry.get("retired", []), "retired"):
         if pools.get(_require_string(source, "retired[]")) != "sealed":
@@ -524,6 +527,7 @@ def check_pools(record: dict[str, Any], registry: dict[str, Any], purpose: str) 
         raise ValidationError("evaluation fixture has a training role")
     if pools.get(fixture) != EVALUATION_POOLS[purpose]:
         raise ValidationError("fixture unavailable for requested purpose")
+    return {source: training_seeds[source] for source in training_ids}
 
 
 def _load_json(path: Path) -> dict[str, Any]:

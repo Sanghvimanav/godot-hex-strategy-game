@@ -26,8 +26,10 @@ reservations. No human examples, retired games or diagnostic fixtures qualify.
 ## Dry runs from the repository root
 
 Use [AI checks](checks.md) to import Godot first. Set `PYTHON` to Python 3.11.
-Use absolute paths. Set the handwritten record's rules version to the current
-commit. The wrapper injects this automatically.
+Use absolute paths. For both records, set `frozen_conditions.code_revision` to
+`git:<full HEAD SHA>` and `rules_version` to that SHA without the prefix.
+Preflight checks both against the exporter checkout. Use a clean worktree
+because this check identifies HEAD and cannot attest uncommitted changes.
 
 ```sh
 hex-strategy-game/tools/run_self_play_dataset.sh --preset=diverse \
@@ -60,14 +62,16 @@ does not enforce authorization or a wall-clock timeout.
 
 Both exporters write `examples.jsonl` and the SHA-256 of the exact bytes as
 `manifest.json` → `value_sha256`. Self-play merge validates each digest and
-computes a fresh digest after sorting. Each row retains schema v1 with
+requires each terminal value row to carry its manifest's exact receipt.
+It computes a fresh digest after sorting. Each row retains schema v1 with
 `source.training_export` carrying the contract version, plan digest,
-Experiment ID, training IDs, rules and checkpoint chain. Input `state` is
+Experiment ID, training IDs, code revision, rules and checkpoint chain. Input `state` is
 the perspective's `GameplayAI.observe` projection, including sighting history
 from the start even when exploration rows begin later. Use only observation
 features for inference. Seeds, lineage, outcomes and private ReplayV1 traces
 are metadata or supervision. Replay reconstruction checks the pre-turn
-and final state hashes. Failed games and caps have no value labels.
+and final state hashes. The exporter checks the declared winner and each
+perspective's label against the verified final state. Failed games and caps have no value labels.
 
 For **value prediction**, `target_kind=terminal_value` uses +1 for a win,
 −1 for a loss and 0 for a terminal draw, from each seat. For **plan proposal**,
@@ -76,7 +80,8 @@ emitted here. Offline decision matrices contain privileged teacher data.
 A separate proposal dataset needs legal candidates, observation-aligned
 targets and training provenance before use.
 
-Both value trainers require `--split-key source.base_scenario_id` with
+Ranked training rejects these exports until ranking pairs have verifiable
+training provenance. The value-only trainer requires `--split-key source.base_scenario_id` with
 a positive validation fraction for these rows. At least two labeled families
 must survive. Keep all rotations, mirrored seats, policy repeats and sibling
 examples in the same family. Mixing with legacy rows or smoke diagnostics

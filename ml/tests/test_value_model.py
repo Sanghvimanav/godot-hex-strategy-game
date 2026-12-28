@@ -33,6 +33,7 @@ from ml.value_model.metrics import (
 )
 from ml.value_model.model import HexValueNet
 from ml.value_model.train import train
+from ml.value_model.train_ranked import train as train_ranked
 
 
 def _unit(unit_id: int, kind: str, cell: list[int], health: int = 2, energy: int = 0) -> dict:
@@ -154,6 +155,17 @@ class ValueModelTests(unittest.TestCase):
         rows[0]["source"]["training_export"] = {"diagnostic": True}
         with self.assertRaises(ValueError):
             split_examples_by_group(rows, group_key=key)
+
+    def test_ranked_training_rejects_guarded_exports_before_reading_pairs(self):
+        row = _example()
+        row["source"]["training_export"] = {"source_id": "new"}
+        row["target_kind"] = "terminal_value"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "examples.jsonl"
+            path.write_text(json.dumps(row))
+            args = argparse.Namespace(seed=0, data=path, ranking_data=Path(tmp) / "unverified.jsonl")
+            with self.assertRaisesRegex(ValueError, "ranking provenance"):
+                train_ranked(args)
 
     def test_jsonl_loader(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

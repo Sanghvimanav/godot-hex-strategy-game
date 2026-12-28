@@ -22,6 +22,8 @@ class TrainingExportTests(unittest.TestCase):
         self.checkpoint.write_bytes(b"fixture")
         self.digest = hashlib.sha256(b"fixture").hexdigest()
         record = arena_planned_record()
+        self.revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=PROJECT, text=True).strip()
+        record["frozen_conditions"].update(code_revision="git:" + self.revision, rules_version=self.revision)
         record["frozen_conditions"]["fixture_or_seed_source"] = "validation"
         record["frozen_conditions"]["challenger"]["model_or_checkpoint"] = self.digest
         record["pipeline"]["training_source_ids"] = ["new", "old"]
@@ -62,6 +64,18 @@ class TrainingExportTests(unittest.TestCase):
             self.assertNotEqual(self.validate().returncode, 0)
         source.update(pool="development", training=True, seeds=[1701, 9620])
         self.assertNotEqual(self.validate((1701, 9620)).returncode, 0)
+
+    def test_preflight_binds_revision_and_rules_to_checkout(self):
+        result = self.validate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        frozen = self.plan["record"]["frozen_conditions"]
+        for key, wrong in (("code_revision", "git:" + "0" * 40), ("rules_version", "stale")):
+            with self.subTest(key=key):
+                original = frozen[key]
+                frozen[key] = wrong
+                self.assertNotEqual(self.validate().returncode, 0)
+                frozen[key] = original
+        self.assertEqual(json.loads(result.stdout)["code_revision"], "git:" + self.revision)
 
     def test_checkpoint_bytes_and_complete_parent_chain(self):
         first = self.plan["ancestry"][0]
@@ -133,7 +147,7 @@ class TrainingExportTests(unittest.TestCase):
         record["data_sources"] = [record["data_sources"][0],
                                   {"source_id": "diverse-variations", "role": "self_play_training"}]
         self.plan.update(source_id="diverse-variations", ancestry=[])
-        args = ("--dry-run", "--rules-version=rules-v1")
+        args = ("--dry-run", f"--rules-version={self.revision}")
         result = self.export("self_play", "--preset=diverse", *args)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('"games":46', result.stdout)

@@ -30,6 +30,7 @@ static func preflight(args: Dictionary, jobs: Array, seed_key: String, checkpoin
 	return receipt
 
 
+const Rules = preload("res://src/simulation/pure_state_command_hex_rules.gd")
 const Replay = preload("res://src/simulation/pure_state_replay_v1.gd")
 const StateHash = preload("res://src/simulation/pure_state_hash.gd")
 const Planner = preload("res://src/battle/ai/gameplay_ai.gd")
@@ -53,6 +54,22 @@ static func project(result: Dictionary, initial: Dictionary, rules: String) -> b
 		result["examples"] = []
 		result["example_count"] = 0
 		return true
+	# ReplayV1 copies the declared winner. Only the hash-verified state is authoritative.
+	var outcome: Dictionary = trace.final_state.get("turn_outcome", {})
+	if trace.turns.is_empty():
+		outcome = Rules.elimination_outcome(trace.final_state, groups[0], groups[1])
+	if outcome.is_empty() or outcome.termination_reason != trace.termination_reason:
+		return false
+	if outcome.winner != trace.winner or outcome.winner != result.winner:
+		return false
+	for example in result.examples:
+		if example.perspective_group not in groups or example.winner != outcome.winner:
+			return false
+		var expected := 0.0
+		if outcome.winner != "":
+			expected = 1.0 if example.perspective_group == outcome.winner else -1.0
+		if example.outcome != expected:
+			return false
 	var seats := {groups[0]: Planner.new(), groups[1]: Planner.new()}
 	var observations := []
 	for index in range(trace.turns.size() + 1):
