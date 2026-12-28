@@ -21,6 +21,11 @@ from typing import Any
 BACKFILL_SCHEMA_VERSION = 1
 DEFAULT_SOURCE = Path(__file__).with_name("historical_small_arena_backfill.json")
 RECORDS_CLI = Path(__file__).with_name("experiment_records.py")
+COMBINED_TRIAL_ID = "exp-historical-small-arena-v5-lr1e-3-2026-09"
+SPLIT_TRIAL_IDS = {
+    "exp-historical-small-arena-v5-lr1e-3-initial-2026-09",
+    "exp-historical-small-arena-v5-lr1e-3-continuation-2026-09",
+}
 RAW_TRACE_KEYS = {"history", "trace", "traces", "raw_trace", "raw_traces"}
 
 
@@ -78,6 +83,13 @@ def write_backfills(root: Path, source: Path) -> None:
     """Create historical records through the public Experiment-record CLI."""
 
     records = load_backfill_records(source)
+    # The record CLI writes one trial at a time. Check for overlapping history before the first write.
+    incoming = {record["experiment_id"] for record in records}
+    related = incoming & (SPLIT_TRIAL_IDS | {COMBINED_TRIAL_ID})
+    if related:
+        trial_ids = related | {path.stem for path in (root / "records").glob("*.json")}
+        if COMBINED_TRIAL_ID in trial_ids and trial_ids & SPLIT_TRIAL_IDS:
+            raise BackfillError("The combined and split Small-Arena trials overlap. Use a fresh records root.")
     with tempfile.TemporaryDirectory() as directory:
         temporary_root = Path(directory)
         for index, record in enumerate(records):

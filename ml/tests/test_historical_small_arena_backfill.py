@@ -67,6 +67,28 @@ class HistoricalSmallArenaBackfillTests(unittest.TestCase):
         self.assertIn("artifact digests", continuation_one_milli["strongest_result"].lower())
         self.assertNotIn("raw_trace", json.dumps([initial_one_milli, continuation_one_milli, three_milli]))
 
+    def test_backfill_leaves_existing_combined_history_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            records = root / "records"
+            records.mkdir()
+            legacy = records / "exp-historical-small-arena-v5-lr1e-3-2026-09.json"
+            source = BACKFILL_TOOL.with_name("historical_small_arena_backfill.json")
+            record = json.loads(source.read_text())["records"][0]
+            record["experiment_id"] = legacy.stem
+            original = json.dumps(record)
+            legacy.write_text(original)
+            result = subprocess.run(
+                [sys.executable, str(BACKFILL_TOOL), "--root", str(root)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("combined", result.stderr)
+            self.assertEqual(list(records.iterdir()), [legacy])
+            self.assertEqual(legacy.read_text(), original)
+            self.assertFalse((root / "catalog.json").exists())
+
     def test_backfill_rejects_raw_trace_payloads_and_duplicate_experiment_ids(self) -> None:
         for records, expected_error in (
             ([{"experiment_id": "exp-a", "raw_trace": []}], "raw trace"),
