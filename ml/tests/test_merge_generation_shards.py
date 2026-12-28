@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -39,6 +40,8 @@ class MergeGenerationShardsTests(unittest.TestCase):
                     {
                         "game_id": game_id,
                         "turn_index": 0,
+                        "source": {"training_export": {"source_id": "synthetic"}},
+                        "target_kind": "terminal_value",
                         "perspective_group": "terran",
                         "opponent_group": "zerg",
                     }
@@ -75,7 +78,18 @@ class MergeGenerationShardsTests(unittest.TestCase):
                     "".join(json.dumps(row) + "\n" for row in traces), encoding="utf-8"
                 )
 
+            for directory in root.iterdir():
+                path = directory / "manifest.json"
+                manifest = json.loads(path.read_text())
+                manifest["training_export"] = {"source_id": "synthetic"}
+                manifest["value_sha256"] = hashlib.sha256((directory / "examples.jsonl").read_bytes()).hexdigest()
+                path.write_text(json.dumps(manifest))
             merged = merge_self_play(root, output)
+            self.assertEqual(merged["value_sha256"], hashlib.sha256((output / "examples.jsonl").read_bytes()).hexdigest())
+            with (directory / "examples.jsonl").open("a") as stream:
+                stream.write(" ")
+            with self.assertRaisesRegex(ValueError, "digest"):
+                merge_self_play(root, output)
             self.assertEqual(merged["generation_shards"], 4)
             self.assertEqual(merged["games_requested"], len(game_ids))
             self.assertEqual(merged["example_count"], len(game_ids))
@@ -83,6 +97,26 @@ class MergeGenerationShardsTests(unittest.TestCase):
             self.assertEqual([game["game_id"] for game in merged["games"]], sorted(game_ids))
             lines = [json.loads(line) for line in (output / "examples.jsonl").read_text().splitlines()]
             self.assertEqual([row["game_id"] for row in lines], sorted(game_ids))
+
+    def test_guarded_merge_rejects_rehashed_rows_without_matching_value_receipts(self):
+        receipt = {"source_id": "synthetic", "plan_sha256": "a" * 64}
+        for row in (
+            {},
+            {"source": {"training_export": dict(receipt, plan_sha256="b" * 64)}, "target_kind": "terminal_value"},
+            {"source": {"training_export": receipt}, "target_kind": "proposal"},
+        ):
+            with self.subTest(row=row), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                data = json.dumps(row).encode()
+                (root / "examples.jsonl").write_bytes(data)
+                (root / "traces.jsonl").touch()
+                (root / "manifest.json").write_text(json.dumps({
+                    "shard_count": 1, "shard_index": 0, "shard_key": "game_id",
+                    "training_export": receipt, "value_sha256": hashlib.sha256(data).hexdigest(),
+                    "example_count": 1, "games_requested": 0,
+                }))
+                with self.assertRaisesRegex(ValueError, "terminal_value"):
+                    merge_self_play(root, root / "output")
 
     def test_counterfactual_merge_keeps_each_decision_whole(self):
         with tempfile.TemporaryDirectory() as tmp:

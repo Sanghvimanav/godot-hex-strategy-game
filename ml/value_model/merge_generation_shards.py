@@ -7,6 +7,7 @@ merge/audit simulation outputs before installing the ML environment.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 from typing import Any, Iterable
@@ -31,11 +32,12 @@ def shard_for_key(key: str, shard_count: int) -> int:
     return stable_hash(key) % shard_count
 
 
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        raise FileNotFoundError(path)
+def _read_jsonl(path: Path, *, expected_digest: str | None = None) -> list[dict[str, Any]]:
+    data = path.read_bytes()
+    if expected_digest is not None and hashlib.sha256(data).hexdigest() != expected_digest:
+        raise ValueError(f"value digest mismatch in {path}")
     rows: list[dict[str, Any]] = []
-    for line_number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for line_number, raw in enumerate(data.decode("utf-8").splitlines(), start=1):
         line = raw.strip()
         if not line:
             continue
@@ -120,6 +122,7 @@ def merge_self_play(root: Path, output: Path) -> dict[str, Any]:
         (
             "manifest_schema_version",
             "training_example_schema_version",
+            "training_export",
             "trace_schema_version",
             "self_play_suite_version",
             "preset",
@@ -137,6 +140,20 @@ def merge_self_play(root: Path, output: Path) -> dict[str, Any]:
 
     for directory, manifest in shards:
         shard_index = int(manifest["shard_index"])
+        guarded = "training_export" in manifest
+        shard_examples = _read_jsonl(
+            directory / "examples.jsonl",
+            expected_digest=str(manifest.get("value_sha256")) if guarded else None,
+        )
+        if guarded:
+            receipt = manifest["training_export"]
+            if not isinstance(receipt, dict) or receipt.get("diagnostic") or not receipt.get("source_id"):
+                raise ValueError("invalid or diagnostic training receipt")
+            for row in shard_examples:
+                source = row.get("source")
+                if (not isinstance(source, dict) or source.get("training_export") != receipt
+                        or row.get("target_kind") != "terminal_value"):
+                    raise ValueError(f"expected terminal_value with matching training receipt in {directory}")
         shard_games = list(manifest.get("games", []))
         for game in shard_games:
             game_id = str(game.get("game_id", ""))
@@ -145,7 +162,7 @@ def merge_self_play(root: Path, output: Path) -> dict[str, Any]:
             if shard_for_key(game_id, shard_count) != shard_index:
                 raise ValueError(f"game {game_id} is in the wrong shard {shard_index}")
         games.extend(shard_games)
-        examples.extend(_read_jsonl(directory / "examples.jsonl"))
+        examples.extend(shard_examples)
         traces.extend(_read_jsonl(directory / "traces.jsonl"))
         for faction in outcomes:
             outcomes[faction] += int(manifest.get("outcomes", {}).get(faction, 0))
@@ -196,6 +213,8 @@ def merge_self_play(root: Path, output: Path) -> dict[str, Any]:
 
     _write_jsonl(output / "examples.jsonl", examples)
     _write_jsonl(output / "traces.jsonl", traces)
+    if "training_export" in first:
+        first["value_sha256"] = hashlib.sha256((output / "examples.jsonl").read_bytes()).hexdigest()
     _write_json(output / "manifest.json", first)
     return first
 

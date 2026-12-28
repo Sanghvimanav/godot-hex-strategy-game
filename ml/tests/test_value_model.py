@@ -33,6 +33,7 @@ from ml.value_model.metrics import (
 )
 from ml.value_model.model import HexValueNet
 from ml.value_model.train import train
+from ml.value_model.train_ranked import train as train_ranked
 
 
 def _unit(unit_id: int, kind: str, cell: list[int], health: int = 2, energy: int = 0) -> dict:
@@ -133,6 +134,38 @@ class ValueModelTests(unittest.TestCase):
         self.assertTrue(train_families.isdisjoint(validation_families))
         held_out = next(iter(validation_families))
         self.assertTrue(all(item["source"]["base_scenario_id"] == held_out for item in validation))
+
+    def test_training_exports_require_complete_family_holdouts(self):
+        rows = [_example(game_id=str(i), scenario_family=family)
+                for i, family in enumerate(("scout", "scout", "hydra"))]
+        for row in rows:
+            row["source"]["training_export"] = {"source_id": "new"}
+            row["target_kind"] = "terminal_value"
+        with self.assertRaises(ValueError):
+            split_examples_by_game(rows)
+        key = "source.base_scenario_id"
+        with self.assertRaises(ValueError):
+            split_examples_by_group(rows[:2], group_key=key)
+        with self.assertRaises(ValueError):
+            split_examples_by_group(rows, group_key="turn_index")
+        with self.assertRaises(ValueError):
+            split_examples_by_group(rows, group_key=key, validation_fraction=0)
+        train_rows, held_out = split_examples_by_group(rows, group_key=key)
+        self.assertEqual(sorted([len(train_rows), len(held_out)]), [1, 2])
+        rows[0]["source"]["training_export"] = {"diagnostic": True}
+        with self.assertRaises(ValueError):
+            split_examples_by_group(rows, group_key=key)
+
+    def test_ranked_training_rejects_guarded_exports_before_reading_pairs(self):
+        row = _example()
+        row["source"]["training_export"] = {"source_id": "new"}
+        row["target_kind"] = "terminal_value"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "examples.jsonl"
+            path.write_text(json.dumps(row))
+            args = argparse.Namespace(seed=0, data=path, ranking_data=Path(tmp) / "unverified.jsonl")
+            with self.assertRaisesRegex(ValueError, "ranking provenance"):
+                train_ranked(args)
 
     def test_jsonl_loader(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

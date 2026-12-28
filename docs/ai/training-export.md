@@ -1,0 +1,100 @@
+# Training export contract v1
+
+Issue #156 covers engineering only. The local dry run costs USD 0 incremental.
+No calibration or training is authorized. Use synthetic fixtures for checks.
+Keep plans, traces, examples and checkpoints private.
+
+## Prepare a plan
+
+Pass one private JSON object per exporter with these fields.
+
+| Field | Contents |
+| --- | --- |
+| `record` | Planned or active v1 Experiment record. Use a selection fixture in validation and declare every training source as `self_play_training` in `data_sources` and by ID in `pipeline.training_source_ids`. |
+| `registry` | [Pool registry](evidence-pools.md) with dedicated development training reservations and the validation fixture. Use evaluator-approved reservations. Never copy sealed openings into training workspaces. |
+| `source_id` | Current self-play source. Use built-in `diverse-variations` for handwritten or an independent registered training range for neural. |
+| `ancestry` | Empty array for handwritten. For neural, ordered checkpoint chain from current file to root. Each node has lowercase SHA-256 `sha256`, `parent` digest or null at root, and nonempty `sources` of training IDs. |
+
+The current checkpoint bytes must match the first digest and
+`record.frozen_conditions.challenger.model_or_checkpoint`. The union of
+ancestor source IDs must equal all declared training IDs except the new
+source. Parent provenance and private pool completeness depend on the
+evaluator's declarations. The exporter checks links and public reservations,
+and cannot independently authenticate the history or detect omitted private
+reservations. No human examples, retired games or diagnostic fixtures qualify.
+
+## Dry runs from the repository root
+
+Use [AI checks](checks.md) to import Godot first. Set `PYTHON` to Python 3.11.
+Use absolute paths. For both records, set `frozen_conditions.code_revision` to
+`git:<full HEAD SHA>` and `rules_version` to that SHA without the prefix.
+Preflight checks both against the exporter checkout. Use a clean worktree
+because this check identifies HEAD and cannot attest uncommitted changes.
+
+```sh
+hex-strategy-game/tools/run_self_play_dataset.sh --preset=diverse \
+  --training-plan="$HANDWRITTEN_PLAN" --max-games=4 --dry-run
+
+godot --headless --path hex-strategy-game res://tools/neural_policy_dataset.tscn -- \
+  --preset=smoke --seed-base="$TRAINING_BASE" --profile=balanced \
+  --training-plan="$NEURAL_PLAN" --checkpoint="$CHECKPOINT" --dry-run
+```
+
+The full diverse preset has 46 explicitly seeded jobs, excluding 12 unseeded
+legacy starts. The first command limits the plan to four. Neural smoke generates
+both seats at the supplied base and base plus 7919. The fixture uses 800000
+and 807919 for four games. Reserve both before sharding. Frozen fast/full
+presets ignore seed overrides and are rejected, as is the Arena default 1701.
+Handwritten smoke is a CI diagnostic only. Its value rows go to
+`diagnostic.jsonl` and its training file is empty.
+
+The report describes a **future** calibration ceiling of one local worker,
+four games or 600 aggregate seconds, whichever comes first. No games are
+launched by dry run. Rates, failures and actual cost remain unmeasured.
+After separate approval use an external deadline across the entire run,
+a fresh private `--out` directory and one shard. Count all attempted games,
+failed and capped games separately, and usable labeled rows. Divide completed
+games and usable rows by total elapsed hours, including failures. Record
+actual incremental USD and elapsed time in the Experiment cycle. The exporter
+does not enforce authorization or a wall-clock timeout.
+
+## Consumer boundary
+
+Both exporters write `examples.jsonl` and the SHA-256 of the exact bytes as
+`manifest.json` → `value_sha256`. Self-play merge validates each digest and
+requires each terminal value row to carry its manifest's exact receipt.
+It computes a fresh digest after sorting. Each row retains schema v1 with
+`source.training_export` carrying the contract version, plan digest,
+Experiment ID, training IDs, code revision, rules and checkpoint chain. Input `state` is
+the perspective's `GameplayAI.observe` projection, including sighting history
+from the start even when exploration rows begin later. Use only observation
+features for inference. Seeds, lineage, outcomes and private ReplayV1 traces
+are metadata or supervision. Replay reconstruction checks the pre-turn
+and final state hashes. The exporter checks the declared winner and each
+perspective's label against the verified final state. Failed games and caps have no value labels.
+
+For **value prediction**, `target_kind=terminal_value` uses +1 for a win,
+−1 for a loss and 0 for a terminal draw, from each seat. For **plan proposal**,
+a value label does not identify which move to propose. No proposal labels are
+emitted here. Offline decision matrices contain privileged teacher data.
+A separate proposal dataset needs legal candidates, observation-aligned
+targets and training provenance before use.
+
+Ranked training rejects these exports until ranking pairs have verifiable
+training provenance. The value-only trainer requires `--split-key source.base_scenario_id` with
+a positive validation fraction for these rows. At least two labeled families
+must survive. Keep all rotations, mirrored seats, policy repeats and sibling
+examples in the same family. Mixing with legacy rows or smoke diagnostics
+fails. Historical standalone datasets retain their existing behavior.
+
+The manual Value Model Experiment lacks a training plan. Neural Policy
+Follow-up additionally requests frozen Arena starts and mines Arena results.
+Both must migrate to the arguments above, private plan handling and eligible
+training-only sources before use. Do not repurpose Arena hard negatives.
+Neither workflow is needed for local fixture tests.
+
+```sh
+GODOT="$(command -v godot)" "$PYTHON" -m unittest discover -s ml/tests -p test_training_export.py -v
+"$PYTHON" -m unittest ml.tests.test_merge_generation_shards \
+  ml.tests.test_value_model.ValueModelTests.test_training_exports_require_complete_family_holdouts
+```
