@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -48,21 +49,23 @@ def _jsonl(rows):
     return "".join(json.dumps(row, sort_keys=True, allow_nan=False) + "\n" for row in rows).encode()
 
 
-# PureStateArenaSuite v4 chooses families by seed modulo this exact order.
-FAMILIES = ("mixed_force", "hydra_crossfire", "medic_hold", "scout_kite",
-            "worker_screen", "baneling_flank", "attrition", "fester_siege")
-TURN_LIMITS = (10, 11, 11, 12, 12, 10, 13, 17)
-SEED_STRIDE = 7919
+def _openings(*bases):
+    result = subprocess.run(
+        [os.environ.get("GODOT", "godot"), "--headless", "--path", EXPORT.parents[1],
+         "--script", "res://tools/neural_training_openings.gd", "--", *map(str, bases)],
+        capture_output=True, text=True, timeout=60, check=True,
+    )
+    lines = [line for line in result.stdout.splitlines() if line.startswith("OPENINGS=")]
+    if len(lines) != 1 or "SCRIPT ERROR" in result.stderr:
+        raise ValueError("cannot reconstruct neural openings")
+    openings = json.loads(lines[0].removeprefix("OPENINGS="))
+    if len(openings) != 2 * len(bases):
+        raise ValueError("incomplete neural openings")
+    return openings
 
 
-def _opening(seed):
-    index = seed % len(FAMILIES)
-    return dict(scenario_seed=seed, base_scenario_id=FAMILIES[index], max_turns=TURN_LIMITS[index],
-                arena_suite_version=4, variation_passes=1)
-
-
-def _read_game(rows, receipt, seed, seat, game):
-    opening = _opening(seed)
+def _read_game(rows, receipt, opening, seat, game):
+    seed = opening["scenario_seed"]
     family = opening["base_scenario_id"]
     handwritten = "zerg" if seat == "terran" else "terran"
     game_id = f"{family}-s{seed}-challenger-{seat}"
@@ -75,13 +78,8 @@ def _read_game(rows, receipt, seed, seat, game):
             if row is None:
                 raise ValueError("missing mirrored training rows")
             source = row["source"]
-            if not turns and not views:
-                rotation, variation = source.get("rotation_steps"), source.get("variation_seed")
-                if (type(rotation) is not int or rotation not in range(6)
-                        or type(variation) is not int or variation not in range(2**32)):
-                    raise ValueError("invalid neural opening")
             expected = dict(
-                opening, training_export=receipt, rotation_steps=rotation, variation_seed=variation,
+                opening, training_export=receipt,
                 data_policy=POLICY, arena_preset="smoke", arena_profile="balanced",
                 neural_group=seat, handwritten_group=handwritten,
                 perspective_policy="neural" if group == seat else "handwritten",
@@ -120,7 +118,10 @@ def _read_game(rows, receipt, seed, seat, game):
 
 
 def _build(shards, training_plan, checkpoint, seed_base):
-    seeds = (seed_base, seed_base + SEED_STRIDE)
+    if not 0 < seed_base <= 2147475728:
+        raise ValueError("invalid smoke seed")
+    openings = _openings(seed_base)
+    seeds = [opening["scenario_seed"] for opening in openings]
     result = subprocess.run(
         [sys.executable, EXPORT, training_plan, json.dumps(seeds), checkpoint],
         capture_output=True,
@@ -130,7 +131,7 @@ def _build(shards, training_plan, checkpoint, seed_base):
     receipt = json.loads(result.stdout)
     files = sorted(Path(shards).glob("*/manifest.json"))
     examples = []
-    if not 0 < seed_base <= 2147475728 or len(files) not in (1, 2):
+    if len(files) not in (1, 2):
         raise ValueError("invalid smoke shard configuration")
     pairs = []
     indexed = {}
@@ -159,11 +160,8 @@ def _build(shards, training_plan, checkpoint, seed_base):
         games = iter(games)
         batch = [json.loads(line) for line in data.splitlines()]
         rows = iter(batch)
-        for seed in seeds[index::len(files)]:
-            left, right = (_read_game(rows, receipt, seed, seat, next(games)) for seat in SEATS)
-            for key in ("rotation_steps", "variation_seed"):
-                if left[0]["terran"]["source"][key] != right[0]["terran"]["source"][key]:
-                    raise ValueError("mirrored opening mismatch")
+        for opening in openings[index::len(files)]:
+            left, right = (_read_game(rows, receipt, opening, seat, next(games)) for seat in SEATS)
             pair = _pair(left, right)
             if pair:
                 pairs.append(pair)

@@ -155,6 +155,7 @@ def _check_handwritten_rows(manifest, traces, rows):
         if (not game["valid"] or game["status"] != "terminal" or winner not in ("terran", "zerg", "")
                 or game["termination_reason"] in ("turn_limit", "turn_limit_adjudication")
                 or not 0 <= end <= game["max_turns"]
+                or type(start) is not int or not -1 <= start <= end
                 or (not game["policy_replay"] and start != 0)
                 or any(trace[key] != game[key] for key in ("winner", "turns_played", "status", "termination_reason"))):
             raise ValueError("invalid labeled game")
@@ -166,7 +167,7 @@ def _check_handwritten_rows(manifest, traces, rows):
         source.update(training_export=manifest["training_export"], rules_version=manifest["rules_version"],
                       dataset_preset="diverse", self_play_suite_version=5, self_play_diversity_version=2,
                       base_scenario_id=game["scenario_id"], max_actions_per_unit=8, training_start_turn=start)
-        count = 0 if start < 0 else 2 * (end - start + 1)
+        count = 0 if start == -1 else 2 * (end - start + 1)
         if trace["source"] != source or count != game["example_count"]:
             raise ValueError("inconsistent labeled game source or example count")
         for index in range(count):

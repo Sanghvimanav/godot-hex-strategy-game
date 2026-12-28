@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from ml.tests.test_experiment_records import arena_planned_record, REPO_ROOT
 
@@ -110,6 +111,15 @@ class TrainingExportTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
 
     def neural_shards(self):
+        if not os.getenv("GODOT"):
+            # The Python-only CI job has no game engine. Use the two descriptors
+            # captured from the suite, independent of the synthetic shard data.
+            self.enterContext(patch("ml.neural_supervision._openings", return_value=[
+                dict(scenario_seed=800000, base_scenario_id="mixed_force", max_turns=10,
+                     arena_suite_version=4, rotation_steps=3, variation_seed=3491763856, variation_passes=1),
+                dict(scenario_seed=807919, base_scenario_id="fester_siege", max_turns=17,
+                     arena_suite_version=4, rotation_steps=2, variation_seed=1858592555, variation_passes=1),
+            ]))
         receipt = json.loads(self.validate().stdout)
         shards = self.root / "shards"
         self.merged = self.root / "merged"
@@ -130,7 +140,8 @@ class TrainingExportTests(unittest.TestCase):
                         source = dict(training_export=receipt, base_scenario_id=family,
                                       scenario_seed=seed, neural_group=seat, arena_preset="smoke",
                                       data_policy="neural_vs_handwritten", arena_suite_version=4,
-                                      arena_profile="balanced", rotation_steps=index, variation_seed=100 + index,
+                                      arena_profile="balanced", rotation_steps=3 - index,
+                                      variation_seed=(3491763856, 1858592555)[index],
                                       variation_passes=1, max_turns=(10, 17)[index],
                                       handwritten_group="zerg" if seat == "terran" else "terran",
                                       perspective_policy="neural" if group == seat else "handwritten",
@@ -233,8 +244,8 @@ class TrainingExportTests(unittest.TestCase):
                            ("rotation_steps", 4), ("variation_seed", 123), ("max_turns", 10)):
             with self.subTest(key=key):
                 rows = [json.loads(line) for line in original.splitlines()]
-                row = rows[2]
-                (row if key == "scenario_id" else row["source"])[key] = value
+                for row in rows if key in ("rotation_steps", "variation_seed") else [rows[2]]:
+                    (row if key == "scenario_id" else row["source"])[key] = value
                 path.write_text("".join(json.dumps(row) + "\n" for row in rows))
                 meta["value_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
                 manifest.write_text(json.dumps(meta))
@@ -244,33 +255,15 @@ class TrainingExportTests(unittest.TestCase):
                     self.ranked_preflight()
 
     def test_neural_openings_match_godot_for_every_seed_residue(self):
-        from ml.neural_supervision import _opening, SEED_STRIDE
+        from ml.neural_supervision import _openings
         if not os.getenv("GODOT"):
             self.skipTest("set GODOT after project import")
-        script = self.root / "openings.gd"
-        script.write_text("""extends SceneTree
-
-func _initialize():
-    var Arena = load("res://src/simulation/pure_state_arena_suite.gd")
-    var openings := []
-    for base in range(800000, 800008):
-        for job in Arena.get_preset("smoke", base):
-            openings.append({
-                "scenario_seed": job.scenario_seed, "base_scenario_id": job.base_scenario_id,
-                "max_turns": job.max_turns, "arena_suite_version": Arena.SUITE_VERSION,
-                "variation_passes": job.variation_passes,
-            })
-    print("OPENINGS=", JSON.stringify(openings))
-    quit()
-""")
-        result = subprocess.run([os.environ["GODOT"], "--headless", "--path", PROJECT,
-                                 "--log-file", self.root / "log", "--script", script],
-                                capture_output=True, text=True, timeout=60, check=True)
-        actual = next(line for line in result.stdout.splitlines() if line.startswith("OPENINGS="))
-        self.assertEqual(json.loads(actual.removeprefix("OPENINGS=")), [
-            _opening(seed) for base in range(800000, 800008)
-            for seed in (base, base + SEED_STRIDE) for seat in range(2)
-        ])
+        families = ("mixed_force", "hydra_crossfire", "medic_hold", "scout_kite",
+                    "worker_screen", "baneling_flank", "attrition", "fester_siege")
+        bases = range(800000, 800008)
+        actual = _openings(*bases)
+        self.assertEqual([(row["scenario_seed"], row["base_scenario_id"]) for row in actual],
+                         [(seed, families[seed % 8]) for base in bases for seed in (base, base + 7919)])
 
     def test_pairs_need_shared_parent_observations(self):
         from ml.neural_supervision import merge
@@ -457,3 +450,24 @@ func _initialize():
                 (directory / "manifest.json").write_text(json.dumps(manifest))
                 with self.assertRaisesRegex(ValueError, "labeled game"):
                     merge_self_play(root, output, training_plan=plan)
+
+    def test_handwritten_replay_without_divergence_requires_exact_sentinel(self):
+        from ml.value_model.merge_generation_shards import _check_handwritten_rows
+        settings = dict(budget_profile="fast", rotation_steps=1, variation_seed=510101,
+                        training_variant=True, policy_replay=True, policy_exploration_profile="light",
+                        policy_exploration_seed=520101, max_turns=10, own_max_plans=2, opponent_max_plans=2,
+                        turn_limit_winner="")
+        result = dict(game_id="procedural-mixed-force-fast-s510101-r1-policy-light-p520101",
+                      winner="terran", status="terminal", turns_played=1, termination_reason="elimination")
+        game = dict(settings, **result, scenario_id="mixed_force", valid=True, labeled=True, example_count=0)
+        manifest = dict(games=[game], games_labeled=1, games_failed=0, training_export={},
+                        rules_version=self.revision, self_play_suite_version=5, self_play_diversity_version=2)
+        source = dict(settings, training_export={}, base_scenario_id="mixed_force",
+                      rules_version=self.revision, dataset_preset="diverse", self_play_suite_version=5,
+                      self_play_diversity_version=2, max_actions_per_unit=8, training_start_turn=-1)
+        trace = dict(result, source=source)
+        _check_handwritten_rows(manifest, [trace], [])
+        for start in (-2, -1.0, 2):
+            with self.subTest(start=start), self.assertRaisesRegex(ValueError, "invalid labeled game"):
+                source["training_start_turn"] = start
+                _check_handwritten_rows(manifest, [trace], [])
