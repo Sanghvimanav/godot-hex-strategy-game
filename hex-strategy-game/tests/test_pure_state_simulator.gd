@@ -6,6 +6,10 @@ const PureStateSimulator = preload("res://src/simulation/pure_state_simulator.gd
 
 static func run_all(tests: Node) -> bool:
 	var ok := true
+	ok = _test_cancel_after_contact(tests) and ok
+	ok = _test_miss_and_overheal(tests) and ok
+	ok = _test_last_heal(tests) and ok
+	ok = _test_overkill(tests) and ok
 	ok = _test_fast_contact(tests) and ok
 	ok = _test_contact_json(tests) and ok
 	ok = _test_invalid_result(tests) and ok
@@ -194,11 +198,15 @@ static func _test_invalid_result(tests: Node) -> bool:
 	missing_state.erase("final_state")
 	var missing_target := result.to_dict()
 	missing_target.phases[1].hits[0].erase("target_id")
+	var missing_reason := result.to_dict()
+	missing_reason.phases[2].cancellations[0].erase("reason")
+	var missing_damage := result.to_dict()
+	missing_damage.phases[1].totals["@23"].erase("damage")
 	var wrong_phase := result.to_dict()
 	wrong_phase.phases.reverse()
 	var scene := result.to_dict()
 	scene.orders.red[0]["node"] = tests
-	for invalid in [wrong_version, missing_state, missing_target, wrong_phase, scene]:
+	for invalid in [wrong_version, missing_state, missing_target, missing_damage, missing_reason, wrong_phase, scene]:
 		if TurnResult.from_dict(invalid) != null:
 			tests._fail("invalid turn result accepted")
 			return false
@@ -207,4 +215,107 @@ static func _test_invalid_result(tests: Node) -> bool:
 		tests._fail("scene references should never be serialized")
 		return false
 	tests._pass("invalid turn results rejected")
+	return true
+
+
+static func _test_overkill(tests: Node) -> bool:
+	var state := {"groups": [
+		{"name": "a", "units": [
+			{"unit_id": 1, "cell": [-1, 0], "health": 1},
+			{"unit_id": 2, "cell": [1, 0], "health": 1},
+		]},
+		{"name": "b", "units": [{"unit_id": 3, "cell": [0, 0], "health": 2}]},
+	]}
+	var orders := {"a": [{"unit_id": 1, "action_key": "explode"}, {"unit_id": 2, "action_key": "explode"}]}
+	for iteration in 2:
+		var result := PureStateSimulator.resolve_turn(state, orders, "battle", "one", 1)
+		var phase: Dictionary = result.phases[5]
+		var sources := []
+		for hit in phase.hits:
+			if hit.target_id == 3 and hit.amount == 2 and hit.cell == [0, 0] and hit.kind == "damage" \
+					and phase.actions[hit.action_id].actor_id == hit.source_id:
+				sources.append(hit.source_id)
+		sources.sort()
+		var change: Dictionary = phase.unit_changes[3]
+		if sources != [1, 2] or phase.totals[3].damage != 4 or change.before.health != 2 \
+				or change.after.health != 0 or not change.removed or not result.final_state.groups[1].units.is_empty():
+			tests._fail("both explosions should deal 2 with only 2 HP lost in total")
+			return false
+		var restored := TurnResult.from_dict(JSON.parse_string(JSON.stringify(result.to_dict())))
+		if restored == null or restored.phases != result.phases or restored.orders != orders:
+			tests._fail("overkill contributions and exact submissions must survive JSON in either order")
+			return false
+		orders.a.reverse()
+	tests._pass("overkill preserves both hits regardless of order")
+	return true
+
+
+static func _test_last_heal(tests: Node) -> bool:
+	var state := {"groups": [
+		{"name": "a", "units": [
+			{"unit_id": 1, "cell": [0, 0], "health": 1},
+			{"unit_id": 2, "cell": [1, 0], "health": 1},
+		]},
+		{"name": "b", "units": [{"unit_id": 3, "cell": [0, 1], "health": 1}]},
+	]}
+	var orders := {
+		"a": [{"unit_id": 1, "action_key": "heal_adjacent", "end_point": [1, 0]},
+			{"unit_id": 2, "action_key": "attack_short", "end_point": [0, 1]}],
+		"b": [{"unit_id": 3, "action_key": "attack_area_adjacent"}],
+	}
+	var result := PureStateSimulator.resolve_turn(state, orders, "battle", "one", 1)
+	var phase: Dictionary = result.phases[3]
+	var survivor: Dictionary = phase.unit_changes[2]
+	if phase.hits.size() != 4 or phase.totals[2] != {"damage": 1, "healing": 1} \
+			or survivor.before.health != 1 or survivor.after.health != 1 or survivor.removed \
+			or not phase.unit_changes[1].removed or not phase.unit_changes[3].removed:
+		tests._fail("a dying healer should save its ally as the ally kills the attacker")
+		return false
+	for hit in phase.hits:
+		if hit.kind == "heal" and hit.source_id == 1 and hit.target_id == 2 and hit.amount == 1 \
+				and phase.actions[hit.action_id].submission_id == 1 and result.final_state.groups[0].units[0].health == 1:
+			tests._pass("simultaneous healing offsets lethal damage during mutual kills")
+			return true
+	tests._fail("missing contribution from eliminated healer")
+	return false
+
+
+static func _test_miss_and_overheal(tests: Node) -> bool:
+	var state := {"groups": [
+		{"name": "a", "units": [
+			{"unit_id": 1, "cell": [0, 0], "health": 2},
+			{"unit_id": 2, "cell": [1, 0], "health": 2, "max_health": 2},
+		]},
+		{"name": "b", "units": [{"unit_id": 3, "cell": [0, 1], "health": 1}]},
+	]}
+	var orders := {
+		"a": [{"unit_id": 1, "action_key": "heal_adjacent", "end_point": [1, 0]}],
+		"b": [{"unit_id": 3, "action_key": "attack_ray", "end_point": [1, 1]}],
+	}
+	var result := PureStateSimulator.resolve_turn(state, orders, "battle", "one", 1)
+	var phase: Dictionary = result.phases[3]
+	var change: Dictionary = phase.unit_changes[2]
+	if phase.actions.size() != 2 or phase.actions[0].get("reason") != "miss" \
+			or phase.actions[0].cells != [[1, 1]] or phase.actions[1].get("reason") != "ineffective_heal" \
+			or phase.hits.size() != 1 or phase.totals[2].healing != 1 \
+			or change.before.health != 2 or change.after.health != 2:
+		tests._fail("misses and clamped heals should be distinct executed actions")
+		return false
+	tests._pass("miss and ineffective heal retain their target cells and raw healing")
+	return true
+
+
+static func _test_cancel_after_contact(tests: Node) -> bool:
+	var result: TurnResult = _contact_result()
+	var phase: Dictionary = result.phases[2]
+	if phase.get("cancellations", []).size() != 1 or not phase.actions.is_empty() \
+			or result.orders.blue != [{"unit_id": 23, "action_key": "move_short", "path": [[1, 0]], "end_point": [2, 0]}]:
+		tests._fail("the later order should remain submitted but be cancelled before normal movement")
+		return false
+	var cancelled: Dictionary = phase.cancellations[0]
+	if cancelled.actor_id != 23 or cancelled.submission_id != 2 or cancelled.action_key != "move_short" \
+			or cancelled.reason != "eliminated_before_phase" or cancelled.cause_phase != "fast ability":
+		tests._fail("cancellation must link the order to the phase where the actor died")
+		return false
+	tests._pass("contact elimination cancels the later order without erasing it")
 	return true
