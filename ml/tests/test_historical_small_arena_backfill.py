@@ -26,22 +26,25 @@ class HistoricalSmallArenaBackfillTests(unittest.TestCase):
             )
 
             self.assertEqual(completed.returncode, 0, completed.stderr)
-            one_milli = json.loads(
-                (root / "records" / "exp-historical-small-arena-v5-lr1e-3-2026-09.json").read_text()
+            initial_one_milli = json.loads(
+                (root / "records" / "exp-historical-small-arena-v5-lr1e-3-initial-2026-09.json").read_text()
+            )
+            continuation_one_milli = json.loads(
+                (root / "records" / "exp-historical-small-arena-v5-lr1e-3-continuation-2026-09.json").read_text()
             )
             three_milli = json.loads(
                 (root / "records" / "exp-historical-small-arena-v5-lr3e-3-2026-09.json").read_text()
             )
             catalog = json.loads((root / "catalog.json").read_text())
 
-        self.assertEqual(one_milli["status"], "completed")
-        self.assertEqual(one_milli["evidence_quality"], "reproducible_raw_output")
-        self.assertEqual(one_milli["promotion_gate"]["state"], "diagnostic_only")
-        self.assertEqual(len(one_milli["measurements"]), 11)
-        self.assertEqual(one_milli["measurements"][0]["measurement_id"], "small-arena-v5-lr1e-3-g0")
-        self.assertEqual(one_milli["measurements"][-1]["measurement_id"], "small-arena-v5-lr1e-3-g10")
+        self.assertEqual(initial_one_milli["status"], "completed")
+        self.assertEqual(initial_one_milli["evidence_quality"], "reproducible_raw_output")
+        self.assertEqual(initial_one_milli["promotion_gate"]["state"], "diagnostic_only")
+        self.assertEqual(len(initial_one_milli["measurements"]), 6)
+        self.assertEqual(initial_one_milli["measurements"][0]["measurement_id"], "small-arena-v5-lr1e-3-g0")
+        self.assertEqual(initial_one_milli["measurements"][-1]["measurement_id"], "small-arena-v5-lr1e-3-g5")
         self.assertEqual(
-            one_milli["measurements"][8]["raw_metrics"]["game_accounting"],
+            continuation_one_milli["measurements"][2]["raw_metrics"]["game_accounting"],
             {
                 "challenger_wins": 17,
                 "handwritten_wins": 76,
@@ -52,15 +55,17 @@ class HistoricalSmallArenaBackfillTests(unittest.TestCase):
         )
         self.assertEqual(len(three_milli["measurements"]), 6)
         self.assertEqual(three_milli["measurements"][2]["raw_metrics"]["decisive_challenger_win_rate"], 0.172)
+        self.assertEqual(continuation_one_milli["frozen_conditions"]["code_revision"], "git:42d481a4de4a756674c87a605534b7c57f5697e3")
         self.assertEqual(
             {entry["experiment_id"] for entry in catalog["records"]},
             {
-                "exp-historical-small-arena-v5-lr1e-3-2026-09",
+                "exp-historical-small-arena-v5-lr1e-3-initial-2026-09",
+                "exp-historical-small-arena-v5-lr1e-3-continuation-2026-09",
                 "exp-historical-small-arena-v5-lr3e-3-2026-09",
             },
         )
-        self.assertIn("artifact digests", one_milli["strongest_result"].lower())
-        self.assertNotIn("raw_trace", json.dumps([one_milli, three_milli]))
+        self.assertIn("artifact digests", continuation_one_milli["strongest_result"].lower())
+        self.assertNotIn("raw_trace", json.dumps([initial_one_milli, continuation_one_milli, three_milli]))
 
     def test_backfill_rejects_raw_trace_payloads_and_duplicate_experiment_ids(self) -> None:
         for records, expected_error in (
