@@ -186,3 +186,11 @@ sys.exit(supervised.main(sys.argv[3:], probe=lambda: Conditions(True, sys.argv[2
         self.prepare("tracks", adapter=False)
         self.assertIn("Vanguard", self.step()["error"])
         self.assertFalse(self.controller.status()["experiments"])
+
+    def test_cached_track_requires_positive_time(self):
+        self.prepare("tracks", self.synthetic("no-time"))
+        self.assertEqual(self.step()["verified"], 0)
+
+    def test_cached_track_rejects_excess_opponent_work(self):
+        self.prepare("tracks", self.synthetic("extra-work"))
+        self.assertEqual(self.step()["verified"], 0)

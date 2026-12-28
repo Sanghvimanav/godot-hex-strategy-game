@@ -27,9 +27,15 @@ def verify(plan, gid, manifest, trace):
     track = profiles["challenger"]["name"].removeprefix("tactical_vanguard_")
     for row, timing in zip(trace["history"], trace["decision_times_ms"]):
         if track == "cached":
+            if any(not 0 < timing[seat] <= 5000 for seat in SIDES):
+                raise ValueError("Invalid cached decision timing")
+            if any(not 1 <= row[seat + "_search_simulations"] <= 16 for seat in SIDES):
+                raise ValueError("Invalid cached decision work")
             audit = row["retention_audit"]
             reuses = audit["formation_reuses"]
-            if (audit["shadow_profile"] != "tactical_vanguard" or audit["replacements"] != 0
+            if (audit["shadow_profile"] != "tactical_vanguard" or type(audit["replacements"]) is not int
+                    or audit["replacements"] != 0 or type(audit["cover_reuses"]) is not int
+                    or audit["changed"] is not False
                     or type(reuses) is not int or reuses != audit["cover_reuses"]
                     or not 0 <= 4*reuses <= 3*row[jobs[gid][1] + "_search_simulations"]
                     or audit["changed"] is not (audit["control_orders"] != row[jobs[gid][1] + "_actions"])):

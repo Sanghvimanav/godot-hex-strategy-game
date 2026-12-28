@@ -55,7 +55,8 @@ catalog. Tracks compares cached, depth, scoring and both against Balanced.
 Race and survival compare both builds against Balanced and four frozen
 tactical opponents. Only Balanced gets the entire 16-opening block. Each
 other opponent gets its first eight. Every plan uses 4×4 work and 5000 ms
-per seat. Inspect the exact flags and aggregate limits in the preview.
+per seat. Cached decisions on both seats require a positive elapsed time
+and 1–16 simulations. Inspect the exact flags and aggregate limits in the preview.
 The first admitted step freezes all plans with new IDs in the shared journal.
 
 ## Operator procedure for separately authorized work

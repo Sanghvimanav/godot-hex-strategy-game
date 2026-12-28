@@ -1,6 +1,5 @@
 """Synthetic one-turn evidence for the supervised CLI. No Godot or simulation."""
 import json
-import os
 from pathlib import Path
 import sys
 
@@ -48,6 +47,14 @@ def main(mode, args):
                 retention_audit=audit)
     trace = dict(game_id=out.name, pair_id=pair, winner_agent=winner, termination_reason="elimination",
                  history=[turn], decision_times_ms=[dict(terran=1, zerg=1)])
+    if plan["challenger"]["name"] == "tactical_vanguard_cached":
+        turn["retention_audit"] = dict(control_orders=[], changed=False, shadow_profile="tactical_vanguard",
+                                       replacements=0, formation_reuses=0, cover_reuses=0)
+        if mode == "no-time":
+            trace["decision_times_ms"][0][side] = 0
+        if mode == "extra-work":
+            turn[other + "_search_simulations"] = 17
+            manifest["champion_search_simulations"] = game["champion_search"]["simulations"] = 17
     (out / "manifest.json").write_text(json.dumps(manifest))
     (out / "traces.jsonl").write_text(json.dumps(trace))
 
