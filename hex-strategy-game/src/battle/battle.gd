@@ -55,10 +55,13 @@ func _ready() -> void:
 
 func _on_game_server_message(obj: Dictionary) -> void:
 	var msg_type: String = str(obj.get("type", ""))
-	if msg_type == "game_state":
+	if msg_type in ["submission_accepted", "submission_rejected", "readiness"]:
+		units.receive_submission_status(obj)
+	elif msg_type == "game_state":
 		var state: Dictionary = obj.get("state", {})
 		if state.is_empty():
 			return
+		MultiplayerState.pending_battle_state = state
 		var turn_result: Dictionary = obj.get("turn_result", {})
 		if MultiplayerState.is_multiplayer and not turn_result.is_empty():
 			units.play_resolved_turn(turn_result, state)

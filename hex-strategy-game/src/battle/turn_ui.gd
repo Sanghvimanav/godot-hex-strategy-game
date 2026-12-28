@@ -60,6 +60,8 @@ func _ready() -> void:
 	EventBus.replay_finished.connect(_on_replay_finished)
 	EventBus.tile_resource_changed.connect(_on_tile_resource_changed)
 	_units_node = get_parent().get_node_or_null("units") as UnitsContainer
+	if _units_node and MultiplayerState.is_multiplayer:
+		_units_node.submission_changed.connect(_on_submission_changed)
 	_hex_map_node = get_parent().get_node_or_null("hex_map")
 	_resources_panel_base_height = resources_panel.offset_bottom - resources_panel.offset_top
 	_update_turn_controls()
@@ -125,7 +127,7 @@ func _on_planning_started() -> void:
 	_update_resource_inventory()
 
 func _on_planning_complete() -> void:
-	if _units_node and _units_node.offline_match:
+	if _units_node and (_units_node.offline_match or MultiplayerState.is_multiplayer):
 		_update_turn_controls()
 		return
 	execute_button.disabled = false
@@ -134,8 +136,17 @@ func _on_execute_pressed() -> void:
 	EventBus.execute_turn_requested.emit()
 	execute_button.disabled = true
 	_update_turn_controls()
-	if MultiplayerState.is_multiplayer:
-		execute_button.text = "Waiting for other players..."
+
+func _on_submission_changed(detail: String) -> void:
+	match _units_node.battle_phase:
+		BattlePhase.Phase.SUBMITTING:
+			execute_button.text = "Submitting…"
+		BattlePhase.Phase.WAITING:
+			execute_button.text = "Waiting for opponents…"
+		BattlePhase.Phase.PLANNING:
+			execute_button.text = "Submit"
+	llm_status_label.text = detail
+	_update_turn_controls()
 
 func _on_llm_retry_pressed() -> void:
 	if llm_retry_button:
@@ -200,7 +211,7 @@ func _update_turn_controls() -> void:
 	var is_planning: bool = true
 	if _units_node != null:
 		is_planning = _units_node.battle_phase == BattlePhase.Phase.PLANNING
-	if _units_node and _units_node.offline_match:
+	if _units_node and (_units_node.offline_match or MultiplayerState.is_multiplayer):
 		execute_button.disabled = not _units_node.can_execute_turn()
 	if replay_button:
 		replay_button.disabled = (not _replay_available) or (not has_history) or _replay_in_progress or (not is_planning)
