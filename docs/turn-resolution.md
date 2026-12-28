@@ -1,6 +1,6 @@
 # One turn result for live play and replay
 
-**Status** — Approved design for implementation. The six milestones below describe target behavior. The reference baseline is [PR #165](https://github.com/Sanghvimanav/godot-hex-strategy-game/pull/165) at `92b4df3`.
+The reference baseline for gameplay and performance is [PR #165](https://github.com/Sanghvimanav/godot-hex-strategy-game/pull/165) at `92b4df3`.
 
 For each played turn, the match resolves the exact accepted orders once. It commits the result before animation begins. Live play and ordinary replay show the same facts to the same player, even if animation timing, scene positions or playback speed differ.
 
@@ -97,26 +97,26 @@ Ignore duplicate results, including the one currently playing. Discard stale res
 
 For older result payloads, retain supported movement timing and safe legacy summaries where the supplied evidence permits. Use the authorized server state for reconciliation. If a fact or its visibility cannot be established, omit it. If no safe state is available, request one. Never fall back to scene combat. Compatibility with older results does not permit unscoped submissions or unfiltered broadcasts.
 
-## Implementation sequence and exit criteria
+## Where to make changes
 
-Keep the game playable after every milestone. Retain the current presentation until its replacement works. Use the current resolver as the gameplay baseline. Investigate every unexplained gameplay difference and block migration until corrected or explicitly approved as a rule change.
-
-| Milestone | Work and exit criteria |
+| Task | Interface |
 | --- | --- |
-| 1 · Authoritative records | Add failing behavioral tests first. Extend [the core](../hex-strategy-game/src/battle/turn_execution_core.gd) at hit collection, phase application and effect ticking. Prove reconstruction, serialization and recording-disabled parity. Keep new full records off the existing broadcast path. |
-| 2 · Match ownership | Unify initialization and commitment in [offline play](../hex-strategy-game/src/battle/offline_match.gd), [Arena](../hex-strategy-game/src/battle/arena_playtest_controller.gd) and [simulation](../hex-strategy-game/src/simulation/pure_state_simulator.gd). Replace Arena’s second simulation in normal and preview play. Migrate planning and mistake review away from scene-derived state. Prove one commit and one adjudication, including failure rollback. |
-| 3 · Shared playback | Replace local live and replay combat in [the board](../hex-strategy-game/src/battle/nodes/units/units.gd) with filtered views and TurnPlayback. Remove duplicate effect ticks. Deliver concurrent animations, progressive summaries, damage and healing totals, skip, restoration and recovery. Verify the actual board under timing and position mismatches. |
-| 4 · Multiplayer integration | Update [the server](../hex-strategy-game/src/server/game_server.gd), [server executor](../hex-strategy-game/src/server/server_turn_executor.gd) and [battle client](../hex-strategy-game/src/battle/battle.gd). Implement the lifecycle, filtered result delivery, reconciliation and legacy fallback. Verify host and remote behavior. Retire [TurnExecutor](../hex-strategy-game/src/battle/turn_executor.gd) after migration. |
-| 5 · Multiplayer privacy | Replace existing full-state and pending-order broadcasts with per-recipient state and readiness. Audit initial state, refresh, restart, resync and host delivery. Verify actual serialized messages. New turn records must already be filtered when first transmitted in milestone 4. |
-| 6 · Playback controls | Add speed, pause, phase navigation and replay restart as specified above. Prove every exit converges on the same authorized state, including repeated seeks and skips. |
+| Start a match | [MatchOpening](../hex-strategy-game/src/battle/match_opening.gd) resolves the scenario, including overrides and stable IDs. Use its state for local and server sessions. |
+| Commit orders | [MatchSession.submit](../hex-strategy-game/src/battle/match_session.gd) returns a [TurnResult](../hex-strategy-game/src/battle/turn_result.gd) or fails closed. [Offline play](../hex-strategy-game/src/battle/offline_match.gd) and [Arena](../hex-strategy-game/src/battle/arena_playtest_controller.gd) consume the commitment, including in preview. Inspect detached copies through `state()` and `history()`. |
+| Simulate or verify | [PureStateSimulator](../hex-strategy-game/src/simulation/pure_state_simulator.gd) uses `resolve_turn` for detailed resolution and `simulate_turn` for hypothetical orders. [ReplayV1](../hex-strategy-game/src/simulation/pure_state_replay_v1.gd) independently verifies recorded orders. |
+| Send results | [GameServer](../hex-strategy-game/src/server/game_server.gd) validates submissions and sends a [PlayerTurnView](../hex-strategy-game/src/battle/player_turn_view.gd) to each seat. Use `prepare` for a turn, `snapshot` for one position and `to_dict` for the view on the wire. |
+| Show a turn | [UnitsContainer](../hex-strategy-game/src/battle/nodes/units/units.gd) passes the filtered view to [TurnPlayback](../hex-strategy-game/src/battle/turn_playback.gd) and retains it for replay. The [older network adapter](../hex-strategy-game/src/battle/legacy_turn_view.gd) projects supported movement and confirmed friendly HP changes into the same player interface. |
 
-Before removing helpers, check scripts, scenes, signal connections and dynamic calls for `_record_turn_before_execution`, `_run_planned_actions_phase3`, `_collect_actions` and `execute_turn_spec`. Migrate remaining callers and useful tests. Keep shared geometry needed by rules or planning. Remove scene-side victim selection, passive hit tests, damage bookkeeping and redundant execution paths. Update source links when files move or disappear.
+## Add an ability
 
-**Extension rule.** Every new ability defines its effects in the resolver, exposes the facts needed for player views and tests live and replay behavior. Presentation may choose visuals and timing. It may never determine a gameplay consequence.
+1. Register the action in [Actions](../hex-strategy-game/src/global/actions.gd) and give the appropriate unit its action key. Check legality in planning and server validation. Use shared geometry such as `TurnExecutionCore.get_damage_cells_for_config` for targeting.
+2. Define the gameplay consequence in [TurnExecutionCore.execute_turn](../hex-strategy-game/src/battle/turn_execution_core.gd). Collect simultaneous stat changes for the phase. Record targeted actions and individual contributions with `TurnResult.record_targeted_action` and `record_hit`. Record the absolute changes even if damage and healing cancel. Keep all gameplay changes active when the optional result is absent. See [effect timing](../hex-strategy-game/EFFECTS.md).
+3. For new kinds of facts, update result validation, serialization and reconstruction, then explicitly project observable fields through `PlayerTurnView`. Check hidden sources and partly visible cells. Add any visual cue to `TurnPlayback` using only filtered actions, cells or outcomes. Ensure pause, seek and skip control its lifetime. Use the same phase facts in [the summary](../hex-strategy-game/src/battle/turn_summary.gd).
+4. Add a minimal deterministic debug scenario in [Scenarios](../hex-strategy-game/src/global/scenarios.gd) and test its setup. Submit orders through a match, check the phase outcomes and compare the final position with simulation. Exercise live playback and replay on the board.
 
-## Verification and definition of done
+## Verification
 
-Use synthetic fixtures through public entry points and actual animation completion signals. Preserve [#165](https://github.com/Sanghvimanav/godot-hex-strategy-game/pull/165) regressions. Replace tests of deleted helpers with equivalent behavioral checks. Update the old summary auto-close expectation to reflect continued access after playback.
+Use synthetic fixtures through public entry points and actual animation completion signals. Preserve [#165](https://github.com/Sanghvimanav/godot-hex-strategy-game/pull/165) regressions. Check the completed summary remains available after playback.
 
 | Exercise | Required evidence |
 | --- | --- |
@@ -130,7 +130,7 @@ Use synthetic fixtures through public entry points and actual animation completi
 | JSON round trip, old payload and unavailable facts | Preserve numeric IDs and supported movement phases. No invented outcomes or unauthorized disclosure. |
 | Duplicate, conflicting, late and missing messages, disconnect and restart | No double commit, overlapping playback, accidental next-turn order or stale restoration. Verify safe resync and immediate terminal lock with delayed victory presentation. |
 
-Start with the Godot suites for `turn_execution_core`, `turn_executor`, `unified_pipeline`, `replay_restore`, `server_turn_executor`, `pure_state_replay_v1` and `arena_playtest`. Follow the [AI checks guide](ai/checks.md) from the repository root with Godot 4.6 and Python 3.11. The standard test command imports the project before running Godot and Python checks.
+Start with the Godot suites for `turn_execution_core`, `turn_playback`, `recorded_replay`, `player_turn_view`, `unified_pipeline`, `replay_restore`, `server_turn_executor`, `pure_state_replay_v1` and `arena_playtest`. Follow the [AI checks guide](ai/checks.md) from the repository root with Godot 4.6 and Python 3.11. The standard test command imports the project before running Godot and Python checks.
 
 ```sh
 scripts/ai doctor
@@ -143,5 +143,3 @@ bash hex-strategy-game/tests/run_mistake_review.sh
 Run `scripts/ai test --integration` on the committed candidate because its mirrored fixture uses committed HEAD. If the original private six-turn reproduction is available, verify both recorded playback and fresh resolution against its known outcomes. Report an unavailable fixture as skipped. Keep private traces, recordings, helpers and logs out of the repository.
 
 Benchmark the baseline and candidate locally with identical fixed synthetic positions and orders. Warm up both builds, repeat measurements under the same conditions and report time per resolution and relative change. Investigate repeatable slowdowns above 5% with recording disabled. Verify that detailed recording changes neither outcomes nor search behavior. Keep evaluator changes, search strategy, training, measured campaigns, promotion and balance outside this migration.
-
-The migration is complete when all six milestones meet their exit criteria, the verification matrix and performance checks pass, the private reproduction passes if available, obsolete paths are removed and the documentation matches the shipped interfaces. Record test results, performance comparisons and any fixture skips with the implementation review.
