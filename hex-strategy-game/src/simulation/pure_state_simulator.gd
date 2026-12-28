@@ -31,6 +31,8 @@ static func resolve_turn(
 	result.final_state = simulation.next_state
 	result.capture = simulation.capture
 	result.outcome = simulation.outcome
+	if not result.capture.is_empty():
+		result.phases.back()["turn_outcome"] = result.final_state.get("turn_outcome", {}).duplicate(true)
 	return result
 
 
