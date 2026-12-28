@@ -49,6 +49,12 @@ static func build_artifacts(
 ) -> Dictionary:
 	var draw := status == "terminal" and winner.is_empty()
 	var source := build_source_metadata(human_group, ai_group, arena_config)
+	var diagnostic: bool = source.ai_agent_profile == ArenaPlaytestScenario.SENTINEL
+	if diagnostic:
+		source.policy_identity = ArenaPlaytestScenario.policy_identity(source.ai_agent_profile)
+		source.delivery = "arena_synchronous"
+		source.training_allowed = false
+		source.evaluation_allowed = false
 	var rollout := {
 		"valid": true,
 		"status": status,
@@ -60,7 +66,7 @@ static func build_artifacts(
 		"history": history.duplicate(true),
 		"final_state": final_state.duplicate(true),
 	}
-	var value_result := PureStateTrainingData.build_examples_from_rollout(
+	var value_result := {} if diagnostic else PureStateTrainingData.build_examples_from_rollout(
 		rollout,
 		human_group,
 		ai_group,
@@ -68,7 +74,7 @@ static func build_artifacts(
 		source
 	)
 	var value_examples: Array = (value_result.get("examples", []) as Array).duplicate(true)
-	var policy_examples := _build_human_policy_examples(
+	var policy_examples := [] if diagnostic else _build_human_policy_examples(
 		game_id,
 		human_group,
 		ai_group,

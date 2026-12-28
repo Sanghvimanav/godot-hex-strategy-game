@@ -35,6 +35,7 @@ var _match_id := ""
 var _observer := ""
 var _last_turn := -1
 var _last_seen := {}
+var _tracks := {}
 
 
 ## Live play uses one instance per seat. Research can still replay a frozen
@@ -43,19 +44,59 @@ func plan_turn(
 	world: Dictionary, match_id: String, turn_number: int,
 	group_name: String, opponent_group_name: String, settings: Dictionary = {}
 ) -> Dictionary:
-	var observation := observe(world, match_id, turn_number, group_name)
+	var started := Time.get_ticks_usec()
+	var observation := observe(world, match_id, turn_number, group_name, settings)
+	if settings.get("fog_guard", false) or settings.get("measured_guard", false):
+		observation["turn_number"] = turn_number
 	# Only offline analysis can pin another side's submitted actions.
 	var live_settings := settings.duplicate()
 	live_settings.erase("fixed_other_group_actions")
 	var result := choose_actions(observation, group_name, opponent_group_name, live_settings)
 	result["observation"] = observation
+	if result.valid and live_settings.get("vanguard_depth", false):
+		return refine_vanguard(result, group_name, opponent_group_name, started)
 	return result
 
 
-func observe(world: Dictionary, match_id: String, turn_number: int, group_name: String) -> Dictionary:
+## Keep the seat's observation history and only refine completed root plans.
+static func refine_vanguard(base: Dictionary, side: String, other: String, started: int, cancelled := Callable(), replay_poll := -1) -> Dictionary:
+	const Depth = preload("res://tools/vanguard_depth.gd")
+	const Strength = preload("res://tools/vanguard_strength.gd")
+	var polls := [0]
+	var stop := func() -> bool:
+		polls[0] += 1
+		# Saved decisions replay the recorded stop poll independently of device speed.
+		if replay_poll >= 0:
+			return replay_poll > 0 and polls[0] >= replay_poll
+		return Time.get_ticks_usec() - started >= Strength.LIMIT_US - Strength.RESERVE_US \
+			or (cancelled.is_valid() and cancelled.call())
+	var refined := Depth.refine(base.observation, side, other, base, stop)
+	if not refined.valid:
+		return refined
+	var d: Dictionary = base.diagnostics
+	d.depth = refined.diagnostics.depth
+	d.depth.deadline_poll = polls[0] if d.depth.stop == "deadline" else 0
+	d.base_actions = base.actions
+	d.base_simulations = d.simulations_run
+	d.simulations_run += d.depth.total_simulations
+	d.elapsed_ms = (Time.get_ticks_usec() - started) / 1000.0
+	base.actions = refined.actions
+	d.selected_actions = refined.actions.duplicate(true)
+	return base
+
+
+## Only the resolved turn's observer-filtered feedback may mutate this seat.
+func confirm_eliminations(ids: Array) -> void:
+	for id in ids:
+		_last_seen.erase(id)
+		_tracks.erase(id)
+
+
+func observe(world: Dictionary, match_id: String, turn_number: int, group_name: String, settings: Dictionary = {}) -> Dictionary:
 	var observation := _player_view(world, group_name)
 	if match_id != _match_id or group_name != _observer or turn_number < _last_turn:
 		_last_seen.clear()
+		_tracks.clear()
 	_match_id = match_id
 	_observer = group_name
 	_last_turn = turn_number
@@ -67,6 +108,20 @@ func observe(world: Dictionary, match_id: String, turn_number: int, group_name: 
 		for unit in side.units:
 			_last_seen[unit.unit_id] = {"turn": turn_number, "unit": unit.duplicate(true)}
 	observation["last_seen"] = _last_seen.duplicate(true)
+	if settings.get("hidden_memory", false):
+		observation.turn_number = turn_number
+		# Only explicitly public deployment data for this seat. Never infer
+		# missing units or positions from the authoritative starting groups.
+		if turn_number == 1:
+			var roster := []
+			for known in world.get("public_enemies", {}).get(group_name, []):
+				var entry := {"unit_id": int(known.unit_id), "def_path": known.def_path}
+				if known.has("cell"):
+					entry.cell = known.cell.duplicate()
+				roster.append(entry)
+			observation.public_enemies = roster
+		_tracks = preload("res://src/simulation/hidden_memory.gd").advance(observation, _tracks)
+		observation.tracks = _tracks.duplicate(true)
 	return observation
 
 

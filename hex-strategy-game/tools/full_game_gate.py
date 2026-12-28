@@ -9,10 +9,18 @@ import experiment_records as records
 from handwritten_arena import FLAGS, identity
 
 VERSION = "full-game-v1"
+SENTINEL_VERSION = "full-game-v2"
+COMMAND_VERSION = "full-game-v3"
+COMMAND_TIMING = "economy_command_v1 suite 2, Command and elimination at 60-turn cap, interruptible Expert both seats, reject beyond 5000 ms"
+EXPERT_TIMING = "economy_transfer_v1, elimination at 60-turn cap, interruptible Expert both seats, reject beyond 5000 ms"
+SCREENED_TIMINGS = {SENTINEL_VERSION: EXPERT_TIMING, COMMAND_VERSION: COMMAND_TIMING}
 SNAPSHOT = MappingProxyType({"benchmark": "decisive_full_game", "purpose": "confirmation",
             "min_score": 0.55, "min_resolution": 0.8, "lower_endpoint_exclusive": 0.5,
             "confidence": 0.95, "bootstrap_samples": 10000, "bootstrap_seed": 125})
 FACTIONS = ("terran", "zerg")
+COMMAND_OUTCOMES = {"command_hex_capture": ("win", "loss"),
+                    "simultaneous_command_hex_capture": ("draw",),
+                    "elimination": ("win", "loss", "draw"), "turn_limit": ("turn_cap",)}
 POINTS = {"win": 2, "draw": 1, "loss": 0, "turn_cap": None, "unresolved": None}
 
 
@@ -28,6 +36,12 @@ def _require(ok, reason):
 
 def _finite(value):
     return type(value) in (int, float) and math.isfinite(value)
+
+
+def screened_identity(profile):
+    from sentinel_screen import roster
+    snapshot = roster()["terran"][profile["name"]]
+    return dict(identity(profile), configuration=json.dumps(snapshot, sort_keys=True))
 
 
 def _check_protocol(record):
@@ -48,6 +62,18 @@ def _check_protocol(record):
              and frozen["code_revision"] == "git:" + revision,
              "incompatible rules or code revision")
     champion = dict(name="balanced", own=4, replies=4)
+    version = record["promotion_gate"]["gate_version"]
+    if version in SCREENED_TIMINGS:
+        candidate = dict(name="vanguard_sentinel", own=4, replies=4)
+        _require(plan["comparison"] == "search" and plan["champion"] == champion
+                 and plan["challenger"] == candidate
+                 and frozen["challenger"] == screened_identity(candidate)
+                 and frozen["handwritten_evaluator"] == screened_identity(champion)
+                 and frozen["execution"]["decision_time_budget_ms"] == 5000
+                 and frozen["execution"]["timing"] == SCREENED_TIMINGS[version]
+                 and frozen["execution"]["worker_count"] == 1,
+                 "expected screened Sentinel and Balanced at Expert")
+        return
     _require(plan["champion"] == champion and frozen["handwritten_evaluator"] == identity(champion)
              and frozen["execution"]["decision_time_budget_ms"] == 5000,
              "expected incumbent Balanced and current decision budget")
@@ -74,12 +100,13 @@ def _check_protocol(record):
 
 def preflight(record, registry, *, approved_version=None, approved_conditions_sha256=None):
     """Check a frozen Experiment before confirmation. Any exception must stop dispatch."""
-    _require(approved_version == VERSION, "owner approval of this evaluation version required")
+    version = record["promotion_gate"]["gate_version"]
+    _require(version in (VERSION, *SCREENED_TIMINGS) and approved_version == version, "owner approval of this evaluation version required")
     digest = conditions_digest(record)
     _require(approved_conditions_sha256 == digest, "owner approval of these frozen conditions required")
     records.check_pools(record, registry, "confirmation")
     stamp = record["promotion_gate"]
-    _require(stamp == {"gate_version": VERSION, "snapshot": SNAPSHOT, "state": "not_assessed"}
+    _require(stamp == {"gate_version": version, "snapshot": SNAPSHOT, "state": "not_assessed"}
              and record["status"] == "planned" and "backfill" not in record,
              "expected frozen full-game plan and approved snapshot")
     pipeline = record["pipeline"]
@@ -109,6 +136,12 @@ def preflight(record, registry, *, approved_version=None, approved_conditions_sh
              and _finite(plan["seconds_cap"]) and plan["seconds_cap"] > 0
              and _finite(plan["incremental_usd"]) and plan["incremental_usd"] == 0,
              "require frozen paired sample and resource caps")
+    if version in SCREENED_TIMINGS:
+        _require(not set(seeds).intersection(range(101, 107)), "public opening in confirmation")
+        shares = [sum(seed % 6 == cell for seed in seeds) for cell in range(6)]
+        _require(len(set(shares)) == 1 and all(0 < seed < 2**31 for seed in seeds)
+                 and type(plan["seconds_cap"]) is int and plan["seconds_cap"] <= 3600
+                 and plan["game_cap"] <= 10000, "require balanced opening strata and bounded compute")
     return digest
 
 
@@ -127,6 +160,9 @@ def _groups(record, games, digest):
         seen.add(key)
         _require(row["outcome"] in POINTS and _finite(row["max_decision_ms"])
                  and row["max_decision_ms"] >= 0, "invalid result or timing")
+        if record["promotion_gate"]["gate_version"] == COMMAND_VERSION:
+            _require(row["outcome"] in COMMAND_OUTCOMES.get(row.get("termination_reason"), ()),
+                     "invalid Command outcome or termination")
         groups[seed].append(POINTS[row["outcome"]])
     return groups
 
@@ -135,9 +171,10 @@ def review(record, registry, games, safeguards, *, approved_version=None, approv
     report = {"gate_version": VERSION, "verdict": "blocked", "reasons": [],
               "metrics": {}, "investigations": []}
     try:
-        if record["promotion_gate"]["gate_version"] != VERSION:
+        if record["promotion_gate"]["gate_version"] not in (VERSION, *SCREENED_TIMINGS):
             report.update(verdict="diagnostic_only", reasons=["requires full-game evidence"])
             return report
+        report["gate_version"] = record["promotion_gate"]["gate_version"]
         digest = preflight(record, registry, approved_version=approved_version,
                            approved_conditions_sha256=approved_conditions_sha256)
         groups = _groups(record, games, digest)
@@ -152,6 +189,17 @@ def review(record, registry, games, safeguards, *, approved_version=None, approv
     except (KeyError, TypeError, AttributeError, OverflowError, IndexError):
         report["reasons"].append("invalid or missing evidence")
     return report
+
+
+def descriptive_interval(games):
+    """Resample verified openings only, without assigning any gate verdict."""
+    groups = {}
+    for game in games:
+        scores = groups.setdefault(game["seed"], [])
+        points = POINTS[game["outcome"]]
+        if points is not None:
+            scores.append(points)
+    return _interval([(sum(groups[key]), len(groups[key])) for key in sorted(groups)]) if groups else None
 
 
 def _interval(clusters):

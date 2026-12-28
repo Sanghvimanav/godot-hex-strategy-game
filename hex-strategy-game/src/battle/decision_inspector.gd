@@ -29,11 +29,18 @@ static func describe(report: Dictionary) -> String:
 	if rows.is_empty():
 		lines.append("No search evidence recorded. Scores and threats unavailable.")
 		return "\n".join(lines)
-	lines.append("Predictions   ·   Higher scores favor the AI")
+	var refined: bool = report.diagnostics.has("depth") and report.diagnostics.has("base_actions")
+	if refined:
+		lines.append("Root scores   ·   Higher scores favor the AI")
+		lines.append("Refinement changed the winner." if report.diagnostics.depth.changed else "Refinement kept the root winner.")
+	else:
+		lines.append("Predictions   ·   Higher scores favor the AI")
 	lines.append("Only sampled replies from the AI’s view were tested. Scores are not probabilities.")
 	lines.append("The AI favors the best worst-case score. For tied complete plans it compares averages.")
 	for row in rows:
 		var label := "Chosen" if row.actions == selected else "Alternative"
+		if refined and row.actions == report.diagnostics.base_actions and row.actions != selected:
+			label = "Root winner"
 		lines.append("")
 		lines.append("%s   ·   %s" % [label, _orders(row.actions)])
 		if not row.has_all(["responses_considered", "responses_total", "worst_case_score"]):

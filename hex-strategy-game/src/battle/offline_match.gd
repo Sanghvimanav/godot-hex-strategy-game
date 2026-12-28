@@ -43,6 +43,10 @@ func _exit_tree() -> void:
 	_planner.cancel()
 
 
+func planning_finished() -> bool:
+	return _planner.is_finished()
+
+
 func commit() -> bool:
 	if not outcome.is_empty() or _committed_turn == _planned_turn or _planned_turn != _units.turn_number:
 		return false
@@ -103,11 +107,12 @@ func _apply_orders(actions: Array) -> bool:
 	return true
 
 
-func resolve(state: Dictionary, actions: Dictionary) -> void:
+func resolve(state: Dictionary, actions: Dictionary, recording: Dictionary) -> void:
 	# Arena owns command-hex adjudication, turn limits and its result overlay.
 	if _arena_state.is_valid():
 		turn_resolved.emit(_committed_turn, state.duplicate(true), actions, _decision, outcome)
 		return
+	_planner.deliver_feedback(_decision, {"recording": recording})
 	outcome = PureStateCommandHexRules.elimination_outcome(state, _human, _ai)
 	turn_resolved.emit(_committed_turn, state.duplicate(true), actions, _decision, outcome)
 	if not outcome.is_empty():

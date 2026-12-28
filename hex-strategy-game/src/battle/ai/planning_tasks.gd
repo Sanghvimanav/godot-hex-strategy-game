@@ -11,12 +11,19 @@ func _ready() -> void:
 
 
 func submit(search: RefCounted) -> void:
+	# A headless development caller may submit consecutive turns without
+	# advancing the scene tree.
+	reap_completed()
 	var id := WorkerThreadPool.add_task(search.run, false, "Local opponent")
 	_tasks[id] = search
 	set_process(true)
 
 
 func _process(_delta: float) -> void:
+	reap_completed()
+
+
+func reap_completed() -> void:
 	for id in _tasks.keys():
 		if WorkerThreadPool.is_task_completed(id):
 			WorkerThreadPool.wait_for_task_completion(id)

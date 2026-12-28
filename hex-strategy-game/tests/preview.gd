@@ -24,11 +24,10 @@ func _run() -> void:
 	Scenarios.select_scenario("default")
 	var picker = preload("res://src/battle/scenario_picker.tscn").instantiate()
 	add_child(picker)
-	picker.find_child("offline_opponent").button_pressed = true
 	var variant := picker.find_child("offline_variant") as OptionButton
 	var budget := picker.find_child("offline_budget") as OptionButton
-	if variant == null or budget == null or variant.selected != 0 or budget.selected != 1:
-		return _fail("Expected Balanced Normal default")
+	if variant == null or budget == null or variant.selected != 2 or not budget.disabled or budget.get_selected_id() != 5000:
+		return _fail("Expected Sentinel Expert default")
 	var balanced := PureStateArenaSuite.agent_settings("balanced")
 	for preview in [false, true]:
 		balanced.selective_depth = preview
@@ -67,6 +66,8 @@ func _run() -> void:
 		return _fail("Budget or settings failed")
 	if not await _arena():
 		return _fail("Arena preview failed")
+	if not await _rollback():
+		return _fail("Could not restore Balanced from the pickers")
 	if network_requested:
 		return _fail("Attempted LLM planning")
 	print("PASS preview")
@@ -136,8 +137,19 @@ func _arena() -> bool:
 	var picker = preload("res://src/battle/arena_playtest_picker.tscn").instantiate()
 	add_child(picker)
 	var variants := picker.find_children("*", "OptionButton", true, false)
-	if variants.size() != 5 or variants[2].get_item_text(0) != "Handwritten" or variants[3].selected != 0:
+	if variants.size() != 5 or variants[2].get_item_text(0) != "Handwritten" or variants[3].get_item_metadata(variants[3].selected) != "vanguard_sentinel":
 		return false
+	var sentinel: int = variants[3].selected
+	for variant in [1, 2]:
+		_select(variants[2], 0)
+		_select(variants[3], sentinel)
+		if variants[2].selected != 0 or variants[3].selected != sentinel:
+			push_error("Expected Handwritten Sentinel before switching to " + variants[2].get_item_text(variant))
+			return false
+		_select(variants[2], variant)
+		if variants[3].get_item_metadata(variants[3].selected) != "fast":
+			push_error("Expected Fast after switching from Sentinel to " + variants[2].get_item_text(variant))
+			return false
 	_select(variants[2], 3)
 	var budget: OptionButton = variants[4]
 	if budget.selected != 1 or budget.item_count != 4 or not variants[3].disabled:
@@ -207,3 +219,66 @@ func _arena() -> bool:
 		battle.free()
 		Scenarios.available_scenarios.pop_back()
 	return true
+
+
+func _rollback() -> bool:
+	# Keep this runner alive across both real Start button transitions.
+	var tree := get_tree()
+	tree.current_scene = null
+	Scenarios.select_scenario("default")
+	var picker = preload("res://src/battle/scenario_picker.tscn").instantiate()
+	tree.root.add_child(picker)
+	tree.current_scene = picker
+	var offline := picker.find_child("offline_opponent") as CheckButton
+	if not offline.button_pressed:
+		return false
+	var variant := picker.find_child("offline_variant") as OptionButton
+	var budget := picker.find_child("offline_budget") as OptionButton
+	if not Scenarios.get_selected_scenario().offline_sentinel or budget.get_selected_id() != 5000:
+		return false
+	_select(variant, 0)
+	if budget.disabled or budget.get_selected_id() != 500:
+		return false
+	picker.find_child("start_btn").pressed.emit()
+	await tree.scene_changed
+	var selected := Scenarios.get_selected_scenario()
+	if not selected.offline_opponent or selected.offline_preview or selected.offline_sentinel or selected.budget_ms != 500:
+		return false
+	if tree.current_scene.units.offline_match == null:
+		return false
+	print("PASS rollback Default Offline AI Balanced Normal")
+	for seat in ["terran", "zerg"]:
+		if not await _launch_arena(seat, "vanguard_sentinel"):
+			return false
+	if not await _launch_arena("terran", "balanced"):
+		return false
+	print("PASS rollback Arena Handwritten Balanced")
+	return true
+
+
+func _launch_arena(seat: String, expected_profile: String) -> bool:
+	var tree := get_tree()
+	tree.change_scene_to_file("res://src/battle/arena_playtest_picker.tscn")
+	await tree.scene_changed
+	var picker := tree.current_scene
+	var options := picker.find_children("*", "OptionButton", true, false)
+	var profile: OptionButton = options[3]
+	if options[2].selected != 0 or profile.get_item_metadata(profile.selected) != "vanguard_sentinel":
+		return false
+	if seat == "zerg":
+		_select(options[1], 1)
+	if expected_profile == "balanced":
+		if not profile.is_visible_in_tree() or profile.disabled or profile.get_item_text(1) != "Balanced":
+			return false
+		_select(profile, 1)
+	for button in picker.find_children("*", "Button", true, false):
+		if button.text == "Start Arena Match":
+			button.pressed.emit()
+			await tree.scene_changed
+			var config: Dictionary = Scenarios.get_selected_scenario().arena_playtest
+			if config.ai_variant != "handwritten" or config.agent_profile != expected_profile or config.budget_ms != 0:
+				return false
+			var battle := tree.current_scene
+			return battle.has_node("ArenaPlaytestController") and battle.units.offline_match == null \
+				and battle.units.multiplayer_my_group == seat
+	return false

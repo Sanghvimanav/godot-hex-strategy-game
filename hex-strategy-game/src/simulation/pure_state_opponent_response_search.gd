@@ -24,6 +24,32 @@ const PureStateNeuralEvaluator = preload("res://src/simulation/pure_state_neural
 
 const EVALUATOR_HANDWRITTEN := "handwritten"
 const EVALUATOR_NEURAL := "neural"
+const HiddenFire = preload("res://src/simulation/hidden_fire.gd")
+const HiddenHome = preload("res://src/simulation/hidden_home.gd")
+const StageSupport = preload("res://src/simulation/stage_support.gd")
+const DefensiveThreat = preload("res://src/simulation/defensive_threat.gd")
+const CoordinatedPlans = preload("res://src/simulation/coordinated_plans.gd")
+const TacticalTrade = preload("res://src/simulation/tactical_trade.gd")
+const ForecastFire = preload("res://src/simulation/forecast_fire.gd")
+const SecureEntry = preload("res://src/simulation/secure_entry.gd")
+const VaryPaths = preload("res://src/simulation/vary_paths.gd")
+const TerranGuard = preload("res://src/simulation/terran_guard.gd")
+const TerranPosition = preload("res://src/simulation/terran_position.gd")
+const TRIALS := {
+	"lead_shot": preload("res://src/simulation/lead_shot.gd"),
+	"spread_out": preload("res://src/simulation/spread_out.gd"),
+	"measured_guard": preload("res://src/simulation/measured_guard.gd"),
+	"fog_guard": preload("res://src/simulation/fog_guard.gd"),
+	"fast_intercept": preload("res://src/simulation/fast_intercept.gd"),
+	"cover_fire": preload("res://src/simulation/cover_fire.gd"),
+	"safe_exit": preload("res://src/simulation/safe_exit.gd"),
+	# Reconsider isolated entries after other proposals can introduce a new rush.
+	"supported_hold": preload("res://src/simulation/supported_hold.gd"),
+}
+const RETAIN_LIMIT := 16
+# At most one step of urgent guard credit per nonterminal leaf.
+const EARLY_RETURN_BONUS := 48.0
+
 const DEFAULT_OWN_MAX_ACTIONS_PER_UNIT := 8
 const DEFAULT_OWN_MAX_PLANS := 12
 const DEFAULT_OPPONENT_MAX_ACTIONS_PER_UNIT := 10
@@ -46,6 +72,8 @@ static func search(
 	should_stop := Callable()
 ) -> Dictionary:
 	var started_usec := Time.get_ticks_usec()
+	var simulations_run := 0
+	var widening: bool = tactical_settings.get("strength_widen", false) == true
 	var invalid := _empty_result(group_name, opponent_group_name, evaluator_mode)
 	if group_name.is_empty() or opponent_group_name.is_empty() or group_name == opponent_group_name:
 		return invalid
@@ -68,6 +96,8 @@ static func search(
 		true
 	)
 	if should_stop.is_valid() and should_stop.call():
+		if widening:
+			invalid.strength_interrupted = true
 		return invalid
 	var opponent_candidates := PureStatePlanIntents.select_opponent_candidates(
 		game_state,
@@ -82,15 +112,109 @@ static func search(
 	var own_pool_limit := maxi(own_max_plans, own_max_plans * SOURCE_POOL_MULTIPLIER)
 	var choices := {}
 	var joint_enabled: bool = tactical_settings.get("joint_edits", false) == true
+	var retain: bool = tactical_settings.get("retain_joint", false) == true
+	var guard: bool = tactical_settings.get("terran_guard", false) == true
+	var position: bool = tactical_settings.get("terran_position", false) == true
+	var forecast: bool = tactical_settings.get("forecast_fire", false) == true
+	var secure: bool = tactical_settings.get("secure_entry", false) == true
+	var vary: bool = tactical_settings.get("vary_paths", false) == true
+	var trials := []
+	for key in TRIALS:
+		if tactical_settings.get(key, false) == true:
+			trials.append(key)
+	if "supported_hold" in trials and not secure:
+		invalid.error = "supported_hold_requires_secure_entry"
+		return invalid
+	if "measured_guard" in trials and "fog_guard" in trials:
+		invalid.error = "conflicting_command_guards"
+		return invalid
+	var retain_attack: bool = tactical_settings.get("retain_attack", false) == true
+	var duel_fix: bool = tactical_settings.get("duel_fix", false) == true
+	if duel_fix and not retain_attack:
+		invalid.error = "duel_fix_requires_retain_attack"
+		return invalid
+	var early_return: bool = tactical_settings.get("early_return", false) == true
+	if early_return and ("measured_guard" not in trials or retain_attack):
+		invalid.error = "early_return_requires_measured_guard_without_retention"
+		return invalid
+	var cache_formation: bool = tactical_settings.get("cache_formation", false) == true
+	if cache_formation and "spread_out" not in trials:
+		invalid.error = "formation_cache_requires_spread_out"
+		return invalid
+	var formation_reuses := 0
+	var cache_cover: bool = tactical_settings.get("cache_cover_fire", false) == true
+	if cache_cover and "cover_fire" not in trials:
+		invalid.error = "cover_cache_requires_cover_fire"
+		return invalid
+	var cover_reuses := 0
+	var preserve_race: bool = tactical_settings.get("preserve_race", false) == true
+	if preserve_race and ("measured_guard" not in trials or early_return or retain_attack):
+		invalid.error = "race_requires_measured_guard_without_other_defense_trials"
+		return invalid
+	var retain_hold: bool = tactical_settings.get("retain_hold", false) == true
+	var survive_hold: bool = tactical_settings.get("survive_hold", false) == true
+	if survive_hold and not retain_hold:
+		invalid.error = "survive_hold_requires_retain_hold"
+		return invalid
+	if retain_hold and ("supported_hold" not in trials or retain_attack or early_return or preserve_race):
+		invalid.error = "hold_requires_supported_hold_without_other_trials"
+		return invalid
+	var race_shot: bool = tactical_settings.get("race_shot", false) == true
+	if race_shot and (not cache_cover or not cache_formation or not forecast or not secure or not vary
+			or "measured_guard" not in trials or "lead_shot" not in trials
+			or "fast_intercept" not in trials or "supported_hold" not in trials or "safe_exit" not in trials
+			or widening or retain_attack or early_return or retain_hold):
+		invalid.error = "race_shot_requires_cached_vanguard"
+		return invalid
+	var threat: bool = tactical_settings.get("defensive_threat", false)
+	var support: bool = tactical_settings.get("coordinated_plans", false)
+	var trade: bool = tactical_settings.get("tactical_trade", false)
+	var staging: bool = tactical_settings.get("stage_support", false)
+	var fire_enabled: bool = tactical_settings.get("hidden_fire", false)
+	var home_enabled: bool = tactical_settings.get("hidden_home", false)
+	if (fire_enabled or home_enabled) and (not staging or not game_state.has("tracks") \
+			or game_state.get("observer_group") != group_name):
+		invalid.error = "hidden_risk_requires_observed_coordinated"
+		return invalid
+	if staging and not (threat and support and trade):
+		invalid.error = "staging_requires_combined_arms"
+		return invalid
+	if (threat or support or trade) and (not race_shot or not preserve_race or not fixed_other_group_actions.is_empty()):
+		invalid.error = "combined_arms_requires_unpinned_vanguard_combined"
+		return invalid
+	var experimental := retain_attack or forecast or secure or vary or not trials.is_empty()
+	if widening and (not should_stop.is_valid() or own_max_plans <= 4 or not cache_cover or not cache_formation
+			or not forecast or not secure or not vary or "measured_guard" not in trials
+			or retain_attack or early_return or preserve_race or retain_hold):
+		invalid.error = "unsupported_strength_trial"
+		return invalid
+	if experimental and ((own_max_plans != 4 and not widening) or opponent_max_plans != 4 or retain or joint_enabled
+			or evaluator_mode != EVALUATOR_HANDWRITTEN or tactical_settings.get("selective_depth", false)
+			or tactical_settings.get("distinct_threats", false)
+			or tactical_settings.get("exploration_profile", "greedy") != "greedy"):
+		invalid.error = "unsupported_tactical_trial"
+		return invalid
+	if (guard or position) and not retain:
+		invalid.error = "terran_proposals_require_retain_joint"
+		return invalid
+	if retain and (own_max_plans != 4 or opponent_max_plans != 4 or joint_enabled
+			or evaluator_mode != EVALUATOR_HANDWRITTEN or tactical_settings.get("selective_depth", false)
+			or tactical_settings.get("distinct_threats", false)
+			or tactical_settings.get("exploration_profile", "greedy") != "greedy"):
+		invalid.error = "unsupported_retain_joint_settings"
+		return invalid
 	var own_base_pool := PureStatePlans.get_candidate_plans(
 		game_state,
 		group_name,
 		own_max_actions_per_unit,
 		own_pool_limit,
 		true,
-		choices if joint_enabled else null
+		choices if joint_enabled or retain or vary else null
 	)
 	if should_stop.is_valid() and should_stop.call():
+		if widening:
+			invalid.strength_interrupted = true
+			invalid.simulations_run = simulations_run
 		return invalid
 	var own_pool := PureStateCounterConditioning.inject_counter_plans(
 		game_state,
@@ -129,11 +253,80 @@ static func search(
 		distinct_threat_replaced = revised != opponent_candidates
 		opponent_candidates = revised
 
+	var effects := {"reply_changed": false, "adjusted_leaves": 0, "alternative": "off"}
+	if forecast:
+		var predicted := ForecastFire.select(game_state, group_name, own_candidates, opponent_candidates, opponent_pool)
+		effects.reply_changed = predicted != opponent_candidates
+		opponent_candidates = predicted
+
+	# Use only the seat observation and the same modeled replies for every row.
+	if retain_attack or not trials.is_empty():
+		if game_state.get("observer_group") != group_name:
+			invalid.error = "trial_requires_observation"
+			return invalid
+		effects.trials = trials
+		for key in trials:
+			var proposed: Array = TRIALS[key].revise(game_state, group_name, own_candidates, opponent_candidates)
+			if proposed.size() != own_candidates.size():
+				invalid.error = "tactical_trial_changed_width"
+				return invalid
+			own_candidates = proposed
+
+	# Give all root plans the same counterplay, including the new joint alternative.
+	if support:
+		var coordinated := CoordinatedPlans.revise(game_state, group_name, own_candidates, opponent_candidates)
+		if coordinated.size() != own_candidates.size():
+			invalid.error = "changed_own_width"
+			return invalid
+		effects.coordinated_plans = coordinated != own_candidates
+		own_candidates = coordinated
+	# Keep hidden possibilities outside legal actions, replies and simulation.
+	var tracks: Dictionary = game_state.get("tracks", {})
+	var fire := HiddenFire.prepare(game_state, group_name, tracks) if fire_enabled else {}
+	var home := HiddenHome.prepare(game_state, group_name, tracks) if home_enabled else {}
+	if staging:
+		var proposal := StageSupport.propose(game_state, group_name, opponent_group_name, own_candidates, fire)
+		effects.stage_support = proposal
+		if not proposal.is_empty():
+			own_candidates[proposal.slot] = proposal
+	if not home.is_empty():
+		var defense := HiddenHome.propose(game_state, group_name, own_candidates, home)
+		if not defense.is_empty() and own_candidates.size() >= 3:
+			var slot := own_candidates.size() - 1
+			if effects.stage_support.get("slot", -1) == slot:
+				slot -= 1
+			own_candidates[slot] = defense
+		effects.hidden_home = home
+	if threat:
+		var revised_replies := DefensiveThreat.revise(game_state, group_name, own_candidates, opponent_candidates)
+		if revised_replies.size() != opponent_candidates.size():
+			invalid.error = "changed_reply_width"
+			return invalid
+		effects.defensive_threat = revised_replies != opponent_candidates
+		opponent_candidates = revised_replies
+	if trade:
+		effects.tactical_trade = 0
+
+	var attack := {}
+	var changed_companion := false
+	if retain_attack:
+		attack = _direct_attack(game_state, group_name, own_candidates)
+		if not attack.is_empty():
+			if duel_fix:
+				changed_companion = _protect_companion(game_state, group_name, attack, own_candidates, opponent_candidates)
+			own_candidates[1] = attack
+
+	var hold := _hold_candidate(game_state, group_name, opponent_group_name, own_candidates, survive_hold) if retain_hold else {}
+	if not hold.is_empty():
+		own_candidates[1] = hold
+	var race := TRIALS.measured_guard.Guard.race_runner(game_state, group_name, own_candidates, opponent_candidates) if preserve_race else {}
+	var shot_race := TRIALS.lead_shot.shot_race(game_state, group_name, own_candidates, opponent_candidates) if race_shot else {}
+	var return_home := _early_home(game_state, group_name, opponent_candidates) if early_return else {}
+	var return_active := false
 	var own_intent_counts := PureStatePlanIntents.count_intents(own_candidates)
 	var opponent_intent_counts := PureStatePlanIntents.count_intents(opponent_candidates)
 	var ranked: Array = []
 	var best_full: Dictionary = {}
-	var simulations_run := 0
 	var selective := bool(tactical_settings.get("selective_depth", false)) and evaluator_mode == EVALUATOR_HANDWRITTEN
 	# Reserve a complete matrix before extending any cell. Never favor earlier
 	# rows if there isn't room for one continuation per response.
@@ -152,11 +345,74 @@ static func search(
 	var neural_cache_hits := 0
 	var neural_runtime_ms := 0.0
 
-	for own_variant in own_candidates:
+	# Evaluate the retained search first, then allow defense first use of spare work.
+	var extra := {}
+	var trial := {"guard": "off", "position": "off"}
+	var proposals := []
+	if retain:
+		proposals.append("joint")
+	if vary:
+		proposals.append("alternative")
+	if group_name == "terran":
+		if guard:
+			proposals.append("guard")
+		if position:
+			proposals.append("position")
+	var original_count := own_candidates.size()
+	for index in range(original_count + proposals.size()):
+		var own_variant
+		if index < original_count:
+			own_variant = own_candidates[index]
+		else:
+			if should_stop.is_valid() and should_stop.call():
+				if widening:
+					invalid.strength_interrupted = true
+					invalid.simulations_run = simulations_run
+				return invalid
+			var kind: String = proposals[index - original_count]
+			var fits := widening or simulations_run + opponent_candidates.size() <= RETAIN_LIMIT
+			if kind == "joint":
+				extra = _extra_joint(game_state, group_name, own_candidates, choices)
+				extra.baseline_simulations = simulations_run
+				if not extra.has("plan"):
+					continue
+				if not fits:
+					extra.reason = "budget"
+					continue
+				own_variant = extra.plan
+			elif kind == "alternative":
+				if not fits:
+					effects.alternative = "budget"
+					continue
+				own_variant = VaryPaths.propose(game_state, group_name, best_full, choices, opponent_candidates, ranked)
+				if own_variant.is_empty() or ranked.any(func(row): return row.actions == own_variant.actions):
+					effects.alternative = "none"
+					continue
+				effects.alternative = "added"
+			else:
+				if not fits:
+					trial[kind] = "budget"
+					continue
+				var generator = TerranGuard if kind == "guard" else TerranPosition
+				own_variant = generator.propose(game_state, best_full, choices, opponent_candidates, ranked)
+				if own_variant.is_empty():
+					trial[kind] = "none"
+					continue
+				if ranked.any(func(row): return row.actions == own_variant.actions):
+					trial[kind] = "duplicate"
+					continue
+				trial[kind] = "added"
+			own_candidates.append(own_variant)
+			own_intent_counts = PureStatePlanIntents.count_intents(own_candidates)
 		if not (own_variant is Dictionary):
 			continue
 		var own: Dictionary = own_variant
 		var own_actions: Array = own.get("actions", []).duplicate(true)
+		var hidden_score := HiddenFire.adjustment(game_state, group_name, own_actions, fire) \
+				+ HiddenHome.adjustment(game_state, group_name, own_actions, home)
+		# The observation, own actions and full reply list stay fixed only within this row.
+		var cover: Variant = {} if cache_cover else null
+		var formation: Variant = {} if cache_formation else null
 		var response_count := 0
 		var sum_evaluation := 0.0
 		var worst_result: Dictionary = {}
@@ -247,6 +503,9 @@ static func search(
 		else:
 			for opponent_variant in opponent_candidates:
 				if should_stop.is_valid() and should_stop.call():
+					if widening:
+						invalid.strength_interrupted = true
+						invalid.simulations_run = simulations_run
 					return invalid
 				if not (opponent_variant is Dictionary):
 					continue
@@ -275,6 +534,38 @@ static func search(
 					invalid["simulations_run"] = simulations_run + 1
 					invalid["elapsed_ms"] = float(Time.get_ticks_usec() - started_usec) / 1000.0
 					return invalid
+				if secure:
+					var adjusted := SecureEntry.adjust(next_state, group_name, breakdown)
+					effects.adjusted_leaves += int(adjusted.total != breakdown.total)
+					breakdown = adjusted
+				if not trials.is_empty() and next_state.get("turn_outcome", {}).is_empty() and breakdown.get("termination_reason", "") == "":
+					for key in trials:
+						if key == "supported_hold":
+							breakdown = TRIALS[key].adjust(game_state, group_name, next_state, breakdown)
+						elif not shot_race.is_empty() and key == "lead_shot":
+							breakdown = TRIALS[key].adjust(game_state, group_name, own_actions, opponent_candidates, breakdown, shot_race)
+						elif not race.is_empty() and key == "measured_guard":
+							breakdown = TRIALS[key].Guard.adjust(game_state, group_name, own_actions, opponent_candidates, breakdown, true, race)
+						elif cache_cover and key == "cover_fire":
+							breakdown = TRIALS[key].adjust(game_state, group_name, own_actions, opponent_candidates, breakdown, cover)
+						elif cache_formation and key == "spread_out":
+							breakdown = TRIALS[key].adjust(game_state, group_name, own_actions, opponent_candidates, breakdown, formation)
+						else:
+							breakdown = TRIALS[key].adjust(game_state, group_name, own_actions, opponent_candidates, breakdown)
+					if hidden_score != 0 and breakdown.terminal == 0 and not breakdown.draw:
+						breakdown.total += hidden_score
+						breakdown.hidden_score = hidden_score
+					if staging:
+						breakdown.stage_support = StageSupport.adjustment(game_state, next_state, own_actions, effects.stage_support)
+						breakdown.total += breakdown.stage_support
+					if trade:
+						breakdown = TacticalTrade.adjust(game_state, group_name, next_state, breakdown)
+						effects.tactical_trade += int(breakdown.has("tactical_trade"))
+					if not return_home.is_empty() and breakdown.terminal == 0 and not breakdown.draw \
+							and _can_return(game_state, next_state, own_actions, return_home):
+						breakdown.early_return = EARLY_RETURN_BONUS
+						breakdown.total += breakdown.early_return
+						return_active = true
 				if selective and breakdown.valid:
 					var continuation := _continue_threat(next_state, group_name, opponent_group_name, depth)
 					if not continuation.is_empty():
@@ -323,8 +614,14 @@ static func search(
 			"worst_response_proposal_score": float(worst_result.get("opponent_proposal_score", 0.0)),
 			"worst_evaluation_breakdown": (worst_result.get("evaluation_breakdown", {}) as Dictionary).duplicate(true),
 		}
+		if hidden_score != 0:
+			result.hidden_score = hidden_score
 		ranked.append(result)
 
+		if cache_cover:
+			cover_reuses += cover.get("reuses", 0)
+		if cache_formation:
+			formation_reuses += formation.get("reuses", 0)
 		if not pruned and (best_full.is_empty() or _own_result_before(result, best_full)):
 			best_full = result.duplicate(true)
 			best_full["worst_next_state"] = (worst_result.get("next_state", {}) as Dictionary).duplicate(true)
@@ -377,6 +674,32 @@ static func search(
 		"best_worst_recording": (best_full.get("worst_recording", {}) as Dictionary).duplicate(true),
 		"ranked_results": ranked,
 	}
+	if widening:
+		diagnostics.strength_width = own_max_plans
+	if retain_hold:
+		diagnostics.retain_hold = {"replaced": not hold.is_empty()}
+		if survive_hold:
+			diagnostics.retain_hold.survive_hold = true
+	if race_shot:
+		diagnostics.race_shot = {"eligible": not shot_race.is_empty()}
+	if preserve_race:
+		diagnostics.preserve_race = {"eligible": not race.is_empty()}
+	if cache_cover:
+		diagnostics.cover_reuses = cover_reuses
+	if cache_formation:
+		diagnostics.formation_reuses = formation_reuses
+	if early_return:
+		diagnostics.early_return = {"active": return_active}
+	if retain_attack:
+		diagnostics.retain_attack = {"replacements": int(not attack.is_empty())}
+	if duel_fix:
+		diagnostics.duel_fix = {"active": changed_companion}
+	if experimental:
+		diagnostics.tactical_trial = effects
+	if retain:
+		diagnostics.retain_joint = extra
+	if guard or position:
+		diagnostics.terran_trial = trial
 	if tracing:
 		if joint_edit.has("added"):
 			trace.joint_edits.added = joint_edit.added.duplicate(true)
@@ -389,6 +712,144 @@ static func search(
 					trace.distinct_threats.worst_ranks.append(rank)
 		diagnostics.replacement_trace = trace
 	return diagnostics
+
+
+## Leave current holders and imminent entries to measured guard. Only
+## visible units able to approach this turn can start the earlier warning.
+static func _early_home(state: Dictionary, side: String, replies: Array) -> Dictionary:
+	if not state.get("command_hexes", {}).has(side):
+		return {}
+	var home := PureStateCommandHexRules._cell_from_variant(state.command_hexes[side])
+	var approaching := false
+	var enemies := []
+	for group in state.groups:
+		if group.name == side:
+			continue
+		enemies.append_array(group.units)
+		for unit in group.units:
+			var distance := HexGrid.hex_distance(unit.cell[0], unit.cell[1], home.x, home.y)
+			if distance < 2:
+				return {}
+			if distance == 2:
+				for step in PureStateLegalActions.get_legal_actions(state, unit.unit_id):
+					if TRIALS.safe_exit._moves(step) and HexGrid.hex_distance(step.end_point[0], step.end_point[1], home.x, home.y) == 1:
+						approaching = true
+						break
+	if not approaching:
+		return {}
+	var threats := TRIALS.safe_exit._threats(state, enemies, replies)
+	# A lethal single shot can be absent from the four modeled responses.
+	for enemy in enemies:
+		for shot in PureStateLegalActions.get_legal_actions(state, enemy.unit_id):
+			if TRIALS.lead_shot._normal_shot(shot):
+				threats.append({"early": {}, "late": TRIALS.lead_shot.Footprint.estimate(state, [shot])})
+	return {"home": home, "threats": threats}
+
+
+## After this move there is one approach during entry, then one action
+## during the hold. A passive defender can move onto Command on that turn.
+static func _can_return(state: Dictionary, next: Dictionary, orders: Array, warning: Dictionary) -> bool:
+	var home: Vector2i = warning.home
+	for order in orders:
+		if not TRIALS.safe_exit._moves(order):
+			continue
+		var unit: Dictionary = TurnExecutionCore.find_unit_by_id(state, order.unit_id).unit
+		var distance := HexGrid.hex_distance(order.end_point[0], order.end_point[1], home.x, home.y)
+		if distance >= HexGrid.hex_distance(unit.cell[0], unit.cell[1], home.x, home.y):
+			continue
+		if TRIALS.safe_exit._worst_damage(warning.threats, unit, order) >= unit.health:
+			continue
+		var definition := TurnExecutionCore.get_unit_def(unit.def_path)
+		var survivor := TurnExecutionCore.find_unit_by_id(next, unit.unit_id)
+		if survivor.is_empty() or survivor.unit.health <= 0 or survivor.unit.cell != order.end_point:
+			continue
+		for key in definition.passive_action_keys:
+			var hit := Actions.get_action_config(key)
+			if hit.get("pattern") == "self" and hit.get("damage", 0) > 0 and distance <= 2:
+				return true
+		for key in definition.ability_action_keys:
+			var shot := Actions.get_action_config(key)
+			if shot.get("damage", 0) > 0 and shot.has("max_range") \
+					and shot.get("energy_consumption", 0) <= survivor.unit.get("energy", 0) \
+					and distance <= shot.max_range + 1 and distance >= shot.min_range - 1:
+				return true
+	return false
+
+
+## Keep one direct shot alongside predicted movement. Leave the leading
+## proposal and final guard row intact. Search decides whether to fire.
+static func _direct_attack(state: Dictionary, side: String, candidates: Array) -> Dictionary:
+	if candidates.size() < 3:
+		return {}
+	var lead: Dictionary = candidates.front()
+	var replacement := {}
+	var best := 0.0
+	for index in lead.actions.size():
+		var old: Dictionary = lead.actions[index]
+		var unit: Dictionary = TurnExecutionCore.find_unit_by_id(state, old.unit_id).unit
+		for shot in PureStateLegalActions.get_legal_actions(state, old.unit_id):
+			if not TRIALS.lead_shot._normal_shot(shot):
+				continue
+			var score := PureStatePlans._score_action(state, side, unit, shot)
+			if score <= best or candidates.any(func(row): return shot in row.actions):
+				continue
+			if PureStatePlans._count_units_in_cells(state, side, [shot.end_point], true) == 0:
+				continue
+			best = score
+			var orders: Array = lead.actions.duplicate()
+			orders[index] = shot
+			replacement = {
+				"actions": orders,
+				"intent": PureStatePlanIntents.classify_plan(state, side, orders),
+				"proposal_score": lead.proposal_score - TRIALS.safe_exit._score(state, side, unit, old) + score,
+				"objective_progress": lead.get("objective_progress", 0) - PureStatePlans._objective_progress_for_action(state, side, unit, old),
+			}
+	return replacement
+
+
+## The retained shot inherits the leading row's other orders. If one walks
+## into lethal fire, reuse a surviving alternative from the same search.
+static func _protect_companion(state: Dictionary, side: String, attack: Dictionary, candidates: Array, replies: Array) -> bool:
+	var enemies := []
+	for group in state.groups:
+		if group.name != side:
+			enemies.append_array(group.units)
+	var threats := TRIALS.safe_exit._threats(state, enemies, replies)
+	for index in attack.actions.size():
+		var old: Dictionary = attack.actions[index]
+		if not TRIALS.safe_exit._moves(old):
+			continue
+		var unit: Dictionary = TurnExecutionCore.find_unit_by_id(state, old.unit_id).unit
+		if TRIALS.safe_exit._worst_damage(threats, unit, old) < unit.health:
+			continue
+		# Prefer holding the current position to another untested advance.
+		var safe := {}
+		for row in candidates:
+			for order in row.actions:
+				if order.unit_id != old.unit_id or TRIALS.safe_exit._worst_damage(threats, unit, order) >= unit.health:
+					continue
+				if safe.is_empty() or (TRIALS.safe_exit._moves(safe) and not TRIALS.safe_exit._moves(order)):
+					safe = order
+		if safe.is_empty():
+			continue
+		attack.actions[index] = safe
+		attack.intent = PureStatePlanIntents.classify_plan(state, side, attack.actions)
+		attack.proposal_score += TRIALS.safe_exit._score(state, side, unit, safe) \
+				- TRIALS.safe_exit._score(state, side, unit, old)
+		attack.objective_progress += PureStatePlans._objective_progress_for_action(state, side, unit, safe) \
+				- PureStatePlans._objective_progress_for_action(state, side, unit, old)
+		return true
+	return false
+
+
+## Reuse the original same-intent proposal without replacing any baseline plan.
+static func _extra_joint(state: Dictionary, side: String, candidates: Array, choices: Dictionary) -> Dictionary:
+	var proposed := candidates.duplicate()
+	var event := {"eligible": false, "slot": -1, "reason": "no_slot"}
+	var edit := PureStatePlans.try_joint_edit(state, side, proposed, choices, event)
+	if not edit.has("added"):
+		return {"reason": event.reason}
+	return {"reason": "added", "plan": proposed[event.slot], "kind": edit.kind}
 
 
 static func _evaluate_leaf(
@@ -588,3 +1049,60 @@ static func _threatens_kill(state: Dictionary, orders: Dictionary) -> bool:
 				if unit.health > 0 and damage.get(cell, 0) >= unit.health:
 					return true
 	return false
+
+
+## Keep one stationary order for the current holder if the entire beam
+## departs. Preserve the leading plan and final defensive slot. The ordinary
+## simulator decides whether this hold survives the simultaneous replies.
+static func _hold_candidate(state: Dictionary, side: String, other: String, candidates: Array, survive_hold := false) -> Dictionary:
+	if candidates.size() < 3 or state.get("observer_group") != side:
+		return {}
+	var ids := PureStateCommandHexRules.occupants_on_enemy_command(state, side, other, state.get("command_hexes", {}))
+	if ids.is_empty():
+		return {}
+	for id in ids:
+		var hp := int(TurnExecutionCore.find_unit_by_id(state, id).unit.health) if survive_hold else 0
+		for row in candidates:
+			if not row.actions.any(func(a): return a.unit_id == id and not _can_hold(a.action_key, hp, survive_hold)):
+				return {}
+
+	var lead: Dictionary = candidates.front()
+	for index in lead.actions.size():
+		var old: Dictionary = lead.actions[index]
+		if old.unit_id not in ids:
+			continue
+		var unit: Dictionary = TurnExecutionCore.find_unit_by_id(state, old.unit_id).unit
+		var best := {}
+		var score := -INF
+		for action in PureStateLegalActions.get_legal_actions(state, old.unit_id):
+			if not _can_hold(action.action_key, unit.get("health", 0), survive_hold):
+				continue
+			var value := PureStatePlans._score_action(state, side, unit, action)
+			if value > score:
+				best = action
+				score = value
+		if best.is_empty():
+			continue
+		var orders: Array = lead.actions.duplicate()
+		orders[index] = best
+		return {
+			"actions": orders,
+			"intent": PureStatePlanIntents.classify_plan(state, side, orders),
+			"proposal_score": lead.proposal_score - TRIALS.safe_exit._score(state, side, unit, old) + score,
+			"objective_progress": lead.get("objective_progress", 0) - PureStatePlans._objective_progress_for_action(state, side, unit, old),
+		}
+	return {}
+
+
+## Check guaranteed self-cost only. Opposing damage still belongs to simulation.
+static func _can_hold(key: String, hp: int, survive_hold: bool) -> bool:
+	var config := Actions.get_action_config(key)
+	if config.get("type", "") in TurnExecutionCore.MOVE_TYPES:
+		return false
+	if not survive_hold:
+		return true
+	if config.is_empty():
+		return false
+	if config.type == "spawn":
+		return int(config.get("spawn_self_damage_amount", 0)) < hp
+	return not config.get("self_damage", false) or int(config.get("self_damage_amount", 999)) < hp

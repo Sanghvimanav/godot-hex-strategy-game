@@ -39,8 +39,13 @@ func _ready() -> void:
 		team_selection_option.custom_minimum_size.y = 36
 	offline_variant.add_item("Balanced")
 	offline_variant.add_item(LocalOpponent.PREVIEW_LABEL)
+	offline_variant.add_item("Sentinel")
 	LocalOpponent.populate_budget(offline_budget)
-	offline_variant.item_selected.connect(func(index: int): Scenarios.offline_preview = index == 1)
+	offline_variant.item_selected.connect(func(index: int):
+		Scenarios.offline_preview = index == 1
+		Scenarios.offline_sentinel = index == 2
+		_refresh_team_selection_row()
+	)
 	offline_budget.item_selected.connect(func(index: int): Scenarios.offline_budget_ms = offline_budget.get_item_id(index))
 	offline_opponent.toggled.connect(func(enabled: bool):
 		Scenarios.offline_opponent = enabled
@@ -204,13 +209,18 @@ func _on_campaign_difficulty_selected(idx: int) -> void:
 
 
 func _refresh_team_selection_row() -> void:
+	# Only initialize a fresh player selection. Direct battle launches keep their own settings.
+	if Scenarios.selected_scenario_id == "default" and not MultiplayerState.is_multiplayer and not Scenarios.offline_opponent_selected:
+		Scenarios.offline_opponent = true
+		Scenarios.offline_sentinel = true
 	offline_opponent.disabled = Scenarios.selected_scenario_id != "default"
 	offline_opponent.text = "Offline AI (Default only)" if offline_opponent.disabled else "Offline AI"
 	offline_opponent.set_pressed_no_signal(Scenarios.offline_opponent)
 	offline_variant.visible = Scenarios.offline_opponent
 	offline_budget.visible = Scenarios.offline_opponent
-	offline_variant.select(int(Scenarios.offline_preview))
-	offline_budget.select(offline_budget.get_item_index(Scenarios.offline_budget_ms))
+	offline_variant.select(2 if Scenarios.offline_sentinel else int(Scenarios.offline_preview))
+	offline_budget.disabled = Scenarios.offline_sentinel
+	offline_budget.select(offline_budget.get_item_index(ArenaPlaytestScenario.EXPERT_MS if Scenarios.offline_sentinel else Scenarios.offline_budget_ms))
 	var group_names := Scenarios.get_group_names_for_scenario(Scenarios.selected_scenario_id)
 	var show_row := group_names.size() >= 2
 	if team_selection_row:
@@ -315,6 +325,8 @@ func _get_button_group() -> ButtonGroup:
 
 
 func _on_scenario_pressed(id: String) -> void:
+	if id == "default" and id == Scenarios.selected_scenario_id:
+		return
 	Scenarios.select_scenario(id)
 	_refresh_scenario_objective_label()
 	_refresh_campaign_difficulty_row()

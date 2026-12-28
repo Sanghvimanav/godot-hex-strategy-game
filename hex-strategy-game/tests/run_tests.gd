@@ -20,10 +20,22 @@ func _ready() -> void:
 	var TestPureStateEvaluator = load("res://tests/test_pure_state_evaluator.gd") as GDScript
 	var TestPureStateOneTurnSearch = load("res://tests/test_pure_state_one_turn_search.gd") as GDScript
 	var TestOneTurnSearchBaselines = load("res://tests/test_one_turn_search_baselines.gd") as GDScript
-	var TestPureStateOpponentResponseSearch = load("res://tests/test_pure_state_opponent_response_search.gd") as GDScript
+	var TestTerranPosition = load("res://tests/test_terran_position.gd") as GDScript
+	var TestTerranGuard = load("res://tests/test_terran_guard.gd") as GDScript
+	var TestForecastFire = load("res://tests/test_forecast_fire.gd") as GDScript
+	var TestSecureEntry = load("res://tests/test_secure_entry.gd") as GDScript
+	var TestLeadShot = load("res://tests/test_lead_shot.gd") as GDScript
+	var TestSpreadOut = load("res://tests/test_spread_out.gd") as GDScript
+	var TestSafeExit = load("res://tests/test_safe_exit.gd") as GDScript
+	var TestSupportedHold = load("res://tests/test_supported_hold.gd") as GDScript
+	var TestCoverFire = load("res://tests/test_cover_fire.gd") as GDScript
+	var TestFastIntercept = load("res://tests/test_fast_intercept.gd") as GDScript
+	var TestFogGuard = load("res://tests/test_fog_guard.gd") as GDScript
+	var TestVaryPaths = load("res://tests/test_vary_paths.gd") as GDScript
 	var TestGameplayAI = load("res://tests/test_gameplay_ai.gd") as GDScript
 	var TestOpponentConditionedCounters = load("res://tests/test_opponent_conditioned_counters.gd") as GDScript
 	var TestOpponentResponseRetreat = load("res://tests/test_opponent_response_retreat.gd") as GDScript
+	var TestFullGameDev = load("res://tests/test_full_game_dev.gd") as GDScript
 	var TestPureStateGameRollout = load("res://tests/test_pure_state_game_rollout.gd") as GDScript
 	var TestPureStateCommandHexRules = load("res://tests/test_pure_state_command_hex_rules.gd") as GDScript
 	var TestPureStateGameRolloutBudgetMatrix = load("res://tests/test_pure_state_game_rollout_budget_matrix.gd") as GDScript
@@ -98,7 +110,52 @@ func _ready() -> void:
 		_fail_count += 1
 	else:
 		_pass_count += 1
-	if not TestPureStateOpponentResponseSearch.run_all(self):
+	_run_vanguard_checks()
+	if not TestTerranPosition.run_all(self):
+		_fail_count += 1
+	else:
+		_pass_count += 1
+	if not TestTerranGuard.run_all(self):
+		_fail_count += 1
+	else:
+		_pass_count += 1
+	if not TestForecastFire.run_all(self):
+		_fail_count += 1
+	else:
+		_pass_count += 1
+	if not TestSecureEntry.run_all(self):
+		_fail_count += 1
+	else:
+		_pass_count += 1
+	if not TestLeadShot.run_all(self):
+		_fail_count += 1
+	else:
+		_pass_count += 1
+	if not TestSpreadOut.run_all(self):
+		_fail_count += 1
+	else:
+		_pass_count += 1
+	if not TestSafeExit.run_all(self):
+		_fail_count += 1
+	else:
+		_pass_count += 1
+	if not TestSupportedHold.run_all(self):
+		_fail_count += 1
+	else:
+		_pass_count += 1
+	if not TestCoverFire.run_all(self):
+		_fail_count += 1
+	else:
+		_pass_count += 1
+	if not TestFastIntercept.run_all(self):
+		_fail_count += 1
+	else:
+		_pass_count += 1
+	if not TestFogGuard.run_all(self):
+		_fail_count += 1
+	else:
+		_pass_count += 1
+	if not TestVaryPaths.run_all(self):
 		_fail_count += 1
 	else:
 		_pass_count += 1
@@ -111,6 +168,10 @@ func _ready() -> void:
 	else:
 		_pass_count += 1
 	if not TestOpponentResponseRetreat.run_all(self):
+		_fail_count += 1
+	else:
+		_pass_count += 1
+	if not TestFullGameDev.run_all(self):
 		_fail_count += 1
 	else:
 		_pass_count += 1
@@ -205,6 +266,33 @@ func _ready() -> void:
 	# Delay quit so output is flushed
 	await get_tree().create_timer(0.1).timeout
 	get_tree().quit(exit_code)
+
+func _run_vanguard_checks() -> void:
+	# Retain the same resources as Arena during deadline-sensitive checks.
+	var definitions := preload("res://tools/arena_resources.gd").unit_definitions()
+	if definitions.is_empty() or definitions.has(null):
+		_fail("Missing Vanguard unit definitions")
+		_fail_count += 1
+		return
+	for suite in [
+			preload("res://tests/test_pure_state_opponent_response_search.gd"),
+			preload("res://tests/test_race_shot.gd"),
+			preload("res://tests/test_vanguard_depth.gd"),
+			preload("res://tests/test_vanguard_combined.gd"),
+			preload("res://tests/test_defensive_threat.gd"),
+			preload("res://tests/test_coordinated_plans.gd"),
+			preload("res://tests/test_stage_support.gd"),
+			preload("res://tests/test_hidden_memory.gd"),
+			preload("res://tests/test_confirmed_losses.gd"),
+			preload("res://tests/test_hidden_fire.gd"),
+			preload("res://tests/test_hidden_home.gd"),
+			preload("res://tests/test_tactical_trade.gd"),
+	]:
+		if suite.run_all(self):
+			_pass_count += 1
+		else:
+			_fail_count += 1
+
 
 func _log(msg: String) -> void:
 	print("  %s" % msg)

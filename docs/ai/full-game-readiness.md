@@ -1,5 +1,7 @@
 # T21 full-game readiness at `220870e`
 
+Historical snapshot. See the subsequent [sealed result](sealed-results.md) for current status.
+
 **Keep [#127](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/127) open.** Two independent prerequisites are missing. The [T20 screen](t20.md) rejected Selective preview, and no installed suite implements the [private confirmation contract](full-game-gate.md). [PR #144](https://github.com/Sanghvimanav/godot-hex-strategy-game/pull/144) passed its headless and Python checks. Neither check establishes full-game readiness. This investigation ran no games, inspected no sealed or human examples and made no promotion decision.
 
 ## What can run today

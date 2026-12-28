@@ -1,0 +1,1124 @@
+{
+  "digests_sha256": {
+    "authorized-run.log": "b7faafe3ce0cc7d19904bdf81d170f0571f321c61a1ec4218c18e6455dcf753a",
+    "games.jsonl": "57a8479ac9c5a3ebc3012310f1b746aa1be836651084a336fb2d36c393662164",
+    "plan.json": "d702020a032a548ff4cbc87c6a6bdd032836a7dc164434da7dbe8edaf118279b",
+    "records/exp-sentinel-screen-158.json": "e8b7235837b33de688c94a64ff6c2c3b5184e4717b974189cdc362fe54e837fa",
+    "report.json": "b892c901e8c91334e71c4783290b6db9436444ebcfa33bb609ad6c2d1ce31f25"
+  },
+  "evidence_manifest_schema_version": 1,
+  "experiment_id": "exp-sentinel-screen-158",
+  "frozen_provenance": {
+    "challenger": {
+      "configuration": "{\"identity\": {\"agent_profile\": \"vanguard_sentinel\", \"deadline_ms\": 5000, \"policy_revision\": \"e3090005f6d838e31d9dbb7f00b474f67f7323a9\", \"refinement_ms\": 4500, \"root_simulations\": 16}, \"settings\": {\"cache_cover_fire\": true, \"cache_formation\": true, \"confirmed_losses\": true, \"coordinated_plans\": true, \"cover_fire\": true, \"defensive_threat\": true, \"distinct_threats\": false, \"evaluator\": \"handwritten\", \"evaluator_settings\": {}, \"exploration_profile\": \"greedy\", \"exploration_seed\": 0, \"fast_intercept\": true, \"fixed_other_group_actions\": {}, \"forecast_fire\": true, \"hidden_fire\": true, \"hidden_home\": true, \"hidden_memory\": true, \"joint_edits\": false, \"lead_shot\": true, \"measured_guard\": true, \"opponent_max_actions_per_unit\": 8, \"opponent_max_plans\": 4, \"own_max_actions_per_unit\": 8, \"own_max_plans\": 4, \"policy\": \"opponent_response\", \"preserve_race\": true, \"race_shot\": true, \"safe_exit\": true, \"secure_entry\": true, \"selective_depth\": false, \"spread_out\": true, \"stage_support\": true, \"supported_hold\": true, \"tactical_trade\": true, \"vanguard_depth\": true, \"vary_paths\": true}}",
+      "identifier": "vanguard_sentinel",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "code_revision": "git:e5f3777ea3f0a096e679b439ae22c75bb8e0d1f5",
+    "execution": {
+      "decision_time_budget_ms": 5000,
+      "hardware": "macOS-26.7.3-arm64-arm-64bit",
+      "runner_type": "local CPU",
+      "timing": "Arena complete decisions, reject beyond 5000 ms",
+      "worker_count": 1
+    },
+    "fixture_or_seed_source": "compact-v4-873000-873001-873002-873003-873004-873005-873006-873007",
+    "handwritten_evaluator": {
+      "configuration": "{\"identity\": {\"agent_profile\": \"balanced\", \"deadline_ms\": 5000, \"policy_revision\": \"e3090005f6d838e31d9dbb7f00b474f67f7323a9\", \"refinement_ms\": 0, \"root_simulations\": 16}, \"settings\": {\"distinct_threats\": false, \"evaluator\": \"handwritten\", \"evaluator_settings\": {}, \"exploration_profile\": \"greedy\", \"exploration_seed\": 0, \"fixed_other_group_actions\": {}, \"joint_edits\": false, \"opponent_max_actions_per_unit\": 8, \"opponent_max_plans\": 4, \"own_max_actions_per_unit\": 8, \"own_max_plans\": 4, \"policy\": \"opponent_response\", \"selective_depth\": false}}",
+      "identifier": "balanced",
+      "kind": "handwritten",
+      "model_or_checkpoint": "not_applicable"
+    },
+    "plan": {
+      "allow_retry": false,
+      "challenger": {
+        "name": "vanguard_sentinel",
+        "own": 4,
+        "replies": 4
+      },
+      "champion": {
+        "name": "balanced",
+        "own": 4,
+        "replies": 4
+      },
+      "excluded": [
+        11,
+        12,
+        13,
+        21,
+        22,
+        23,
+        31,
+        32,
+        41,
+        42,
+        51,
+        52,
+        61,
+        62,
+        1701,
+        9620,
+        17539,
+        25458,
+        33377,
+        41296,
+        49215,
+        57134,
+        65053,
+        72972,
+        80891,
+        88810,
+        96729,
+        104648,
+        112567,
+        120486,
+        128405,
+        136324,
+        144243,
+        152162,
+        160081,
+        168000,
+        175919,
+        183838,
+        191757,
+        199676,
+        207595,
+        215514,
+        223433,
+        231352,
+        239271,
+        247190,
+        510101,
+        510102,
+        510201,
+        510202,
+        510301,
+        510302,
+        510401,
+        510402,
+        510501,
+        510502,
+        510601,
+        510602,
+        510701,
+        510702,
+        510801,
+        510802,
+        619997,
+        620000,
+        620001,
+        620002,
+        620003,
+        620004,
+        620005,
+        620006,
+        620007,
+        630000,
+        630001,
+        630002,
+        630003,
+        630004,
+        630005,
+        630006,
+        630007,
+        640000,
+        640001,
+        640002,
+        640003,
+        640004,
+        640005,
+        640006,
+        640007,
+        640008,
+        640009,
+        640010,
+        640011,
+        640012,
+        640013,
+        640014,
+        640015,
+        650000,
+        650001,
+        650002,
+        650003,
+        650004,
+        650005,
+        650006,
+        650007,
+        650008,
+        650009,
+        650010,
+        650011,
+        650012,
+        650013,
+        650014,
+        650015,
+        650016,
+        650017,
+        650018,
+        650019,
+        650020,
+        650021,
+        650022,
+        650023,
+        650024,
+        650025,
+        650026,
+        650027,
+        650028,
+        650029,
+        650030,
+        650031,
+        710000,
+        710001,
+        710002,
+        710003,
+        710004,
+        710005,
+        710006,
+        710007,
+        710008,
+        710009,
+        710010,
+        710011,
+        710012,
+        710013,
+        710014,
+        710015,
+        710016,
+        710017,
+        710018,
+        710019,
+        710020,
+        710021,
+        710022,
+        710023,
+        710024,
+        710025,
+        710026,
+        710027,
+        710028,
+        710029,
+        710030,
+        710031,
+        710032,
+        710033,
+        710034,
+        710035,
+        710036,
+        710037,
+        710038,
+        710039,
+        710040,
+        710041,
+        710042,
+        710043,
+        710044,
+        710045,
+        710046,
+        710047,
+        710048,
+        710049,
+        710050,
+        710051,
+        710052,
+        710053,
+        710054,
+        710055,
+        710056,
+        710057,
+        710058,
+        710059,
+        710060,
+        710061,
+        710062,
+        710063,
+        710064,
+        710065,
+        710066,
+        710067,
+        710068,
+        710069,
+        710070,
+        710071,
+        710072,
+        710073,
+        710074,
+        710075,
+        710076,
+        710077,
+        710078,
+        710079,
+        710080,
+        710081,
+        710082,
+        710083,
+        710084,
+        710085,
+        710086,
+        710087,
+        710088,
+        710089,
+        710090,
+        710091,
+        710092,
+        710093,
+        710094,
+        710095,
+        710096,
+        710097,
+        710098,
+        710099,
+        710100,
+        710101,
+        710102,
+        710103,
+        710104,
+        710105,
+        710106,
+        710107,
+        710108,
+        710109,
+        710110,
+        710111,
+        710112,
+        710113,
+        710114,
+        710115,
+        710116,
+        710117,
+        710118,
+        710119,
+        710120,
+        710121,
+        710122,
+        710123,
+        710124,
+        710125,
+        710126,
+        710127,
+        710128,
+        710129,
+        710130,
+        710131,
+        710132,
+        710133,
+        710134,
+        710135,
+        710136,
+        710137,
+        710138,
+        710139,
+        710140,
+        710141,
+        710142,
+        710143,
+        710144,
+        710145,
+        710146,
+        710147,
+        710148,
+        710149,
+        710150,
+        710151,
+        710152,
+        710153,
+        710154,
+        710155,
+        710156,
+        710157,
+        710158,
+        710159,
+        710160,
+        710161,
+        710162,
+        710163,
+        710164,
+        710165,
+        710166,
+        710167,
+        710168,
+        710169,
+        710170,
+        710171,
+        710172,
+        710173,
+        710174,
+        710175,
+        710176,
+        710177,
+        710178,
+        710179,
+        710180,
+        710181,
+        710182,
+        710183,
+        710184,
+        710185,
+        710186,
+        710187,
+        710188,
+        710189,
+        710190,
+        710191,
+        800000,
+        807919
+      ],
+      "experiment_id": "exp-sentinel-screen-158",
+      "game_cap": 128,
+      "hypothesis": "Sentinel improves on Balanced on unfamiliar maps without specialist regressions.",
+      "incremental_usd": 0,
+      "map_profile": "compact_v1",
+      "openings": {
+        "873000": "738e065bc43779ed74cdefe8345d0abf192ff9fbae4c89e152ee1f012e99f942",
+        "873001": "3f2be911bf3be1bacda58ed755e3de61cb84bdf2b266761d55f458c42ddc43e1",
+        "873002": "0d8cd19080212d20854046278b00959195e070a4fa7c4593885b99810f3528b2",
+        "873003": "215c733f9aca3002b86d47752114978ca146f50b278b0b5286a1d08f0caed573",
+        "873004": "68d84ef917d8f7d816fc7968e4f2c6362124069aec1ea5a445e350c29d988fd0",
+        "873005": "b9f054ad7695b531ecd372255f5045ddf23ec1e5049924ee20fb3b90f19fe97a",
+        "873006": "07644d75026633c04d99f25b7e6ccae384aa84020f6cf26c1f097a067090b5bd",
+        "873007": "5906795acbdd1e0edcfd04ca036aceaa54540430aa843fa6905bbe57b89b0933"
+      },
+      "opponents": [
+        "predictive",
+        "rush",
+        "retreat",
+        "balanced"
+      ],
+      "preset": "fast",
+      "roster": {
+        "terran": {
+          "balanced": {
+            "identity": {
+              "agent_profile": "balanced",
+              "deadline_ms": 5000,
+              "policy_revision": "e3090005f6d838e31d9dbb7f00b474f67f7323a9",
+              "refinement_ms": 0,
+              "root_simulations": 16
+            },
+            "settings": {
+              "distinct_threats": false,
+              "evaluator": "handwritten",
+              "evaluator_settings": {},
+              "exploration_profile": "greedy",
+              "exploration_seed": 0,
+              "fixed_other_group_actions": {},
+              "joint_edits": false,
+              "opponent_max_actions_per_unit": 8,
+              "opponent_max_plans": 4,
+              "own_max_actions_per_unit": 8,
+              "own_max_plans": 4,
+              "policy": "opponent_response",
+              "selective_depth": false
+            }
+          },
+          "vanguard_sentinel": {
+            "identity": {
+              "agent_profile": "vanguard_sentinel",
+              "deadline_ms": 5000,
+              "policy_revision": "e3090005f6d838e31d9dbb7f00b474f67f7323a9",
+              "refinement_ms": 4500,
+              "root_simulations": 16
+            },
+            "settings": {
+              "cache_cover_fire": true,
+              "cache_formation": true,
+              "confirmed_losses": true,
+              "coordinated_plans": true,
+              "cover_fire": true,
+              "defensive_threat": true,
+              "distinct_threats": false,
+              "evaluator": "handwritten",
+              "evaluator_settings": {},
+              "exploration_profile": "greedy",
+              "exploration_seed": 0,
+              "fast_intercept": true,
+              "fixed_other_group_actions": {},
+              "forecast_fire": true,
+              "hidden_fire": true,
+              "hidden_home": true,
+              "hidden_memory": true,
+              "joint_edits": false,
+              "lead_shot": true,
+              "measured_guard": true,
+              "opponent_max_actions_per_unit": 8,
+              "opponent_max_plans": 4,
+              "own_max_actions_per_unit": 8,
+              "own_max_plans": 4,
+              "policy": "opponent_response",
+              "preserve_race": true,
+              "race_shot": true,
+              "safe_exit": true,
+              "secure_entry": true,
+              "selective_depth": false,
+              "spread_out": true,
+              "stage_support": true,
+              "supported_hold": true,
+              "tactical_trade": true,
+              "vanguard_depth": true,
+              "vary_paths": true
+            }
+          }
+        },
+        "zerg": {
+          "balanced": {
+            "identity": {
+              "agent_profile": "balanced",
+              "deadline_ms": 5000,
+              "policy_revision": "e3090005f6d838e31d9dbb7f00b474f67f7323a9",
+              "refinement_ms": 0,
+              "root_simulations": 16
+            },
+            "settings": {
+              "distinct_threats": false,
+              "evaluator": "handwritten",
+              "evaluator_settings": {},
+              "exploration_profile": "greedy",
+              "exploration_seed": 0,
+              "fixed_other_group_actions": {},
+              "joint_edits": false,
+              "opponent_max_actions_per_unit": 8,
+              "opponent_max_plans": 4,
+              "own_max_actions_per_unit": 8,
+              "own_max_plans": 4,
+              "policy": "opponent_response",
+              "selective_depth": false
+            }
+          },
+          "vanguard_sentinel": {
+            "identity": {
+              "agent_profile": "vanguard_sentinel",
+              "deadline_ms": 5000,
+              "policy_revision": "e3090005f6d838e31d9dbb7f00b474f67f7323a9",
+              "refinement_ms": 4500,
+              "root_simulations": 16
+            },
+            "settings": {
+              "cache_cover_fire": true,
+              "cache_formation": true,
+              "confirmed_losses": true,
+              "coordinated_plans": true,
+              "cover_fire": true,
+              "defensive_threat": true,
+              "distinct_threats": false,
+              "evaluator": "handwritten",
+              "evaluator_settings": {},
+              "exploration_profile": "greedy",
+              "exploration_seed": 0,
+              "fast_intercept": true,
+              "fixed_other_group_actions": {},
+              "forecast_fire": true,
+              "hidden_fire": true,
+              "hidden_home": true,
+              "hidden_memory": true,
+              "joint_edits": false,
+              "lead_shot": true,
+              "measured_guard": true,
+              "opponent_max_actions_per_unit": 8,
+              "opponent_max_plans": 4,
+              "own_max_actions_per_unit": 8,
+              "own_max_plans": 4,
+              "policy": "opponent_response",
+              "preserve_race": true,
+              "race_shot": true,
+              "safe_exit": true,
+              "secure_entry": true,
+              "selective_depth": false,
+              "spread_out": true,
+              "stage_support": true,
+              "supported_hold": true,
+              "tactical_trade": true,
+              "vanguard_depth": true,
+              "vary_paths": true
+            }
+          }
+        }
+      },
+      "roster_version": 1,
+      "seconds_cap": 3600,
+      "seeds": [
+        873000,
+        873001,
+        873002,
+        873003,
+        873004,
+        873005,
+        873006,
+        873007
+      ],
+      "suite": 4
+    },
+    "rules_version": "e5f3777ea3f0a096e679b439ae22c75bb8e0d1f5"
+  },
+  "immutable": true,
+  "normalized_metrics": {
+    "board_verified": 128,
+    "elapsed_seconds": 410.91423433367163,
+    "factions": {
+      "terran": {
+        "changed_orders": 30,
+        "control": {
+          "caps_as_losses": 0.3125,
+          "counts": {
+            "draw": 6,
+            "loss": 18,
+            "unresolved": 1,
+            "win": 7
+          },
+          "resolved": 31,
+          "score": 0.3225806451612903
+        },
+        "delta": 0.453125,
+        "groups": 8,
+        "interval95": [
+          -0.5071977913199207,
+          1
+        ],
+        "resolved_delta": 0.46774193548387094,
+        "trial": {
+          "caps_as_losses": 0.765625,
+          "counts": {
+            "draw": 3,
+            "loss": 5,
+            "unresolved": 1,
+            "win": 23
+          },
+          "resolved": 31,
+          "score": 0.7903225806451613
+        }
+      },
+      "zerg": {
+        "changed_orders": 32,
+        "control": {
+          "caps_as_losses": 0.421875,
+          "counts": {
+            "draw": 3,
+            "loss": 16,
+            "unresolved": 1,
+            "win": 12
+          },
+          "resolved": 31,
+          "score": 0.43548387096774194
+        },
+        "delta": 0.234375,
+        "groups": 8,
+        "interval95": [
+          -0.7259477913199207,
+          1
+        ],
+        "resolved_delta": 0.264516129032258,
+        "trial": {
+          "caps_as_losses": 0.65625,
+          "counts": {
+            "draw": 2,
+            "loss": 8,
+            "unresolved": 2,
+            "win": 20
+          },
+          "resolved": 30,
+          "score": 0.7
+        }
+      }
+    },
+    "families": {
+      "attrition": {
+        "changed_orders": 8,
+        "control": {
+          "caps_as_losses": 0.375,
+          "counts": {
+            "loss": 5,
+            "win": 3
+          },
+          "resolved": 8,
+          "score": 0.375
+        },
+        "delta": 0.5,
+        "groups": 1,
+        "interval95": [
+          -1,
+          1
+        ],
+        "resolved_delta": 0.625,
+        "trial": {
+          "caps_as_losses": 0.875,
+          "counts": {
+            "unresolved": 1,
+            "win": 7
+          },
+          "resolved": 7,
+          "score": 1.0
+        }
+      },
+      "baneling_flank": {
+        "changed_orders": 8,
+        "control": {
+          "caps_as_losses": 0.375,
+          "counts": {
+            "draw": 2,
+            "loss": 4,
+            "win": 2
+          },
+          "resolved": 8,
+          "score": 0.375
+        },
+        "delta": 0.1875,
+        "groups": 1,
+        "interval95": [
+          -1,
+          1
+        ],
+        "resolved_delta": 0.1875,
+        "trial": {
+          "caps_as_losses": 0.5625,
+          "counts": {
+            "draw": 1,
+            "loss": 3,
+            "win": 4
+          },
+          "resolved": 8,
+          "score": 0.5625
+        }
+      },
+      "fester_siege": {
+        "changed_orders": 8,
+        "control": {
+          "caps_as_losses": 0.25,
+          "counts": {
+            "loss": 6,
+            "win": 2
+          },
+          "resolved": 8,
+          "score": 0.25
+        },
+        "delta": 0.1875,
+        "groups": 1,
+        "interval95": [
+          -1,
+          1
+        ],
+        "resolved_delta": 0.1875,
+        "trial": {
+          "caps_as_losses": 0.4375,
+          "counts": {
+            "draw": 1,
+            "loss": 4,
+            "win": 3
+          },
+          "resolved": 8,
+          "score": 0.4375
+        }
+      },
+      "hydra_crossfire": {
+        "changed_orders": 8,
+        "control": {
+          "caps_as_losses": 0.5,
+          "counts": {
+            "loss": 4,
+            "win": 4
+          },
+          "resolved": 8,
+          "score": 0.5
+        },
+        "delta": 0.5,
+        "groups": 1,
+        "interval95": [
+          -1,
+          1
+        ],
+        "resolved_delta": 0.5,
+        "trial": {
+          "caps_as_losses": 1.0,
+          "counts": {
+            "win": 8
+          },
+          "resolved": 8,
+          "score": 1.0
+        }
+      },
+      "medic_hold": {
+        "changed_orders": 8,
+        "control": {
+          "caps_as_losses": 0.25,
+          "counts": {
+            "loss": 6,
+            "win": 2
+          },
+          "resolved": 8,
+          "score": 0.25
+        },
+        "delta": 0.5,
+        "groups": 1,
+        "interval95": [
+          -1,
+          1
+        ],
+        "resolved_delta": 0.5,
+        "trial": {
+          "caps_as_losses": 0.75,
+          "counts": {
+            "draw": 2,
+            "loss": 1,
+            "win": 5
+          },
+          "resolved": 8,
+          "score": 0.75
+        }
+      },
+      "mixed_force": {
+        "changed_orders": 6,
+        "control": {
+          "caps_as_losses": 0.5625,
+          "counts": {
+            "draw": 1,
+            "loss": 1,
+            "unresolved": 2,
+            "win": 4
+          },
+          "resolved": 6,
+          "score": 0.75
+        },
+        "delta": 0.0625,
+        "groups": 1,
+        "interval95": [
+          -1,
+          1
+        ],
+        "resolved_delta": -0.0357142857142857,
+        "trial": {
+          "caps_as_losses": 0.625,
+          "counts": {
+            "loss": 2,
+            "unresolved": 1,
+            "win": 5
+          },
+          "resolved": 7,
+          "score": 0.7142857142857143
+        }
+      },
+      "scout_kite": {
+        "changed_orders": 8,
+        "control": {
+          "caps_as_losses": 0.1875,
+          "counts": {
+            "draw": 1,
+            "loss": 6,
+            "win": 1
+          },
+          "resolved": 8,
+          "score": 0.1875
+        },
+        "delta": 0.4375,
+        "groups": 1,
+        "interval95": [
+          -1,
+          1
+        ],
+        "resolved_delta": 0.5267857142857143,
+        "trial": {
+          "caps_as_losses": 0.625,
+          "counts": {
+            "loss": 2,
+            "unresolved": 1,
+            "win": 5
+          },
+          "resolved": 7,
+          "score": 0.7142857142857143
+        }
+      },
+      "worker_screen": {
+        "changed_orders": 8,
+        "control": {
+          "caps_as_losses": 0.4375,
+          "counts": {
+            "draw": 5,
+            "loss": 2,
+            "win": 1
+          },
+          "resolved": 8,
+          "score": 0.4375
+        },
+        "delta": 0.375,
+        "groups": 1,
+        "interval95": [
+          -1,
+          1
+        ],
+        "resolved_delta": 0.375,
+        "trial": {
+          "caps_as_losses": 0.8125,
+          "counts": {
+            "draw": 1,
+            "loss": 1,
+            "win": 6
+          },
+          "resolved": 8,
+          "score": 0.8125
+        }
+      }
+    },
+    "incremental_usd": 0,
+    "investigate": [],
+    "new_losses": [
+      {
+        "control": "win",
+        "family": "mixed_force",
+        "first_change": 2,
+        "opponent": "retreat",
+        "seed": 873000,
+        "side": "zerg",
+        "trial": "loss"
+      },
+      {
+        "control": "unresolved",
+        "family": "mixed_force",
+        "first_change": 2,
+        "opponent": "balanced",
+        "seed": 873000,
+        "side": "zerg",
+        "trial": "loss"
+      },
+      {
+        "control": "draw",
+        "family": "worker_screen",
+        "first_change": 3,
+        "opponent": "balanced",
+        "seed": 873004,
+        "side": "zerg",
+        "trial": "loss"
+      },
+      {
+        "control": "draw",
+        "family": "baneling_flank",
+        "first_change": 1,
+        "opponent": "rush",
+        "seed": 873005,
+        "side": "terran",
+        "trial": "loss"
+      }
+    ],
+    "opponents": {
+      "balanced": {
+        "changed_orders": 16,
+        "control": {
+          "caps_as_losses": 0.4375,
+          "counts": {
+            "draw": 2,
+            "loss": 6,
+            "unresolved": 2,
+            "win": 6
+          },
+          "resolved": 14,
+          "score": 0.5
+        },
+        "delta": 0.34375,
+        "groups": 8,
+        "interval95": [
+          -0.6165727913199207,
+          1
+        ],
+        "resolved_delta": 0.28125,
+        "trial": {
+          "caps_as_losses": 0.78125,
+          "counts": {
+            "draw": 1,
+            "loss": 3,
+            "win": 12
+          },
+          "resolved": 16,
+          "score": 0.78125
+        }
+      },
+      "predictive": {
+        "changed_orders": 15,
+        "control": {
+          "caps_as_losses": 0.125,
+          "counts": {
+            "draw": 2,
+            "loss": 13,
+            "win": 1
+          },
+          "resolved": 16,
+          "score": 0.125
+        },
+        "delta": 0.5,
+        "groups": 8,
+        "interval95": [
+          -0.4603227913199207,
+          1
+        ],
+        "resolved_delta": 0.6442307692307693,
+        "trial": {
+          "caps_as_losses": 0.625,
+          "counts": {
+            "loss": 3,
+            "unresolved": 3,
+            "win": 10
+          },
+          "resolved": 13,
+          "score": 0.7692307692307693
+        }
+      },
+      "retreat": {
+        "changed_orders": 15,
+        "control": {
+          "caps_as_losses": 0.53125,
+          "counts": {
+            "draw": 1,
+            "loss": 7,
+            "win": 8
+          },
+          "resolved": 16,
+          "score": 0.53125
+        },
+        "delta": 0.21875,
+        "groups": 8,
+        "interval95": [
+          -0.7415727913199207,
+          1
+        ],
+        "resolved_delta": 0.21875,
+        "trial": {
+          "caps_as_losses": 0.75,
+          "counts": {
+            "loss": 4,
+            "win": 12
+          },
+          "resolved": 16,
+          "score": 0.75
+        }
+      },
+      "rush": {
+        "changed_orders": 16,
+        "control": {
+          "caps_as_losses": 0.375,
+          "counts": {
+            "draw": 4,
+            "loss": 8,
+            "win": 4
+          },
+          "resolved": 16,
+          "score": 0.375
+        },
+        "delta": 0.3125,
+        "groups": 8,
+        "interval95": [
+          -0.6478227913199207,
+          1
+        ],
+        "resolved_delta": 0.3125,
+        "trial": {
+          "caps_as_losses": 0.6875,
+          "counts": {
+            "draw": 4,
+            "loss": 3,
+            "win": 9
+          },
+          "resolved": 16,
+          "score": 0.6875
+        }
+      }
+    },
+    "original_verified": 128,
+    "overall": {
+      "changed_orders": 62,
+      "control": {
+        "caps_as_losses": 0.3671875,
+        "counts": {
+          "draw": 9,
+          "loss": 34,
+          "unresolved": 2,
+          "win": 19
+        },
+        "resolved": 62,
+        "score": 0.3790322580645161
+      },
+      "delta": 0.34375,
+      "groups": 8,
+      "interval95": [
+        -0.6165727913199207,
+        1
+      ],
+      "resolved_delta": 0.3668693812797462,
+      "trial": {
+        "caps_as_losses": 0.7109375,
+        "counts": {
+          "draw": 5,
+          "loss": 13,
+          "unresolved": 3,
+          "win": 43
+        },
+        "resolved": 61,
+        "score": 0.7459016393442623
+      }
+    },
+    "sealed_dispatch": false,
+    "work": {
+      "against_balanced": {
+        "cutoffs": 0,
+        "decisions": 213,
+        "maximum_ms": 66.56,
+        "p95_ms": 50.604,
+        "refinement": 0,
+        "root": 2143,
+        "root_only": 213,
+        "total": 2143
+      },
+      "against_predictive": {
+        "cutoffs": 0,
+        "decisions": 217,
+        "maximum_ms": 1.789,
+        "p95_ms": 1.579,
+        "refinement": 0,
+        "root": 0,
+        "root_only": 0,
+        "total": 0
+      },
+      "against_retreat": {
+        "cutoffs": 0,
+        "decisions": 200,
+        "maximum_ms": 1.852,
+        "p95_ms": 1.595,
+        "refinement": 0,
+        "root": 0,
+        "root_only": 0,
+        "total": 0
+      },
+      "against_rush": {
+        "cutoffs": 0,
+        "decisions": 175,
+        "maximum_ms": 4.29,
+        "p95_ms": 1.728,
+        "refinement": 0,
+        "root": 0,
+        "root_only": 0,
+        "total": 0
+      },
+      "balanced": {
+        "cutoffs": 0,
+        "decisions": 397,
+        "maximum_ms": 69.336,
+        "p95_ms": 53.355,
+        "refinement": 0,
+        "root": 4109,
+        "root_only": 397,
+        "total": 4109
+      },
+      "vanguard_sentinel": {
+        "cutoffs": 0,
+        "decisions": 408,
+        "maximum_ms": 2056.186,
+        "p95_ms": 1206.271,
+        "refinement": 73310,
+        "root": 4707,
+        "root_only": 84,
+        "total": 78017
+      }
+    }
+  },
+  "source_run": {
+    "engine": "Godot Engine v4.6.stable.official.89cea1439 - https://godotengine.org",
+    "local_catalog": "arena-evidence/sentinel-v1-158",
+    "record": "records/exp-sentinel-screen-158.json"
+  }
+}

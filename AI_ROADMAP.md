@@ -2,6 +2,22 @@
 
 [Competitive AI specification](docs/ai/competitive-ai-spec.md) · [Implementation plan and ticket review](docs/ai/implementation-plan.md) · [Read-only research status command](docs/ai/research-status.md)
 
+## V1 Tactical and V2 Strategic
+
+**V1 Tactical** focuses on combat, Command capture and defense, and elimination. The [six tactical formations](docs/ai/tactical-six.md) pair Marine, Scout and Excavator against Zergling, Hydralisk and Shardling. Each opening swaps factions for the return game and has no resource tiles or starting stores. These public cases can expose tactical failures. They cannot establish faction balance or qualify a Challenger.
+
+In the [first public tactical comparison](docs/ai/tactical-six-results.md), Sentinel won seven games, lost four by Command capture and reached the turn limit once. Zerg won both games on Pincer and Screen across the policy swap.
+
+**V2 Strategic** takes on AI resource management and unit spawning after V1. Plan when to gather, save or spend, which reinforcements to produce and whether they can arrive before a Command threat resolves. Test those choices in separate economy games and retain the V1 cases as regression checks. See the [V2 delivery sequence](docs/ai/implementation-plan.md#v2-resource-management-and-spawning).
+
+### Local opponent
+
+The [creator chose Sentinel](docs/ai/t22.md) for its coordination, challenge and enjoyment. Single player → Default opens with Offline AI enabled at Sentinel Expert (5 seconds). Arena Playtest preselects Handwritten → Vanguard Sentinel. [Balanced remains selectable](docs/ai/sentinel-demo.md). The owner made a one-time exception to the [promotion gate](#promotion-gates) for these playable defaults. The owner separately approved merging into main and releasing [V1 Tactical v1.0.0](https://github.com/Sanghvimanav/godot-hex-strategy-game/releases/tag/v1.0.0). Benchmark settings and qualification findings remain unchanged.
+
+### Historical economy comparisons
+
+In the [elimination-only comparison](docs/ai/sealed-results.md), all 12 games reached the turn limit. In the [Command comparison](docs/ai/command-results.md), all 12 resolved and Sentinel split the series 6–6 with Balanced. Both assessments were blocked. Balanced was the champion in both comparisons.
+
 ## Status after supervised pilot #140
 
 The handwritten champion remains the default. Both [smoke comparisons](docs/ai/research-pilot.md) were inconclusive. The [diagnostic replay](docs/ai/pilot-trace.md) found zero replacements across 186 decisions, so these comparisons could not test ranking changes. The [seven-day campaign](docs/ai/research-campaign.md) remains inactive pending separate owner approval. The [scheduler](docs/ai/research-schedule.md) is a simulation.

@@ -19,6 +19,7 @@ class Search:
 	var definitions := {}
 	var best: Dictionary
 	var stopped := false
+	var finished := false
 	var lock := Mutex.new()
 
 	# Keep the simulator's read-only loads in the resource cache, including
@@ -34,6 +35,27 @@ class Search:
 				retain_definition(config.spawn_unit)
 
 	func run() -> void:
+		if settings.get("vanguard_depth", false):
+			run_vanguard()
+		else:
+			run_progressive()
+		lock.lock()
+		finished = true
+		lock.unlock()
+
+	# The frozen profile has one full-width root. A submit during refinement
+	# gets a complete snapshot, never the worker's mutable diagnostics.
+	func run_vanguard() -> void:
+		var root := GameplayAI.choose_actions(view, ai, human, settings, expired)
+		if not root.valid or expired():
+			return
+		root.observation = view
+		publish(root.duplicate(true), 1)
+		var refined := GameplayAI.refine_vanguard(root, ai, human, started, expired)
+		if refined.valid:
+			publish(refined, 2)
+
+	func run_progressive() -> void:
 		var narrow := settings.duplicate(true)
 		narrow.own_max_plans = mini(narrow.own_max_plans, 2)
 		narrow.opponent_max_plans = mini(narrow.opponent_max_plans, 2)
@@ -46,14 +68,17 @@ class Search:
 			var result := GameplayAI.choose_actions(view, ai, human, stage_settings, expired)
 			if not result.valid:
 				return
-			lock.lock()
-			var now := Time.get_ticks_usec()
-			if not stopped and now <= deadline:
-				result.completed_stage = stage
-				result.completed_usec = now - started
-				result.fallback = ""
-				best = result
-			lock.unlock()
+			publish(result, stage)
+
+	func publish(result: Dictionary, stage: int) -> void:
+		lock.lock()
+		var now := Time.get_ticks_usec()
+		if not stopped and now <= deadline:
+			result.completed_stage = stage
+			result.completed_usec = now - started
+			result.fallback = ""
+			best = result
+		lock.unlock()
 
 	func expired() -> bool:
 		lock.lock()
@@ -78,12 +103,14 @@ func start(
 	cancel()
 	var search := Search.new()
 	search.started = Time.get_ticks_usec()
+	if settings.get("vanguard_depth", false):
+		budget_ms = mini(budget_ms, ArenaPlaytestScenario.EXPERT_MS)
 	search.deadline = search.started + budget_ms * 1000
 	search.ai = ai
 	search.human = human
 	_match_id = match_id
 	_turn = turn
-	var view := _seat.observe(world, match_id, turn, ai)
+	var view := _seat.observe(world, match_id, turn, ai, settings)
 	var live := GameplayAI.resolve_settings(settings.duplicate(true))
 	live.fixed_other_group_actions = {}
 	search.view = view.duplicate(true)
@@ -99,6 +126,17 @@ func start(
 	_pending = search
 	if live.evaluator == GameplayAI.EVALUATOR_HANDWRITTEN and not search.expired():
 		PlanningTasks.submit(search)
+	else:
+		search.finished = true
+
+
+func is_finished() -> bool:
+	if _pending == null:
+		return true
+	_pending.lock.lock()
+	var done := _pending.finished or Time.get_ticks_usec() >= _pending.deadline
+	_pending.lock.unlock()
+	return done
 
 
 # Progress only. Orders and scores stay private until commitment.
@@ -122,6 +160,10 @@ func commit(match_id: String, turn: int) -> Dictionary:
 	decision.elapsed_usec = Time.get_ticks_usec() - search.started
 	decision.early_submit = decision.elapsed_usec < decision.budget_ms * 1000
 	return decision
+
+
+func deliver_feedback(decision: Dictionary, simulation: Dictionary) -> Array[int]:
+	return PureStateGameRollout.deliver_feedback(_seat, decision, simulation)
 
 
 func cancel() -> void:
