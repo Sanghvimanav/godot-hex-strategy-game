@@ -28,6 +28,7 @@ def arguments(argv):
     parser.add_argument("private", type=Path)
     parser.add_argument("--attempt", required=True)
     parser.add_argument("--seconds", type=int, default=3600)
+    parser.add_argument("--max-games", type=int, choices=(14, 46), help="Value only (default 46)")
     parser.add_argument("--epochs", type=int, default=60)
     parser.add_argument("--approve-training", help="Owner-approved attempt digest. Omit for dry run.")
     return parser.parse_args(argv)
@@ -52,6 +53,26 @@ def require_ac(timeout):
         raise ValueError
 
 
+class Deadline:
+    def __init__(self, seconds):
+        self.seconds = seconds
+        self.started = time.monotonic()
+        self.wall = time.time()
+
+    def elapsed(self):
+        # macOS monotonic time pauses during sleep. Keep it as a floor
+        # in case the system clock moves backwards.
+        return max(time.monotonic() - self.started, time.time() - self.wall)
+
+    def remaining(self):
+        if cancelled:
+            raise InterruptedError
+        remaining = self.seconds - self.elapsed()
+        if remaining <= 0:
+            raise TimeoutError
+        return remaining
+
+
 class Attempt:
     def __init__(self, work, engine, deadline, measured):
         self.work = work
@@ -63,16 +84,10 @@ class Attempt:
                         VECLIB_MAXIMUM_THREADS="1", CUDA_VISIBLE_DEVICES="")
 
     def check(self):
-        if cancelled:
-            raise InterruptedError
-        remaining = self.deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError
+        remaining = self.deadline.remaining()
         if self.measured:
             require_ac(min(1, remaining / 2))
-        remaining = self.deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError
+            remaining = self.deadline.remaining()
         return remaining
 
     def run(self, command, output=None):
@@ -108,6 +123,13 @@ def validate_export(job, export, games):
 
 def ranked_stages(job, plan, seed, epochs):
     work = job.work
+    # Godot launches the neural evaluator via bare python3. Preserve the
+    # venv directory even when its interpreter symlinks to a system binary.
+    bindir = Path(sys.executable).parent
+    python = bindir / "python3"
+    if not os.access(python, os.X_OK) or not python.samefile(sys.executable):
+        raise ValueError
+    job.env["PATH"] = str(bindir) + os.pathsep + job.env.get("PATH", os.defpath)
     inputs = [f"--training-plan={plan}", f"--checkpoint={work / 'checkpoint.pt'}", f"--seed-base={seed}"]
     export = [*job.engine, "res://tools/neural_policy_dataset.tscn", "--", "--preset=smoke",
               "--profile=balanced", "--shard-count=2", *inputs]
@@ -128,11 +150,11 @@ def ranked_stages(job, plan, seed, epochs):
     job.run(trainer, work / "metrics.json")
 
 
-def value_stages(job, plan, revision, epochs):
+def value_stages(job, plan, revision, epochs, games):
     work = job.work
     export = [*job.engine, "res://tools/self_play_dataset.tscn", "--", "--preset=diverse",
-              f"--training-plan={plan}", f"--rules-version={revision}", "--max-games=46"]
-    validate_export(job, export, 46)
+              f"--training-plan={plan}", f"--rules-version={revision}", f"--max-games={games}"]
+    validate_export(job, export, games)
     if not job.measured:
         return
     shards = work / "shards"
@@ -148,8 +170,8 @@ merge_self_play(work / 'shards', work / 'self_play', training_plan=plan)
 """, work, plan])
     dataset = work / "self_play"
     play = json.loads((dataset / "manifest.json").read_bytes())
-    if (play["generation_shards"] != 1 or play["games_requested"] != 46 or play["trace_count"] != 46
-            or play["games_failed"] / 46 > .25 or play["games_labeled"] / 46 < .40
+    if (play["generation_shards"] != 1 or play["games_requested"] != games or play["trace_count"] != games
+            or play["games_failed"] / games > .25 or play["games_labeled"] / games < .40
             or len({g["scenario_id"] for g in play["games"] if g["labeled"]}) < 4):
         raise ValueError
     split = ["--data", dataset / "examples.jsonl", "--validation-fraction", "0.25",
@@ -164,15 +186,14 @@ merge_self_play(work / 'shards', work / 'self_play', training_plan=plan)
              "--handwritten-baseline", baseline, "--output", work / "value_model.pt"], work / "metrics.json")
 
 
-def record_status(work, status, started):
+def record_status(work, status, deadline):
     pending = work / ".status"
-    pending.write_text(json.dumps(dict(status=status, elapsed_seconds=time.monotonic() - started)))
+    pending.write_text(json.dumps(dict(status=status, elapsed_seconds=deadline.elapsed())))
     pending.replace(work / "status.json")
 
 
 def execute(args):
-    started = time.monotonic()
-    deadline = started + args.seconds
+    deadline = Deadline(args.seconds)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", args.attempt):
         raise ValueError
     if not 1 <= args.seconds <= 3600 or not 1 <= args.epochs <= 60:
@@ -182,6 +203,8 @@ def execute(args):
     if any((parent / ".git").exists() for parent in (private, *private.parents)):
         raise ValueError
     ranked = args.kind == "ranked"
+    if ranked and args.max_games is not None:
+        raise ValueError
     inputs = {}
     for name in (("plan.json", "checkpoint.pt", "seed-base") if ranked else ("plan.json",)):
         path = private / name
@@ -207,7 +230,7 @@ def execute(args):
 
     def git(*command):
         return subprocess.check_output(["git", *command], cwd=ROOT, stderr=subprocess.DEVNULL,
-                                       text=True, timeout=deadline - time.monotonic()).strip()
+                                       text=True, timeout=deadline.remaining()).strip()
 
     # Import creates sidecars even for tracked scripts without committed UIDs.
     # Allow only those new metadata files, never edits to a tracked UID.
@@ -221,7 +244,7 @@ def execute(args):
                 or not re.fullmatch(rb"uid://[a-z0-9]+\n?", uid.read_bytes())):
             raise ValueError
     revision = git("rev-parse", "HEAD")
-    report = {"kind": args.kind, "games": 46, "seconds": args.seconds, "epochs": args.epochs,
+    report = {"kind": args.kind, "games": args.max_games or 46, "seconds": args.seconds, "epochs": args.epochs,
               "workers": 1, "incremental_usd": 0,
               "stages": ["preflight", "generate", "verify", "holdout", "baseline", "train", "assess"]}
     if ranked:
@@ -236,7 +259,7 @@ def execute(args):
         if ranked:
             ranked_stages(job, staged, seed, args.epochs)
         else:
-            value_stages(job, staged, revision, args.epochs)
+            value_stages(job, staged, revision, args.epochs, report["games"])
 
     binding = dict(report, attempt=args.attempt, private=str(private), revision=revision,
                    plan_sha256=hashlib.sha256(raw).hexdigest())
@@ -257,6 +280,7 @@ def execute(args):
         with tempfile.TemporaryDirectory(dir=private) as tmp:
             job = Attempt(Path(tmp), engine, deadline, False)
             stages(job)
+        deadline.remaining()
         return dict(report, dry_run=True, approval_digest=digest)
 
     # A per-user lock spans independent checkouts and private directories.
@@ -269,7 +293,7 @@ def execute(args):
         job = Attempt(work, engine, deadline, True)
         job.check()
         work.mkdir(mode=0o700)
-        record_status(work, "incomplete", started)
+        record_status(work, "incomplete", deadline)
         try:
             persist(work / "approval.json", dict(binding, approval_digest=digest))
             stages(job)
@@ -279,9 +303,10 @@ def execute(args):
             job.check()
             persist(work / "assessment.json", summary)
             job.check()
-            record_status(work, "complete", started)
+            record_status(work, "complete", deadline)
+            deadline.remaining()
         except BaseException:
-            record_status(work, "incomplete", started)
+            record_status(work, "incomplete", deadline)
             raise
     return dict(report, dry_run=False, status="complete")
 

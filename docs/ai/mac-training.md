@@ -32,8 +32,13 @@ scripts/ai train-local value "$PRIVATE" --attempt value01 --seconds 3600 --epoch
 
 The default runs the actual exporter preflight without games, then removes
 temporary logs. Review the stages, limits and USD 0 incremental cost.
-The value diagnostic covers 46 seeded diverse jobs in one shard. Merge
-verifies receipts and applies the hosted diverse quality thresholds.
+The value diagnostic defaults to 46 seeded diverse jobs in one shard.
+For a smaller attempt, add `--max-games 14` to both commands. This selects
+the first 14 seeded jobs in exporter order, three each for Hydra Crossfire
+and Medic Hold, then two each for Scout Kite, Worker Screen, Baneling Flank
+and Attrition. The game count is part of the approval. Both sizes must
+finish within the deadline. Merge verifies receipts and applies the hosted
+diverse quality thresholds, including at least four labeled families.
 Validation export and CPU training share a 25% base-scenario family holdout
 with seed 0. The handwritten evaluator scores its nonterminal rows.
 
@@ -50,6 +55,11 @@ plus 7919 in that source. Keep all evaluation starts separate.
 ```sh
 scripts/ai train-local ranked "$PRIVATE" --attempt ranked01 --seconds 3600 --epochs 30
 ```
+
+Ranked diagnostics have a fixed size and reject `--max-games`. Keep the
+virtual environment's `python3` alongside the selected interpreter. The
+launcher checks that they point to the same executable and puts that
+directory first on the child PATH for Godot's neural evaluator.
 
 The dry run checks the checkpoint digest, ancestry and both registered
 openings together through the Godot exporter. An approved attempt runs
@@ -69,7 +79,7 @@ After approval only, repeat the identical command with
 attempt name, all input bytes, revision, stages and limits. The command
 uses read-only copies of those inputs for every stage. It records operator
 confirmation and cannot independently authenticate the owner.
-Allow 1–3600 seconds for the whole command and 1–60 epochs.
+Allow 1–3600 seconds for the whole command, including sleep, and 1–60 epochs.
 Only one measured invocation can run per Mac user. Connect AC power on
 a Mac laptop. The launcher checks both the reported source and battery
 hardware flags before and during work. Missing telemetry stops the attempt.

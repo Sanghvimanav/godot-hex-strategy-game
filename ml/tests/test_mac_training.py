@@ -36,6 +36,7 @@ if '--version' in sys.argv:
     print("4.6.0")
 elif 'res://tools/neural_policy_dataset.tscn' in sys.argv:
     import subprocess, json
+    subprocess.run(["python3", "-c", "import sys"], check=True)
     args = dict(arg.split('=', 1) for arg in sys.argv if '=' in arg)
     assert args['--preset'] == 'smoke' and args['--profile'] == 'balanced' and args['--shard-count'] == '2'
     seed = int(args['--seed-base'])
@@ -63,18 +64,22 @@ elif 'res://tools/neural_training_openings.gd' in sys.argv:
     ]))
 elif '--dry-run' in sys.argv and '--preset=diverse' in sys.argv:
     print("PRIVATE DATA")
-    print('{"dry_run":true,"games":46}')
+    import json
+    games = int(next(x.split("=")[1] for x in sys.argv if x.startswith("--max-games=")))
+    print(json.dumps(dict(dry_run=True, games=games)))
 elif '--preset=diverse' in sys.argv:
     from pathlib import Path
-    assert '--max-games=46' in sys.argv
+    games = next(x.split("=")[1] for x in sys.argv if x.startswith("--max-games="))
     out = Path(next(x[6:] for x in sys.argv if x.startswith('--out=')))
     out.mkdir(parents=True)
-    (out / 'generated').touch()
+    (out / 'generated').write_text(games)
     import os, subprocess, time, signal
     mode = os.environ.get("SIMULATE")
-    if mode:
+    if mode in ("battery", "terminate", "hang", "suspend"):
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"])
         (out / 'pid').write_text(str(child.pid))
+        if mode == "suspend":
+            Path("asleep").touch()
         if mode == "battery":
             Path("battery").touch()
         if mode == "terminate":
@@ -90,10 +95,14 @@ else:
         # Stand in for external programs and the hardware power probe only.
         launcher = self.repo / "hex-strategy-game/tools/ai_cli.py"
         launcher.write_text("""
-import subprocess, plistlib, os
+import subprocess, plistlib, os, time, signal, sys
+wall = time.time
+time.time = lambda: wall() + (60 if os.path.exists("asleep") else 0)
 original = subprocess.check_output
 def hardware(cmd, **kwargs):
     if cmd[0] == "/usr/sbin/ioreg":
+        if os.getenv("SIMULATE") == "final" and os.path.isfile(os.path.join(sys.argv[3], "trial/assessment.json")):
+            os.kill(os.getpid(), signal.SIGTERM)
         connected = not os.path.exists("battery")
         return plistlib.dumps([dict(ExternalConnected=connected, ExternalChargeCapable=connected)])
     if cmd[0] == "/usr/bin/pmset":
@@ -106,14 +115,14 @@ subprocess.check_output = hardware
         (modules / "merge_generation_shards.py").write_text("""
 import json, hashlib
 def merge_self_play(root, output, *, training_plan):
-    assert (root / "0/generated").exists()
+    count = int((root / "0/generated").read_text())
     output.mkdir()
     plan = json.loads(training_plan.read_bytes())
     receipt = dict(experiment_id=plan["record"]["experiment_id"], ancestry=[],
                    code_revision=plan["record"]["frozen_conditions"]["code_revision"],
                    plan_sha256=hashlib.sha256(training_plan.read_bytes()).hexdigest())
-    games = [dict(scenario_id=str(i), labeled=True) for i in range(46)]
-    result = dict(games_requested=46, games_failed=0, games_labeled=46, trace_count=46,
+    games = [dict(scenario_id=str(i), labeled=True) for i in range(count)]
+    result = dict(games_requested=count, games_failed=0, games_labeled=count, trace_count=count,
                   generation_shards=1, games=games, training_export=receipt)
     (output / 'manifest.json').write_text(json.dumps(result))
     return result
@@ -230,6 +239,31 @@ else:
         self.assertEqual(json.loads((self.run_dir / "status.json").read_bytes())["status"], "complete")
         self.assertNotEqual(self.command(*args).returncode, 0)
 
+    def test_smaller_value_run_binds_game_count(self):
+        args = ["--max-games", "14"]
+        result = self.command(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["games"], 14)
+        approval = ["--approve-training", report["approval_digest"]]
+        self.assertNotEqual(self.command(*approval).returncode, 0)
+        self.assertNotEqual(self.command("--max-games", "15").returncode, 0)
+        self.assertFalse(self.run_dir.exists())
+        result = self.command(*args, *approval)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.run_dir / "approval.json").read_bytes())["games"], 14)
+
+    def test_signal_during_final_power_probe_prevents_completion(self):
+        approval = json.loads(self.command().stdout)["approval_digest"]
+        result = self.command("--approve-training", approval, simulate="final")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue((self.run_dir / "assessment.json").exists())
+        self.assertEqual(json.loads((self.run_dir / "status.json").read_bytes())["status"], "incomplete")
+
+    def test_suspend_counts_toward_whole_attempt_timeout(self):
+        status = self.interrupted("suspend")
+        self.assertGreaterEqual(status["elapsed_seconds"], 60)
+
     def interrupted(self, mode, seconds="8"):
         args = ["--seconds", seconds]
         approval = json.loads(self.command(*args).stdout)["approval_digest"]
@@ -273,6 +307,7 @@ else:
 
     def test_ranked_dry_run_binds_both_openings_and_ancestry(self):
         plan = self.ranked_inputs()
+        self.assertNotEqual(self.command("--max-games", "14", kind="ranked").returncode, 0)
         result = self.command(kind="ranked")
         self.assertEqual(result.returncode, 0, result.stderr)
         report = json.loads(result.stdout)
@@ -302,7 +337,12 @@ else:
         return self.command("--approve-training", approval, kind="ranked", simulate=simulate)
 
     def test_ranked_assessment_records_generator_and_verified_pairs(self):
-        result = self.run_ranked()
+        from unittest.mock import patch
+        wrong = self.engine.parent / "python3"
+        wrong.write_text("#!/bin/sh\nexit 1\n")
+        wrong.chmod(0o700)
+        with patch.dict(os.environ, PATH=str(wrong.parent) + os.pathsep + os.environ["PATH"]):
+            result = self.run_ranked()
         self.assertEqual(result.returncode, 0, result.stderr)
         for path in (self.plan, self.checkpoint, self.seed):
             staged = self.run_dir / path.name
