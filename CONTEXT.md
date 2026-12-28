@@ -166,3 +166,45 @@ _Avoid_: completed game
 **Micro Arena**:
 The radius-one, pure-elimination fixture with two Marines against three Zerglings used for early training and tactical regression checks. Each unit starts on a separate cell.
 _Avoid_: small arena, test map
+
+### Turn resolution
+
+**Turn result**:
+The authoritative account of what happened when all sides’ submitted orders resolved, including the **Phase outcomes** and the resulting match state.
+_Avoid_: animation, replay summary
+
+**Submitted order**:
+A side’s committed instruction for a unit. It remains part of the turn’s history even if the unit dies before it can act.
+_Avoid_: executed action
+
+**Executed action**:
+An action a unit carried out, whether from a **Submitted order** or a triggered passive ability. An executed action can miss or leave its target unchanged.
+_Avoid_: successful order
+
+**Phase outcome**:
+The combined changes from one resolution phase, including each affected unit’s starting and ending HP. A unit can take several **Hits** in the same phase without any one hit being the killing blow.
+_Avoid_: animation step
+
+**Hit**:
+An attack’s damage to one target before combining simultaneous damage and healing and applying HP limits. Total damage from hits can exceed the HP a unit loses.
+_Avoid_: HP loss
+
+**Player view**:
+The part of a **Turn result** a particular player was entitled to observe as events happened. Seeing a unit later does not reveal its earlier hidden actions.
+_Avoid_: full turn result
+
+**Match state**:
+The authoritative position of a match at a given point, including units, resources, objective progress and the current turn.
+_Avoid_: scene, board display
+
+**Match outcome**:
+The verdict under the match’s rules, including whether play continues, who won if anyone, and why play ended. Reaching a turn limit can leave a game unresolved.
+_Avoid_: turn result
+
+**Match instance**:
+One playthrough from the opening position until play ends. Restarting creates a new match instance even when the players and room stay the same.
+_Avoid_: lobby, room
+
+**Committed turn**:
+A turn whose result and history have been accepted together into the **Match state**. Accepting one side’s **Submitted orders** locks that side’s choice before the turn is committed.
+_Avoid_: submitted turn
