@@ -312,7 +312,7 @@ static func _add_stat_delta(delta_by_id: Dictionary, unit_id: int, amount: int) 
 		return
 	delta_by_id[unit_id] = int(delta_by_id.get(unit_id, 0)) + amount
 
-static func _apply_phase_stat_deltas(game_state: Dictionary, health_delta_by_id: Dictionary, energy_delta_by_id: Dictionary, recording: Dictionary) -> void:
+static func _apply_phase_stat_deltas(game_state: Dictionary, health_delta_by_id: Dictionary, energy_delta_by_id: Dictionary, recording: Dictionary, result: TurnResult) -> void:
 	for uid in health_delta_by_id:
 		var found = find_unit_by_id(game_state, int(uid))
 		if found.is_empty():
@@ -321,6 +321,11 @@ static func _apply_phase_stat_deltas(game_state: Dictionary, health_delta_by_id:
 		var max_h: int = int(unit.get("max_health", 2))
 		var health_now: int = int(unit.get("health", max_h))
 		var next_health: int = maxi(0, mini(max_h, health_now + int(health_delta_by_id[uid])))
+		if result != null:
+			result.phases.back().unit_changes[uid] = {
+				"before": {"health": health_now}, "after": {"health": next_health},
+				"removed": next_health <= 0,
+			}
 		unit["health"] = next_health
 		if next_health <= 0 and int(uid) not in recording.died_ids:
 			recording.died_ids.append(int(uid))
@@ -427,7 +432,7 @@ static func _finalize_submitted_action_summary(submitted_by_id: Dictionary, orde
 	return summary
 
 
-static func execute_turn(game_state: Dictionary, player_actions: Dictionary) -> Dictionary:
+static func execute_turn(game_state: Dictionary, player_actions: Dictionary, result: TurnResult = null) -> Dictionary:
 	var recording: Dictionary = { actions = [], died_ids = [], summary = [] }
 	var submitted_summary_meta: Dictionary = _build_submitted_action_summary(game_state, player_actions)
 	var submitted_actions_by_group: Dictionary = submitted_summary_meta.get("actions_by_group", {})
@@ -435,6 +440,8 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary) -> 
 	var ordered_submission_ids: Array = submitted_summary_meta.get("ordered_ids", [])
 
 	for action_type in Actions.ACTION_ORDER:
+		if result != null:
+			result.begin_phase(action_type)
 		var entries: Array = []
 		for group in game_state.get("groups", []):
 			var gname: String = group.get("name", "")
@@ -494,6 +501,8 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary) -> 
 					var from_cell: Array = unit.get("cell", [0, 0]).duplicate()
 					var target: Array = path[path.size() - 1]
 					unit["cell"] = [int(target[0]), int(target[1])]
+					if result != null:
+						result.record_move(entry, from_cell, path)
 					recording.actions.append({
 						type = "move",
 						movement_phase = action_type,
@@ -605,6 +614,7 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary) -> 
 							var v := Vector2i(int(c.x), int(c.y))
 							if v not in target_cells:
 								target_cells.append(v)
+					var action_id := -1
 					var damage_amount: int = int(config.get("damage", 1))
 					var stun_duration: int = int(config.get("stun_duration", 0))
 					for cell in target_cells:
@@ -614,6 +624,17 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary) -> 
 							if o.group.get("name", "") == attacker_group_name:
 								continue
 							var uid: int = o.unit.get("unit_id", -1)
+							if result != null and not entry.has("submission_id"):
+								if action_id == -1:
+									action_id = result.record_action(entry, uc, [])
+								var impact := [cell.x, cell.y]
+								var phase: Dictionary = result.phases.back()
+								if impact not in phase.actions[action_id].cells:
+									phase.actions[action_id].cells.append(impact)
+								phase.hits.append({
+									"action_id": action_id, "source_id": unit_id, "target_id": uid,
+									"kind": "damage", "cell": impact, "amount": damage_amount,
+								})
 							_add_stat_delta(phase_health_delta_by_id, uid, -damage_amount)
 							if stun_duration > 0:
 								_apply_stun_effect(o.unit, stun_duration)
@@ -626,7 +647,7 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary) -> 
 					ac = action
 				})
 				_mark_submitted_action_executed(submitted_by_id, int(entry.get("submission_id", -1)))
-			_apply_phase_stat_deltas(game_state, phase_health_delta_by_id, phase_energy_delta_by_id, recording)
+			_apply_phase_stat_deltas(game_state, phase_health_delta_by_id, phase_energy_delta_by_id, recording, result)
 
 		if action_type in SPAWN_TYPES:
 			var phase_spawn_energy_delta_by_id: Dictionary = {}
@@ -694,13 +715,15 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary) -> 
 					cell = spawn_cell.duplicate()
 				})
 				_mark_submitted_action_executed(submitted_by_id, int(entry.get("submission_id", -1)))
-			_apply_phase_stat_deltas(game_state, phase_spawn_health_delta_by_id, phase_spawn_energy_delta_by_id, recording)
+			_apply_phase_stat_deltas(game_state, phase_spawn_health_delta_by_id, phase_spawn_energy_delta_by_id, recording, result)
 
 	for group in game_state.get("groups", []):
 		var units: Array = group.get("units", [])
 		var died: Array = recording.get("died_ids", [])
 		group["units"] = units.filter(func(u): return u.get("unit_id", -1) not in died)
 
+	if result != null:
+		result.begin_phase("end of turn")
 	_tick_all_effects(game_state)
 	recording["summary"] = _finalize_submitted_action_summary(submitted_by_id, ordered_submission_ids)
 
