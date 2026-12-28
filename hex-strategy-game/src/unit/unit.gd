@@ -26,6 +26,7 @@ var cell: Vector2:
 var max_health: int = 2
 var health: int = 2: set = _set_health
 var flash_tween: Tween
+var _death_timeout: SceneTreeTimer
 var max_energy: int = 0
 var energy: int = 0
 
@@ -210,6 +211,7 @@ func get_move_paths() -> Array:
 	return abilities_db.get_move_paths()
 
 func _set_health(value: int) -> void:
+	_cancel_pending_death()
 	if value < health and value != 0:
 		if flash_tween and flash_tween.is_valid():
 			flash_tween.kill()
@@ -225,14 +227,28 @@ func _set_health(value: int) -> void:
 		health_bar.update_value(health)
 	if health == 0:
 		sprite.play('death')
-		if not sprite.animation_finished.is_connected(_on_death_finished):
-			sprite.animation_finished.connect(_on_death_finished, CONNECT_ONE_SHOT)
-		# Fallback: hide after delay in case death animation doesn't exist or doesn't finish
-		get_tree().create_timer(2.0).timeout.connect(_on_death_finished, CONNECT_ONE_SHOT)
+		sprite.animation_finished.connect(_on_death_finished, CONNECT_ONE_SHOT)
+		# Fall back if the animation is missing or never finishes.
+		_death_timeout = get_tree().create_timer(2.0)
+		_death_timeout.timeout.connect(_on_death_finished, CONNECT_ONE_SHOT)
+
+func is_death_animation_pending() -> bool:
+	return _death_timeout != null
+
+# Replay restore and authoritative resync can both interrupt a death.
+func _cancel_pending_death() -> void:
+	if _death_timeout == null:
+		return
+	if _death_timeout.timeout.is_connected(_on_death_finished):
+		_death_timeout.timeout.disconnect(_on_death_finished)
+	if sprite.animation_finished.is_connected(_on_death_finished):
+		sprite.animation_finished.disconnect(_on_death_finished)
+	_death_timeout = null
 
 func _on_death_finished() -> void:
-	death_animation_complete.emit()
+	_cancel_pending_death()
 	visible = false
+	death_animation_complete.emit()
 	# Don't queue_free: enables replay/undo to restore state
 
 ## Restore unit for replay/undo. Sets position, health, energy, effects, and visibility.

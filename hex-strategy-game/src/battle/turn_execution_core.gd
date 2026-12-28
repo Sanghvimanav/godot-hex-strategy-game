@@ -496,6 +496,7 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary) -> 
 					unit["cell"] = [int(target[0]), int(target[1])]
 					recording.actions.append({
 						type = "move",
+						movement_phase = action_type,
 						unit_id = unit.get("unit_id", -1),
 						from_cell = from_cell,
 						path = path
