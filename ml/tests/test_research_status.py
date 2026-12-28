@@ -28,6 +28,7 @@ class StatusTests(unittest.TestCase):
                               text=True, capture_output=True)
 
     def test_status_never_initializes_an_empty_root(self):
+        self.assertEqual(self.controller.status()["events"], [])
         self.assertNotEqual(self.status().returncode, 0)
         self.assertEqual(list(self.root.iterdir()), [])
 
@@ -79,37 +80,90 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(dashboard.summary()["operations"]["operator_context"], "unknown")
 
     def test_saved_supervised_report_and_recovery_preview_are_bound_to_the_queue(self):
-        self.controller.queue(self.plan, "PRIVATE")
+        from ml.tests.test_research_iteration import pair
+        from research_execution import match
         from research_recovery import Recovery
-        exp = "exp-defense-smoke"
+        plan = pair()[0]
+        games = list(match(plan)[1])
+        self.controller.queue(plan, "PRIVATE")
+        exp = plan["record"]["experiment_id"]
         self.controller.start("PRIVATE")
         recovery = Recovery(self.controller)
-        recovery.assign(exp, exp+":1", "sample", [f"game-{i}" for i in range(16)])
-        recovery.reconcile(exp, exp+":1", {"sample"}, [dict(game_id="game-0", outcome="draw", sha256="a"*64)])
+        recovery.assign(exp, exp+":1", "sample", games)
+        recovery.reconcile(exp, exp+":1", {"sample"}, [dict(game_id=games[0], outcome="draw", sha256="a"*64)])
         sha = json.loads((self.root / "queue.json").read_text())["sha256"]
-        arm = dict(experiment_id="exp-defense-smoke", attempt_id="exp-defense-smoke:1",
-                   completed=["game-0"], missing=[], active=[], uncertain=[f"game-{i}" for i in range(1,16)],
-                   unstarted=[], approval_sha256="PRIVATE")
+        arm = dict(experiment_id=exp, attempt_id=exp+":1", completed=games[:1],
+                   missing=[], active=[], uncertain=games[1:], unstarted=[], approval_sha256="PRIVATE")
         dashboard = Dashboard(root=self.root)
+        revision = dashboard.summary()["operations"]["integration_revision"]
         inventory = self.root / "recovery-preview.json"
-        inventory.write_text(json.dumps(dict(journal_sha256=sha, arms=[arm])))
+        preview = dict(journal_sha256=sha, arms=[arm], integration_revision=revision)
+        inventory.write_text(json.dumps(preview))
         data = dashboard.summary()["operations"]
         self.assertEqual(data["recovery"]["uncertain"], 15)
         self.assertEqual(data["recovery"]["unstarted"], 0)
         self.assertEqual(data["last_verified_run"], "unknown")
+        for claimed in (dict(arm, active=[1] + games[2:], uncertain=[]),
+                        dict(arm, active=games[1:], uncertain=[]),
+                        dict(arm, uncertain=["wrong"] + games[2:])):
+            inventory.write_text(json.dumps(dict(preview, arms=[claimed])))
+            self.assertEqual(dashboard.summary()["operations"]["recovery"], "unknown")
+        inventory.write_text(json.dumps(dict(preview, integration_revision="0"*40)))
+        self.assertEqual(dashboard.summary()["operations"]["recovery"], "stale")
         report = self.root / "supervised-report.json"
-        report.write_text(json.dumps(dict(journal=sha, arms=[dict(arm, verified=1, expected=16, complete=False)],
-                                          plans=[self.plan], verified=1, expected=16, complete=False)))
+        partial = dict(arm, verified=1, expected=16, complete=False, outcomes={games[0]: "draw"})
+        report.write_text(json.dumps(dict(journal=sha, arms=[partial], plans=[plan], integration_revision=revision,
+                                          verified=1, expected=16, complete=False)))
         data = dashboard.summary()["operations"]
         self.assertEqual(data["supervised"]["verified"], 1)
         self.assertEqual(data["supervised"]["pending_games"], 15)
         self.assertNotIn("PRIVATE", json.dumps(data))
-        report.write_text(report.read_text().replace("game-0", "game-unknown"))
+        report.write_text(report.read_text().replace(games[0], "game-unknown"))
         self.assertEqual(dashboard.summary()["operations"]["supervised"], "unknown")
         self.controller.stop("PRIVATE")
         stale = dashboard.summary()["operations"]
         self.assertEqual(stale["supervised"], "stale")
         self.assertEqual(stale["recovery"], "stale")
+
+    def test_all_receipts_do_not_imply_settlement_or_acceptance(self):
+        from ml.tests.test_research_iteration import pair
+        from ml.tests.test_research_resources import idle
+        from research_execution import match
+        from research_recovery import Recovery
+        from research_resources import Admission, Request
+        plan = pair()[0]
+        exp = plan["record"]["experiment_id"]
+        attempt = exp + ":1"
+        games = list(match(plan)[1])
+        self.controller.queue(plan, "PRIVATE")
+        self.controller.start("PRIVATE")
+        book = Admission(self.root, probe=idle, clock=lambda: datetime(2026, 12, 25, 22, tzinfo=timezone.utc))
+        book.reserve(Request(exp, attempt, 30, 16, 0))
+        recovery = Recovery(self.controller)
+        recovery.assign(exp, attempt, "sample", games)
+        outcomes = dict.fromkeys(games, "draw")
+        outcomes[games[0]] = "unresolved"
+        recovery.reconcile(exp, attempt, {"sample"}, [
+            dict(game_id=g, outcome=outcomes[g], sha256=f"{i:064x}") for i, g in enumerate(games)])
+        dashboard = Dashboard(root=self.root)
+        revision = dashboard.summary()["operations"]["integration_revision"]
+        arm = dict(experiment_id=exp, attempt_id=attempt, completed=games, missing=[], active=[],
+                   uncertain=[], unstarted=[], expected=16, verified=16, outcomes=outcomes, complete=True, accepted=False)
+
+        def summary(complete, **changes):
+            sha = json.loads((self.root / "queue.json").read_text())["sha256"]
+            report = dict(integration_revision=revision, journal=sha, arms=[dict(arm, **changes)], plans=[plan],
+                          expected=16, verified=16, complete=complete)
+            (self.root / "supervised-report.json").write_text(json.dumps(report))
+            return dashboard.summary()["operations"]["supervised"]
+
+        self.assertEqual(summary(True), "unknown")
+        book.finish(attempt, seconds=15, games=16)
+        self.assertEqual(summary(True), dict(verified=16, expected=16, pending_games=0,
+                                             settled_arms=1, arms=1, complete=True, accepted=False))
+        self.assertEqual(summary(False), "unknown")
+        self.assertEqual(summary(True, accepted=True), "unknown")
+        self.assertEqual(summary(True, verified=16.0), "unknown")
 
     def test_reading_unsafe_power_shows_blockers_without_pausing(self):
         from research_resources import Conditions

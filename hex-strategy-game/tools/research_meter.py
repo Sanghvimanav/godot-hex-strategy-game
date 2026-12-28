@@ -2,6 +2,8 @@
 
 from datetime import datetime, timedelta, timezone
 
+from research_recovery import split_attempt
+
 
 def utc(value):
     if not isinstance(value, datetime) or value.utcoffset() is None:
@@ -42,7 +44,7 @@ def apply(state, event):
 
 def approval(state, attempt_id, expires_at, now):
     now, expires = utc(now), utc(expires_at)
-    experiment = attempt_id.partition(":")[0]
+    experiment = split_attempt(attempt_id)[0]
     if (state["experiments"].get(experiment, {}).get("attempt_id") != attempt_id
             or any(e["action"] == "reserve" and e["attempt"] == attempt_id for e in state["events"])):
         raise ValueError("Expected an unreserved queued attempt")
@@ -55,7 +57,7 @@ def approval(state, attempt_id, expires_at, now):
 def blocker(state, now, experiment, attempt):
     meter = status(state, now)
     exception = meter["exception"]
-    if exception and exception["attempt_id"] == attempt and attempt.partition(":")[0] == experiment:
+    if exception and exception["attempt_id"] == attempt and split_attempt(attempt)[0] == experiment:
         return None
     return meter["blocker"]
 
@@ -73,7 +75,7 @@ def status(state, now):
     if owner := state.get("meter_exception"):
         attempt = owner["attempt_id"]
         if (datetime.fromisoformat(owner["approved_at"]) <= now < datetime.fromisoformat(owner["expires_at"])
-                and state["experiments"][attempt.partition(":")[0]]["attempt_id"] == attempt
+                and state["experiments"][split_attempt(attempt)[0]]["attempt_id"] == attempt
                 and not any(e["action"] == "finish" and e["attempt"] == attempt for e in state["events"])):
             exception = dict(attempt_id=attempt, expires_at=owner["expires_at"])
     return dict(status="blocked" if blocker else "current", blocker=blocker, exception=exception,

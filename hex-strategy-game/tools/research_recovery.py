@@ -7,6 +7,15 @@ import stat
 from datetime import datetime, timedelta, timezone
 
 
+def attempt_id(experiment, number=1):
+    return f"{experiment}:{number}"
+
+
+def split_attempt(attempt):
+    experiment, number = attempt.split(":")
+    return experiment, int(number)
+
+
 def _identifier(value):
     return isinstance(value, str) and re.fullmatch("[a-z0-9][a-z0-9_-]{0,127}", value)
 

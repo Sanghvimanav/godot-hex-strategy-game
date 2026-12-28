@@ -26,12 +26,15 @@ function operations(){
   const last=o.last_verified_run, report=o.supervised, inventory=o.recovery, meter=o.weekly_meter;
   const scope=meter.exception;
   const summary=typeof report==='string'?title(report):
-    `${report.verified} of ${report.expected} verified · ${report.pending_games} pending · ${report.complete?'Complete':'Partial'}`;
+    `${report.verified} of ${report.expected} games verified · ${report.pending_games} pending<br>`+
+    `${report.settled_arms} of ${report.arms} arms settled successfully · ${report.complete?'Complete':'Partial'}<br>`+
+    `Acceptance · ${report.accepted===null?'Pending':report.accepted?'Passed':'Blocked'}`;
   const counts=typeof inventory==='string'?title(inventory):
     Object.entries(inventory).map(([k,v])=>v+' '+k).join(' · ');
   return panel('Research status',note(`As of ${new Date(o.as_of).toLocaleString()} · Integration <code>${o.integration_revision}</code>`)+
-    table(['Controller','Campaign','Check-ins','Power','Pending games'],
-      [[title(o.controller),title(o.campaign),title(o.check_ins),o.power,o.pending_games]])+
+    note(`Pending games · <strong>${o.pending_games}</strong>`)+
+    table(['Controller','Campaign','Check-ins','Power'],
+      [[title(o.controller),title(o.campaign),title(o.check_ins),o.power]])+
     note(`Admission blockers · ${list(o.admission_blockers)}. <a href="#resources">Inspect resource limits →</a>`))+
     '<div class="split">'+panel('Evidence',table(['Source','Latest snapshot'],[
       ['Champion',title(o.champion)],['Last verified run',last.id?last.id+' · '+last.at:title(last)],
@@ -49,8 +52,8 @@ function overview(){
   const pending = rows.filter(r=>['planned','in_progress'].includes(r.status));
   const overall = weak?.overall;
   const labels = data.arms?.map(id=>title(done.find(r=>r.id===id)?.candidate));
-  const head = `<section>${metric('Completed',done.length)}${metric('Verified games',games.length)}
-    ${metric('Pending',data.archive?'—':pending.length)}
+  const head = `<section>${metric('Completed experiments',done.length)}${metric('Verified games',games.length)}
+    ${metric('Pending experiments',data.archive?'—':pending.length)}
     ${metric('New losses',overall?weak.new_losses.length:'—')}</section>`;
   const coverage = boards.map(([pool,board])=>{
     const leader = board?.leaderboard[0];

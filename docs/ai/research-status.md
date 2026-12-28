@@ -18,8 +18,8 @@ The [controller guide](research-controller.md) covers explicit operator actions.
   league roster. A stale SQLite index falls back to journal events.
 - Last verified run uses the latest measured completion verified by the dashboard.
   Pending games count outstanding games on planned and in-progress Experiments.
-  Missing evidence can make this unknown. Report counts below describe their own
-  roster and must never be added to the queue count.
+  Missing evidence or invalidated attempts make this unknown. Report counts
+  below describe their own roster and must never be added to the queue count.
 - Controller mode, [campaign](research-campaign.md) activation and
   [check-ins](research-schedule.md) are separate. A simulated check does not
   activate a campaign. The built-in scheduler is disabled.
@@ -55,18 +55,27 @@ With the [#197 preview](https://github.com/Sanghvimanav/godot-hex-strategy-game/
 and [#198 supervised CLI](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/198)
 available, save a read-only preview of queued arms locally. Use a trusted
 private root, a pinned supervised plan and its corresponding frozen plan array.
-The supervised default includes partial results. Omit worker inventory unless
-independently verified.
+The supervised default includes partial results. Use the same integration
+checkout for export and display. Stamp both files at capture with its revision
+using jq. Omit worker inventory because saved reports cannot verify live
+presence or absence.
 
 ```sh
 umask 077
-python3 hex-strategy-game/tools/research_controller.py --root "$root" recovery-preview "$plans" > "$root/recovery-preview.json"
-scripts/ai supervised "$plan" --root "$root" > "$root/supervised-report.json"
+revision=$(git rev-parse --verify HEAD)
+python3 hex-strategy-game/tools/research_controller.py --root "$root" recovery-preview "$plans" |
+  jq --arg revision "$revision" '. + {integration_revision: $revision}' > "$root/recovery-preview.json"
+scripts/ai supervised "$plan" --root "$root" |
+  jq --arg revision "$revision" '. + {integration_revision: $revision}' > "$root/supervised-report.json"
 ```
 
 These files may contain sensitive plans and digests. The dashboard exposes
-only aggregate counts. Recovery counts receipts. Supervised reports count
-verified games. Neither replaces independent evidence checks. Regenerate
-after journal changes or 30 minutes. File modification time approximates
+aggregate results. Recovery counts receipts and treats assigned outstanding
+games as uncertain. A saved claim of active or missing workers is unknown.
+Supervised reports distinguish verified receipts, successful arm settlements,
+completion after any required finalization, and reported acceptance. A complete
+report may still show a blocked gate. Neither source replaces independent
+evidence checks. Regenerate after journal changes or 30 minutes.
+File modification time approximates
 capture time, so avoid copying or touching old reports. Missing, unsafe or
 malformed inputs show as unknown.

@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import research_meter
-from research_recovery import validate_recovery_event
+from research_recovery import attempt_id, split_attempt, validate_recovery_event
 from experiment_records import COMMIT_SHA_PATTERN, validate_record
 
 
@@ -155,8 +155,8 @@ class _Transaction(dict):
             self._validate_recovery(event["experiment_id"], event["attempt_id"], event["data"], event["retry"])
             if event["retry"]:
                 item = self["experiments"][event["experiment_id"]]
-                identity, number = item["attempt_id"].split(":")
-                item["attempt_id"] = f"{identity}:{int(number) + 1}"
+                identity, number = split_attempt(item["attempt_id"])
+                item["attempt_id"] = attempt_id(identity, number + 1)
         elif event["action"] not in {"reserve", "usage", "finish", "iteration", "qualification"}:
             raise ValueError("Unknown queue event")
         self["events"].append(event)
@@ -250,8 +250,12 @@ class Controller:
                 pending.unlink(missing_ok=True)
 
     def status(self):
-        with self.locked_status() as state:
-            return dict(state)
+        try:
+            return dict(self.read_snapshot())
+        except FileNotFoundError:
+            if (self.root / "queue.lock").exists() or (self.root / "queue.sqlite").exists():
+                raise ValueError("Missing research journal, restore from backup")
+            return dict(_Transaction([]))
 
     def queue(self, plan, reason):
         identity = _validate_plan(plan)
@@ -264,7 +268,7 @@ class Controller:
                 research_iteration.protect_validation(state, plan)
                 if "iteration" in plan:
                     research_iteration.freeze(state, plan)
-                state._append("queue", reason, experiment_id=identity, attempt_id=identity + ":1", plan=plan)
+                state._append("queue", reason, experiment_id=identity, attempt_id=attempt_id(identity), plan=plan)
             return dict(state)
 
     def record_meter(self, used, reset_at, reason, *, observed_at=None, reconcile=False):

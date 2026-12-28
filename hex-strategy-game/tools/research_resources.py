@@ -129,12 +129,13 @@ class _Ledger:
         end = self.now + timedelta(seconds=request.seconds)
         if end.astimezone(PACIFIC).date().isoformat() != self.day:
             return "crosses_midnight"
+        return next(self.daily_limits(request.seconds, request.games), None)
+
+    def daily_limits(self, seconds=1, games=1):
         report = self.report()
-        if request.seconds > report["seconds"]["remaining"]:
-            return "daily_seconds"
-        if request.games > report["games"]["remaining"]:
-            return "daily_games"
-        return None
+        for key, requested in (("seconds", seconds), ("games", games)):
+            if requested > report[key]["remaining"]:
+                yield "daily_" + key
 
 
 class Admission:
@@ -304,10 +305,7 @@ def resource_blockers(state, now, conditions):
         reasons.append(reason)
     if ledger.stale_attempts(state):
         reasons.append("reconciliation_required")
-    report = ledger.report()
-    for key in ("seconds", "games"):
-        if report[key]["remaining"] <= 0:
-            reasons.append("daily_" + key)
+    reasons.extend(ledger.daily_limits())
     if reason := research_meter.status(state, ledger.now)["blocker"]:
         reasons.append(reason)
     return list(dict.fromkeys(reasons))

@@ -57,6 +57,7 @@ class DashboardTests(unittest.TestCase):
             admission.finish("exp-control-a:1", seconds=15, games=1, failed=True)
             dashboard = Dashboard(root=root)
             self.assertEqual(dashboard.summary()["experiments"][1]["status"], "planned")
+            self.assertEqual(dashboard.summary()["operations"]["pending_games"], "unknown")
             controller.iterate(dict(trial="exp-trial-a", finalize_failed=True))
             rows = dashboard.summary()["experiments"]
             self.assertEqual({r["id"]: r["status"] for r in rows},
