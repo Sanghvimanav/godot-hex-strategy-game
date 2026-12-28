@@ -52,6 +52,9 @@ jobs:
           set -o pipefail
           godot --headless --path . res://tests/test_runner.tscn 2>&1 | tee test-output.log
 
+      - name: Verify synthetic Arena recordings through the local CLI
+        run: GODOT="$(command -v godot)" timeout 120s python -m unittest -v ml.tests.test_replay_verify
+
       - name: Check reproducibility of the tiny mirrored research fixture
         shell: bash
         env:

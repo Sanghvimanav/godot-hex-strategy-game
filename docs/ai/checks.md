@@ -40,3 +40,49 @@ the worktree and leave the campaign stopped.
 
 Run [the offline preflight](preflight.md) with `scripts/ai experiment validate PLAN`.
 The integration suite and relevant Godot Tests runs cover this CLI alongside the mirrored fixture.
+
+## Verify a local Arena recording
+
+After importing the project, run one of the following from the repository root.
+Supply a private recording or explicitly select a directory containing session
+folders. `--all` also accepts `ARENA_PLAYTESTS` in place of `--root`.
+
+```sh
+scripts/ai replay verify /private/session/trace.json
+scripts/ai replay verify --all --root /private/arena_playtests
+scripts/ai replay compare /private/session/trace.json --challenger balanced
+GODOT=godot python3.11 -m unittest -v ml.tests.test_replay_verify
+```
+
+Discovery sorts all `trace.json` paths recursively. Match numbers follow that
+order. Keep inputs, logs and summaries private and outside Git. These are
+development diagnostics only. Never use them for training or qualification.
+
+Verification requires every match to pass. The report separates ReplayV1 board
+and result checks, ordered original decisions, observed orders and confirmed
+losses, and work and timing limits. `first` gives the one-based turn and seat
+of the first issue. `joint` marks a shared state boundary. Empty discovery,
+worker errors, partial output and unverifiable decisions all exit nonzero.
+
+New source-checkout recordings bind the engine and policy source digest, seat,
+effective settings and pre-turn observation. Confirmed losses use the pre-turn
+view even when a spotter dies. Current handwritten Arena seats remember sightings
+and do not consume a separate loss signal. This tool never supplies hidden
+casualties to the planner. Missing revisions and unsupported policies, including
+Sentinel on checkouts without it, cannot establish exact decisions. Legacy
+terminal results can still be checked at match level.
+
+Ordinary handwritten decisions have no deadline. Preview verification replays
+the delivered rest, narrow or full stage and checks its recorded completion and
+submission timing. Root matrix cells and selective continuations are counted
+separately for the delivered stage. This does not estimate work on discarded
+stages or reproduce wall-clock scheduling. A live-options substitution cannot
+establish the original search decision.
+
+Comparison preserves exact verdicts and independently follows the specified
+handwritten Arena profile from the opening. Different legal decisions are
+allowed. The branch ends at a terminal state, the recording boundary or the
+first incompatible human order. An incompatible continuation is a diagnostic
+stop and gives no match result.
+
+See [supervised comparisons](supervised.md) for pinned local development previews and reports.

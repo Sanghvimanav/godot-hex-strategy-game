@@ -395,6 +395,9 @@ def main():
             command.add_argument("--godot", default="godot")
         if action == "replay":
             command.add_argument("game_id")
+    command = commands.add_parser("recovery-preview")
+    command.add_argument("plans", type=Path)
+    command.add_argument("--live-workers", help="Verified JSON list of live worker IDs")
     command = commands.add_parser("confirmation")
     command.add_argument("receipt", type=Path)
     command.add_argument("--approved-sha256", required=True)
@@ -409,6 +412,15 @@ def main():
         if args.action in ("dry-run", "queue"):
             plan = json.loads(args.plan.read_text())
             result = controller.dry_run(plan) if args.action == "dry-run" else controller.queue(plan, args.reason)
+        elif args.action == "recovery-preview":
+            from research_recovery import Recovery
+            workers = None
+            if args.live_workers is not None:
+                ids = json.loads(args.live_workers)
+                if not isinstance(ids, list) or len(set(ids)) != len(ids):
+                    raise ValueError("Expected distinct live workers")
+                workers = set(ids)
+            result = Recovery(controller).preview(json.loads(args.plans.read_text()), live_workers=workers)
         elif args.action == "confirmation":
             result = controller.confirmation(args.receipt, approved_sha256=args.approved_sha256)
         elif args.action == "import-evidence":
