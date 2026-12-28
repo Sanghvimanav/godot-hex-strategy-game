@@ -179,6 +179,8 @@ static func rebuild_state(opening: Dictionary, checkpoints: Array, phase_count: 
 			elif change.created:
 				units[uid] = change.after.duplicate(true)
 				roster.append(units[uid])
+				if phase.has("transitions"):
+					roster.sort_custom(func(a, b): return a.unit_id < b.unit_id)
 			else:
 				units[uid].merge(change.after.duplicate(true), true)
 		for side in phase.group_changes:
@@ -187,7 +189,10 @@ static func rebuild_state(opening: Dictionary, checkpoints: Array, phase_count: 
 			groups[side].resources = phase.group_changes[side].after.duplicate(true)
 		for key in phase.tile_changes:
 			var value = phase.tile_changes[key].after
-			state.tile_resources[key] = value.duplicate(true) if value is Dictionary else value
+			if phase.tile_changes[key].get("concealed", false):
+				state.tile_resources.erase(key)
+			else:
+				state.tile_resources[key] = value.duplicate(true) if value is Dictionary else value
 		if phase.has("next_turn"):
 			state["turn"] = phase.next_turn
 		if phase.has("turn_outcome"):
@@ -203,14 +208,23 @@ func to_dict() -> Dictionary:
 		"resolved_turn": resolved_turn, "starting_state": starting_state, "orders": orders,
 		"phases": phases, "final_state": final_state, "capture": capture, "outcome": outcome,
 	}
+	return encode_record(data)
+
+
+static func encode_record(data: Dictionary) -> Dictionary:
 	return _convert(data, true) if _safe(data, false) else {}
 
 
-static func from_dict(data: Dictionary) -> TurnResult:
+static func decode_record(data: Dictionary, player_view: bool) -> Dictionary:
 	if not _safe(data, true):
-		return null
+		return {}
 	var decoded: Dictionary = _convert(data, false)
-	if not _valid(decoded):
+	return decoded if _valid(decoded, player_view) else {}
+
+
+static func from_dict(data: Dictionary) -> TurnResult:
+	var decoded := decode_record(data, false)
+	if decoded.is_empty():
 		return null
 	var result := TurnResult.new()
 	result.match_id = decoded.match_id
@@ -275,7 +289,7 @@ static func _safe(value: Variant, wire: bool, depth := 0) -> bool:
 	return typeof(value) in [TYPE_NIL, TYPE_BOOL, TYPE_STRING, TYPE_STRING_NAME, TYPE_INT]
 
 
-static func _valid(data: Dictionary) -> bool:
+static func _valid(data: Dictionary, player_view: bool) -> bool:
 	if not (data.get("version") is int) or data.version != VERSION:
 		return false
 	for key in ["match_id", "instance_id"]:
@@ -283,7 +297,12 @@ static func _valid(data: Dictionary) -> bool:
 			return false
 	if not (data.get("resolved_turn") is int) or data.resolved_turn < 0:
 		return false
-	for key in ["starting_state", "orders", "final_state", "capture", "outcome"]:
+	if player_view:
+		if data.has("orders") or not (data.get("observer_group") is String) or data.observer_group.is_empty():
+			return false
+	elif not (data.get("orders") is Dictionary):
+		return false
+	for key in ["starting_state", "final_state", "capture", "outcome"]:
 		if not (data.get(key) is Dictionary):
 			return false
 	if not (data.starting_state.get("groups") is Array and data.final_state.get("groups") is Array):
@@ -294,12 +313,19 @@ static func _valid(data: Dictionary) -> bool:
 		return false
 	for i in names.size():
 		var phase = data.phases[i]
-		if not (phase is Dictionary) or phase.get("name") != names[i] or not _valid_phase(phase):
+		if not (phase is Dictionary) or phase.get("name") != names[i] or not _valid_phase(phase, player_view):
 			return false
 	return true
 
 
-static func _valid_phase(phase: Dictionary) -> bool:
+static func _valid_phase(phase: Dictionary, player_view: bool) -> bool:
+	if player_view:
+		if not phase.get("transitions") is Array:
+			return false
+		for event in phase.transitions:
+			if not (event is Dictionary and event.get("unit_id") is int and event.get("group") is String
+					and event.get("unit") is Dictionary and event.get("event") in ["appear", "disappear"]):
+				return false
 	if phase.has("next_turn") and (phase.name != "end of turn" or not phase.next_turn is int):
 		return false
 	if phase.has("turn_outcome") and (phase.name != "end of turn" or not phase.turn_outcome is Dictionary):
@@ -321,7 +347,7 @@ static func _valid_phase(phase: Dictionary) -> bool:
 		if not (group is String and inventory is Dictionary and inventory.get("before") is Dictionary and inventory.get("after") is Dictionary):
 			return false
 	for order in phase.cancellations:
-		if not (order is Dictionary and order.get("actor_id") is int and order.get("submission_id") is int
+		if not (order is Dictionary and order.get("actor_id") is int and (player_view or order.get("submission_id") is int)
 				and order.get("action_key") is String and order.get("reason") is String and order.get("cause_phase") is String):
 			return false
 	for uid in phase.totals:
@@ -334,7 +360,7 @@ static func _valid_phase(phase: Dictionary) -> bool:
 				and action.get("actor_id") is int and action.get("action_key") is String
 				and action.get("origin") is Array and action.get("cells") is Array and action.get("passive") is bool):
 			return false
-		if not action.passive and not (action.get("submission_id") is int):
+		if not player_view and not action.passive and not (action.get("submission_id") is int):
 			return false
 		if phase.name.ends_with("move") and not (action.get("path") is Array and action.get("destination") is Array):
 			return false
@@ -344,7 +370,7 @@ static func _valid_phase(phase: Dictionary) -> bool:
 		if not (event is Dictionary and event.get("target_id") is int and event.get("kind") is String
 				and event.get("event") in ["apply", "activate", "tick", "expire"] and event.get("duration") is int):
 			return false
-		if event.event == "apply" and not (event.get("action_id") is int and event.action_id >= 0 and event.action_id < phase.actions.size()):
+		if event.event == "apply" and (not player_view or event.has("action_id")) and not (event.get("action_id") is int and event.action_id >= 0 and event.action_id < phase.actions.size()):
 			return false
 	for hit in phase.hits:
 		if not (hit is Dictionary and hit.get("target_id") is int and phase.totals.has(hit.target_id) and hit.get("cell") is Array
@@ -354,6 +380,8 @@ static func _valid_phase(phase: Dictionary) -> bool:
 			if not (hit.effect_id is int and hit.effect_id >= 0 and hit.effect_id < phase.effects.size()
 					and phase.effects[hit.effect_id].target_id == hit.target_id):
 				return false
+		elif player_view and not hit.has("action_id") and not hit.has("source_id"):
+			continue
 		elif not (hit.get("action_id") is int and hit.action_id >= 0
 				and hit.action_id < phase.actions.size() and hit.get("source_id") is int):
 			return false
@@ -361,7 +389,8 @@ static func _valid_phase(phase: Dictionary) -> bool:
 		var change = phase.unit_changes[uid]
 		if not (uid is int and change is Dictionary and change.get("before") is Dictionary and change.get("after") is Dictionary
 				and change.get("group") is String and change.get("created") is bool and change.get("removed") is bool
-				and change.after.get("health") is int and change.after.get("cell") is Array):
+				and ((player_view and change.get("disappeared", false) and change.removed and change.after.is_empty())
+				or (change.after.get("health") is int and change.after.get("cell") is Array))):
 			return false
 		if change.created and change.after.get("unit_id") != uid:
 			return false
