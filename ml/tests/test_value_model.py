@@ -152,9 +152,14 @@ class ValueModelTests(unittest.TestCase):
             split_examples_by_group(rows, group_key=key, validation_fraction=0)
         train_rows, held_out = split_examples_by_group(rows, group_key=key)
         self.assertEqual(sorted([len(train_rows), len(held_out)]), [1, 2])
-        rows[0]["source"]["training_export"] = {"diagnostic": True}
-        with self.assertRaises(ValueError):
-            split_examples_by_group(rows, group_key=key)
+        for bad_source in (
+            {"base_scenario_id": "scout", "training_export": {"diagnostic": True}},
+            {"base_scenario_id": "scout"},
+            {"base_scenario_id": None, "training_export": {"source_id": "new"}},
+            {"base_scenario_id": " ", "training_export": {"source_id": "new"}},
+        ):
+            with self.subTest(source=bad_source), self.assertRaises(ValueError):
+                split_examples_by_group([dict(rows[0], source=bad_source), *rows[1:]], group_key=key)
 
     def test_ranked_training_rejects_guarded_exports_before_reading_pairs(self):
         row = _example()

@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -114,7 +116,27 @@ def _assert_unique(values: Iterable[str], label: str) -> None:
         raise ValueError(f"duplicate {label}: {sorted(duplicates)}")
 
 
-def merge_self_play(root: Path, output: Path) -> dict[str, Any]:
+def _check_handwritten_plan(shards: list[tuple[Path, dict[str, Any]]], plan: Path) -> None:
+    # Re-run the exporter preflight on the actual starts, independently of
+    # receipts supplied by the shards. This also binds the exact plan bytes.
+    seeds = [game["variation_seed"] for _, shard in shards for game in shard["games"]]
+    preflight = Path(__file__).resolve().parents[2] / "hex-strategy-game/tools/training_export.py"
+    result = subprocess.run(
+        [sys.executable, preflight, plan, json.dumps(seeds), ""], capture_output=True, check=False,
+    )
+    if result.returncode:
+        raise ValueError("handwritten training plan or starts refused")
+    receipt = json.loads(result.stdout)
+    first = shards[0][1]
+    if (receipt["source_id"] != "diverse-variations" or first.get("preset") != "diverse"
+            or first.get("rules_version") != receipt["rules_version"]
+            or first.get("training_export") != receipt):
+        raise ValueError("expected the approved diverse training receipt")
+    if len(seeds) != first.get("preset_jobs_considered"):
+        raise ValueError("incomplete diverse shard set")
+
+
+def merge_self_play(root: Path, output: Path, *, training_plan: Path | None = None) -> dict[str, Any]:
     shards = _load_shards(root)
     shard_count = _validate_shard_set(
         shards,
@@ -132,6 +154,9 @@ def merge_self_play(root: Path, output: Path) -> dict[str, Any]:
             "preset_jobs_considered",
         ),
     )
+
+    if training_plan is not None:
+        _check_handwritten_plan(shards, training_plan)
 
     examples: list[dict[str, Any]] = []
     traces: list[dict[str, Any]] = []
@@ -155,6 +180,17 @@ def merge_self_play(root: Path, output: Path) -> dict[str, Any]:
                         or row.get("target_kind") != "terminal_value"):
                     raise ValueError(f"expected terminal_value with matching training receipt in {directory}")
         shard_games = list(manifest.get("games", []))
+        if training_plan is not None:
+            labeled = {game["game_id"]: game for game in shard_games if game["valid"] and game["labeled"]}
+            for row in shard_examples:
+                game = labeled.get(row["game_id"])
+                source = row["source"]
+                if (not game or source.get("variation_seed") != game["variation_seed"]
+                        or source.get("base_scenario_id") != game["scenario_id"]
+                        or source.get("rules_version") != manifest["rules_version"]
+                        or source.get("dataset_preset") != "diverse"
+                        or row.get("outcome") not in (-1, 0, 1)):
+                    raise ValueError("expected a value row from a labeled game in this shard")
         for game in shard_games:
             game_id = str(game.get("game_id", ""))
             if not game_id:
@@ -302,9 +338,10 @@ def main() -> None:
     parser.add_argument("--counterfactual-root", type=Path, required=True)
     parser.add_argument("--self-play-output", type=Path, required=True)
     parser.add_argument("--counterfactual-output", type=Path, required=True)
+    parser.add_argument("--training-plan", type=Path, help="require a guarded handwritten merge")
     args = parser.parse_args()
 
-    self_play = merge_self_play(args.self_play_root, args.self_play_output)
+    self_play = merge_self_play(args.self_play_root, args.self_play_output, training_plan=args.training_plan)
     counterfactual = merge_counterfactual(args.counterfactual_root, args.counterfactual_output)
     print(
         "[merge] self-play games=%d examples=%d traces=%d shards=%d"

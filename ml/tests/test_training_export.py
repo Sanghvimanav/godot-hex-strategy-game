@@ -141,16 +141,90 @@ class TrainingExportTests(unittest.TestCase):
 
         self.assertEqual(generate(), generate())
 
-    def test_self_play_dry_run_expands_only_seeded_jobs(self):
+    def handwritten_plan(self):
         record = self.plan["record"]
         record["pipeline"]["training_source_ids"] = ["diverse-variations"]
         record["data_sources"] = [record["data_sources"][0],
                                   {"source_id": "diverse-variations", "role": "self_play_training"}]
         self.plan.update(source_id="diverse-variations", ancestry=[])
+
+    def test_self_play_dry_run_expands_only_seeded_jobs(self):
+        self.handwritten_plan()
         args = ("--dry-run", f"--rules-version={self.revision}")
-        result = self.export("self_play", "--preset=diverse", *args)
+        result = self.export("self_play", "--preset=diverse", "--shard-count=4", "--shard-index=3", *args)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('"games":46', result.stdout)
         self.assertFalse((self.root / "output").exists())
         self.assertNotEqual(self.export("self_play", *args).returncode, 0)
         self.assertNotEqual(self.export("self_play", "--preset=starter", *args).returncode, 0)
+
+        self.plan["registry"]["datasets"][0]["seeds"] = [11]
+        result = self.export("self_play", "--preset=diverse", "--shard-count=4", "--shard-index=3", *args)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "output").exists())
+
+    def test_handwritten_merge_binds_receipts_to_private_plan(self):
+        from ml.value_model.export_validation_examples import export_validation_examples
+        from ml.value_model.data import load_jsonl_examples, split_examples_by_group
+        from ml.value_model.merge_generation_shards import merge_self_play
+
+        self.handwritten_plan()
+        plan = self.root / "plan.json"
+        plan.write_text(json.dumps(self.plan))
+        receipt = json.loads(subprocess.check_output([
+            sys.executable, PROJECT / "tools/training_export.py", plan, "[11,12]", "",
+        ]))
+        root = self.root / "shards"
+        output = self.root / "merged"
+        for index, family in enumerate(("scout", "hydra")):
+            directory = root / str(index)
+            directory.mkdir(parents=True)
+            game_id = f"game-{index}"
+            game = {"game_id": game_id, "scenario_id": family, "variation_seed": 11 + index,
+                    "valid": True, "labeled": True, "example_count": 1}
+            row = {"game_id": game_id, "target_kind": "terminal_value", "outcome": 1,
+                   "source": {"training_export": receipt, "base_scenario_id": family,
+                              "variation_seed": 11 + index, "rules_version": self.revision,
+                              "dataset_preset": "diverse"}}
+            data = json.dumps(row).encode()
+            (directory / "examples.jsonl").write_bytes(data)
+            (directory / "traces.jsonl").write_text(json.dumps({"game_id": game_id}))
+            (directory / "manifest.json").write_text(json.dumps({
+                "shard_count": 2, "shard_index": index, "shard_key": "game_id",
+                "training_export": receipt, "value_sha256": hashlib.sha256(data).hexdigest(),
+                "example_count": 1, "games_requested": 1, "games_labeled": 1, "games": [game],
+                "preset_jobs_considered": 2, "rules_version": self.revision, "preset": "diverse",
+            }))
+        merged = merge_self_play(root, output, training_plan=plan)
+        self.assertEqual(merged["generation_shards"], 2)
+        self.assertEqual(merged["value_sha256"], hashlib.sha256((output / "examples.jsonl").read_bytes()).hexdigest())
+
+        data_path = output / "examples.jsonl"
+        held_out = self.root / "validation.jsonl"
+        key = "source.base_scenario_id"
+        self.assertEqual(export_validation_examples(data_path, held_out, 0.25, key, 0), 1)
+        train, validation = split_examples_by_group(load_jsonl_examples(data_path), 0.25, 0, key)
+        self.assertEqual(load_jsonl_examples(held_out), validation)
+        self.assertEqual(train[0]["source"]["base_scenario_id"], "scout")
+        self.assertEqual(validation[0]["source"]["base_scenario_id"], "hydra")
+
+        # All shard receipts still match each other, but the approved bytes changed.
+        plan.write_text(json.dumps(self.plan, indent=2))
+        with self.assertRaisesRegex(ValueError, "receipt"):
+            merge_self_play(root, output, training_plan=plan)
+        plan.write_text(json.dumps(self.plan))
+        manifest = json.loads((directory / "manifest.json").read_text())
+        manifest["training_export"]["experiment_id"] = "different-plan"
+        (directory / "manifest.json").write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "training_export"):
+            merge_self_play(root, output, training_plan=plan)
+
+        # Rehash a row that claims a different family from its game.
+        manifest["training_export"] = receipt
+        row["source"]["base_scenario_id"] = "counterfeit"
+        data = json.dumps(row).encode()
+        (directory / "examples.jsonl").write_bytes(data)
+        manifest["value_sha256"] = hashlib.sha256(data).hexdigest()
+        (directory / "manifest.json").write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "labeled game"):
+            merge_self_play(root, output, training_plan=plan)

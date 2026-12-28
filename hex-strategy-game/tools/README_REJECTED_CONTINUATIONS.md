@@ -110,6 +110,8 @@ Training minimizes terminal-outcome MSE plus weighted logistic pairwise loss tha
 
 ## Experiment integration
 
-The manual **Value Model Experiment** remains opt-in. When it completes successfully, the `Rejected Continuation Labels` workflow downloads that run's self-play shards and value-only checkpoint, merges the wider search-decision matrices, labels a sparse set of neural-priority rejected alternatives, selects up to 24 family-diverse decisions, expands every stored candidate under one fixed opponent response, builds dense sibling pairs, and retrains a fresh value + ranking checkpoint.
+The [private Value Model Experiment](../../docs/ai/training-export.md#manual-value-model-experiment) publishes no shards or checkpoints and does not trigger this legacy workflow. Guarded exports remain ineligible for ranking until pair provenance is verified.
+
+Historically, when the old **Value Model Experiment** completed successfully, the `Rejected Continuation Labels` workflow downloads that run's self-play shards and value-only checkpoint, merges the wider search-decision matrices, labels a sparse set of neural-priority rejected alternatives, selects up to 24 family-diverse decisions, expands every stored candidate under one fixed opponent response, builds dense sibling pairs, and retrains a fresh value + ranking checkpoint.
 
 The follow-up compares value-only versus ranked models on held-out winner prediction, held-out sibling ordering when available, and counterfactual ranking/regret. A later frozen 4x4 Arena remains the gameplay-strength gate.

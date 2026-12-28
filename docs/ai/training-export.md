@@ -87,14 +87,49 @@ must survive. Keep all rotations, mirrored seats, policy repeats and sibling
 examples in the same family. Mixing with legacy rows or smoke diagnostics
 fails. Historical standalone datasets retain their existing behavior.
 
-The manual Value Model Experiment lacks a training plan. Neural Policy
-Follow-up additionally requests frozen Arena starts and mines Arena results.
-Both must migrate to the arguments above, private plan handling and eligible
-training-only sources before use. Do not repurpose Arena hard negatives.
-Neither workflow is needed for local fixture tests.
+## Manual Value Model Experiment
+
+The [private value workflow](../../.github/workflows/value-model-experiment.yml)
+is manual only. Do not dispatch for engineering checks. Obtain separate approval
+for generation, training, resources and cost first. No runner is provisioned by this change.
+
+1. Restrict the `private-training` runner group to the reviewed workflow path
+   on `refs/heads/main` and protect the `private-training` environment with
+   reviewers and main-only deployment. A label alone cannot enforce isolation.
+   Use a fresh single-job Linux x64 runner labeled `self-hosted`, `linux`,
+   `x64`, `ephemeral` with Git, Bash, Godot 4.6 and Python 3.11 with CPU
+   PyTorch preinstalled. Disable debug logging and log forwarding of private files.
+2. Before accepting the approved job, mount a fresh private tmpfs at
+   `/run/private-training`, owned by the runner with mode 0700. Provision
+   only the evaluator-approved handwritten `plan.json` (0600) there via the
+   trusted runner provisioner. Bind it to the exact approved main SHA.
+   Keep the original in private storage. Never use dispatch inputs for plans.
+3. Select **Value Model Experiment (private)** on main with approved positive
+   epochs and an evaluation suite. The dry run checks all starts before the
+   four sequential diverse shards. Merge repeats preflight against the actual
+   seeds and compares the approved receipt, row provenance and byte digests.
+   The diverse quality gate retains its stricter four labeled game families.
+   At least two families must supply value rows. The baseline scores only
+   nonterminal validation rows from the same 25% family split (seed 0) as
+   the trainer. Counterfactual candidates enter evaluation only.
+4. All stages share the private volume in one job. No inter-job transfer,
+   Actions cache or artifact is needed. Only numeric aggregate results reach
+   the job summary. The cleanup step removes the plan and scratch directory,
+   including logs and checkpoint. Destroy the runner and private volume on
+   every exit including cancellations and lost workers. This workflow cannot
+   retain a promotion checkpoint or trigger the legacy ranked follow-up.
+
+Neural Policy Follow-up still requests frozen Arena starts and mines Arena
+results. Migrate it separately before use. Do not repurpose Arena hard negatives.
+
+## Local checks
+
+For synthetic checks without games or training, run the following after import.
 
 ```sh
-GODOT="$(command -v godot)" "$PYTHON" -m unittest discover -s ml/tests -p test_training_export.py -v
+GODOT="$(command -v godot)" "$PYTHON" -m unittest \
+  ml.tests.test_training_export.TrainingExportTests.test_self_play_dry_run_expands_only_seeded_jobs \
+  ml.tests.test_training_export.TrainingExportTests.test_handwritten_merge_binds_receipts_to_private_plan
 "$PYTHON" -m unittest ml.tests.test_merge_generation_shards \
   ml.tests.test_value_model.ValueModelTests.test_training_exports_require_complete_family_holdouts
 ```

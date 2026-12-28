@@ -298,7 +298,11 @@ def split_examples_by_group(
         if group_key != "source.base_scenario_id" or not validation_fraction:
             raise ValueError("training exports require a nonempty scenario family holdout")
         for row in examples:
-            receipt = row.get("source", {}).get("training_export", {})
+            source = row.get("source", {})
+            family = source.get("base_scenario_id")
+            if not isinstance(family, str) or not family.strip() or family.strip() != family:
+                raise ValueError("training exports require a nonempty scenario family ID")
+            receipt = source.get("training_export", {})
             if not receipt.get("source_id") or receipt.get("diagnostic") or row.get("target_kind") != "terminal_value":
                 raise ValueError("cannot mix training exports with diagnostics, legacy rows or proposal targets")
     by_group: dict[str, list[dict[str, Any]]] = {}
