@@ -14,6 +14,8 @@ const MAX_REPLAY_TURN_HISTORY: int = 8
 
 signal submission_changed(detail: String)
 var _submission_attempt := 0
+var _ready_groups: Array = []
+var _submission_error := ""
 
 var opening: MatchOpening
 var groups: Array = []
@@ -353,7 +355,7 @@ func apply_server_state(state: Dictionary) -> void:
 	if hex_map_node and hex_map_node.has_method("refresh_fog"):
 		hex_map_node.refresh_fog()
 	if offline_match == null or offline_match.outcome.is_empty():
-		_begin_planning()
+		_begin_planning(state.get("ready_groups", []))
 
 func _submission_scope() -> Dictionary:
 	var state := MultiplayerState.pending_battle_state
@@ -366,23 +368,34 @@ func _submission_scope() -> Dictionary:
 	return {}
 
 
+func _publish_submission_status() -> void:
+	var lines: Array[String] = []
+	if not _ready_groups.is_empty():
+		lines.append("Ready · " + ", ".join(_ready_groups))
+	if not _submission_error.is_empty():
+		lines.append(_submission_error)
+	submission_changed.emit("\n".join(lines))
+
+
 func receive_submission_status(msg: Dictionary) -> void:
 	var scope := _submission_scope()
 	if scope.is_empty() or msg.get("game_id") != scope.game_id or msg.get("instance_id") != scope.instance_id \
 			or msg.get("turn") != turn_number or battle_phase == BattlePhase.Phase.EXECUTING:
 		return
 	if msg.type == "readiness":
-		submission_changed.emit("Ready · " + ", ".join(msg.ready_groups))
+		_ready_groups = msg.ready_groups
+		_publish_submission_status()
 		return
 	if battle_phase != BattlePhase.Phase.SUBMITTING or msg.get("attempt") != _submission_attempt \
 			or msg.get("player_id") != scope.player_id or msg.get("group") != multiplayer_my_group:
 		return
 	if msg.type == "submission_accepted":
 		battle_phase = BattlePhase.Phase.WAITING
-		submission_changed.emit("")
+		_publish_submission_status()
 	elif msg.type == "submission_rejected":
 		battle_phase = BattlePhase.Phase.PLANNING
-		submission_changed.emit(msg.message)
+		_submission_error = msg.message
+		_publish_submission_status()
 
 
 func _submit_actions_to_server() -> void:
@@ -413,8 +426,9 @@ func _submit_actions_to_server() -> void:
 	msg.actions = actions
 	# The host may receive its answer synchronously inside receive_host_packet.
 	battle_phase = BattlePhase.Phase.SUBMITTING
+	_submission_error = ""
 	EventBus.unit_selected_for_planning.emit(null)
-	submission_changed.emit("")
+	_publish_submission_status()
 	if MultiplayerState.is_host:
 		if gs.has_method("receive_host_packet"):
 			gs.receive_host_packet(msg)
@@ -436,7 +450,7 @@ func start_battle() -> void:
 	EventBus.turn_changed.emit(turn_number)
 	EventBus.replay_available_changed.emit(false)
 	EventBus.replay_history_changed.emit([], 0)
-	_begin_planning()
+	_begin_planning(MultiplayerState.pending_battle_state.get("ready_groups", []) if MultiplayerState.is_multiplayer else [])
 
 func get_active_units() -> Array[Unit]:
 	var units: Array[Unit] = []
@@ -1112,7 +1126,7 @@ func _all_units_have_planned_action() -> bool:
 			return false
 	return true
 
-func _begin_planning() -> void:
+func _begin_planning(ready_groups: Array = []) -> void:
 	battle_phase = BattlePhase.Phase.PLANNING
 	_llm_openai.cancel_inflight(_llm_http)
 	_drill_llm_openai.cancel_inflight(_drill_llm_http)
@@ -1125,6 +1139,14 @@ func _begin_planning() -> void:
 	planning_unit_index = 0
 	EventBus.planning_started.emit()
 	EventBus.llm_planning_status.emit("idle", "")
+	_submission_error = ""
+	_ready_groups = ready_groups
+	if MultiplayerState.is_multiplayer and not ready_groups.is_empty():
+		if multiplayer_my_group in ready_groups:
+			battle_phase = BattlePhase.Phase.WAITING
+		_publish_submission_status()
+		if battle_phase == BattlePhase.Phase.WAITING:
+			return
 	if _should_run_llm_batch_for_sp():
 		call_deferred("_llm_batch_run_async", schedule_gen)
 	_select_planning_unit()
