@@ -592,9 +592,12 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 				if tile_resource_depletion > 0:
 					for cell in target_cells:
 						_deplete_tile_resource(game_state, cell, tile_resource_depletion)
+				var action_id := -1
 				var attacker_group_name: String = entry.group.get("name", "")
 				if action_key in ["heal_adjacent", "support_adjacent", "resupply_adjacent"]:
 					var heal_amount: int = int(config.get("heal_amount", 0))
+					if result != null:
+						action_id = result.record_targeted_action(entry, uc, target_cells, "ineffective_heal" if heal_amount > 0 else "")
 					var recharge: int = int(config.get("recharge", 0))
 					for cell in target_cells:
 						for o in get_units_at_cell(game_state, cell):
@@ -604,6 +607,8 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 							if target_u.get("health", 0) <= 0:
 								continue
 							if heal_amount > 0:
+								if result != null:
+									result.record_hit(action_id, target_u, "heal", heal_amount)
 								_add_stat_delta(phase_health_delta_by_id, int(target_u.get("unit_id", -1)), heal_amount)
 							if recharge > 0 and target_u.get("max_energy", 0) > 0:
 								_add_stat_delta(phase_energy_delta_by_id, int(target_u.get("unit_id", -1)), recharge)
@@ -614,7 +619,8 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 							var v := Vector2i(int(c.x), int(c.y))
 							if v not in target_cells:
 								target_cells.append(v)
-					var action_id := -1
+					if result != null and entry.has("submission_id"):
+						action_id = result.record_targeted_action(entry, uc, target_cells)
 					var damage_amount: int = int(config.get("damage", 1))
 					var stun_duration: int = int(config.get("stun_duration", 0))
 					for cell in target_cells:
@@ -624,17 +630,10 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 							if o.group.get("name", "") == attacker_group_name:
 								continue
 							var uid: int = o.unit.get("unit_id", -1)
-							if result != null and not entry.has("submission_id"):
+							if result != null:
 								if action_id == -1:
-									action_id = result.record_action(entry, uc, [])
-								var impact := [cell.x, cell.y]
-								var phase: Dictionary = result.phases.back()
-								if impact not in phase.actions[action_id].cells:
-									phase.actions[action_id].cells.append(impact)
-								phase.hits.append({
-									"action_id": action_id, "source_id": unit_id, "target_id": uid,
-									"kind": "damage", "cell": impact, "amount": damage_amount,
-								})
+									action_id = result.record_targeted_action(entry, uc, target_cells)
+								result.record_hit(action_id, o.unit, "damage", damage_amount)
 							_add_stat_delta(phase_health_delta_by_id, uid, -damage_amount)
 							if stun_duration > 0:
 								_apply_stun_effect(o.unit, stun_duration)
@@ -724,6 +723,9 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 
 	if result != null:
 		result.begin_phase("end of turn")
+		for order in submitted_by_id.values():
+			if order.cancelled:
+				result.record_cancellation(order)
 	_tick_all_effects(game_state)
 	recording["summary"] = _finalize_submitted_action_summary(submitted_by_id, ordered_submission_ids)
 
