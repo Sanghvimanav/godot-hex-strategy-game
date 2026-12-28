@@ -7,6 +7,9 @@ static func run_all(tests: Node) -> bool:
 	var ok := await _mutual_kill(tests, 0)
 	ok = await _mutual_kill(tests, 1) and ok
 	ok = await _contact(tests) and ok
+	ok = await _overkill(tests) and ok
+	ok = await _cancelled_order(tests) and ok
+	ok = await _lost_contact(tests) and ok
 	return await _unseen_hit_and_heal(tests) and ok
 
 
@@ -66,6 +69,9 @@ static func _contact(tests: Node) -> bool:
 	_order(actors[1], "move_short", Vector2(2, 0), [Vector2(1, 0)])
 	_order(actors[2], "fast_move", Vector2(1, 0), [Vector2.ZERO])
 	var checkpoints := []
+	var summaries := []
+	var collect := func(lines, _title): summaries.append("\n".join(lines))
+	EventBus.show_replay_summary.connect(collect)
 	board.playback.phase_finished.connect(func(_i, phase):
 		checkpoints.append([phase.name, actors[1].cell, actors[1].health, actors[0].health])
 		if phase.name == "fast move":
@@ -73,12 +79,15 @@ static func _contact(tests: Node) -> bool:
 	EventBus.execute_turn_requested.emit()
 	await board.turn_presented
 	await tests.get_tree().process_frame
-	var ok := checkpoints.has(["fast ability", Vector2(1, 0), 2, 1]) \
+	EventBus.show_replay_summary.disconnect(collect)
+	var ok: bool = checkpoints.has(["fast ability", Vector2(1, 0), 2, 1]) \
 		and checkpoints.has(["move", Vector2(2, 0), 2, 1]) \
-		and board.turn_number == 2 and board.battle_phase == BattlePhase.Phase.PLANNING
+		and summaries.size() > 1 and "▶ Fast Move" in summaries[1] \
+		and "Ability" not in summaries[1] and "triggered Passive Attack" in summaries.back() \
+		and "▶" not in summaries.back() and board.turn_number == 2 and board.battle_phase == BattlePhase.Phase.PLANNING
 	board.free()
 	if not ok:
-		tests._fail("Passive contact must precede ordinary movement: %s" % [checkpoints])
+		tests._fail("Passive contact must precede ordinary movement: %s" % [summaries])
 	else:
 		tests._pass("Recorded Fast Move contact survives a displaced attacker")
 	return ok
@@ -98,6 +107,15 @@ static func _unseen_hit_and_heal(tests: Node) -> bool:
 	_order(actors[1], "heal_adjacent", Vector2.ZERO)
 	_order(actors[2], "attack_ray", Vector2.ZERO)
 	var cues := []
+	var indicators := []
+	var observe := func():
+		for label in board.find_children("*", "Label", true, false):
+			if label.is_visible_in_tree() and label.text in ["-1", "+1"] and not indicators.has(label.text):
+				indicators.append(label.text)
+	tests.get_tree().process_frame.connect(observe)
+	var summaries := []
+	var collect := func(lines, _title): summaries.append("\n".join(lines))
+	EventBus.show_replay_summary.connect(collect)
 	actors[2].attack_beginning.connect(func(_ac): cues.append("shot"))
 	actors[0].death_animation_complete.connect(func(): cues.append("death"))
 	board.playback.phase_finished.connect(func(_i, phase):
@@ -106,11 +124,106 @@ static func _unseen_hit_and_heal(tests: Node) -> bool:
 	EventBus.execute_turn_requested.emit()
 	await board.turn_presented
 	await tests.get_tree().process_frame
-	var ok: bool = cues == [[{"damage": 1, "healing": 1}, 1, 3]] \
+	EventBus.show_replay_summary.disconnect(collect)
+	tests.get_tree().process_frame.disconnect(observe)
+	var ok: bool = indicators.has("-1") and indicators.has("+1") and actors[0].health_bar.value == 1 \
+		and "Mountain #1 took 1 damage from an unseen source" in summaries.back() \
+		and "1 HP → 1 (1 damage, 1 healing)" in summaries.back() \
+		and "Scout" not in str(summaries) and "Attack Ray" not in str(summaries) \
+		and cues == [[{"damage": 1, "healing": 1}, 1, 3]] \
 		and not board.get_node("red").get_child(0).visible
 	board.free()
 	if not ok:
-		tests._fail("Hidden shot and healing offset without a death or source cue: %s" % [cues])
+		tests._fail("Hidden shot and healing offset without a death or source cue: %s %s" % [summaries, indicators])
 	else:
 		tests._pass("Hidden shot and healing offset without a death or source cue")
 	return ok
+
+
+static func _overkill(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	const BANELING := "res://src/unit/definitions/baneling.tres"
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [{"def_path": "res://src/unit/definitions/scout.tres", "cell": [0, 0], "health": 2}]},
+		{"name": "red", "units": [
+			{"def_path": BANELING, "cell": [-1, 0]}, {"def_path": BANELING, "cell": [1, 0]}]},
+	]})
+	var actors := board.get_all_units()
+	_order(actors[0], "attack_ray", Vector2(0, 1))
+	_order(actors[1], "explode", actors[1].cell)
+	_order(actors[2], "explode", actors[2].cell)
+	var summaries := []
+	var collect := func(lines, _title): summaries.append("\n".join(lines))
+	EventBus.show_replay_summary.connect(collect)
+	EventBus.execute_turn_requested.emit()
+	await board.turn_presented
+	EventBus.show_replay_summary.disconnect(collect)
+	var summary: String = summaries.back()
+	await tests.get_tree().process_frame
+	var ok := summary.count("Scout #1 took 2 damage from Baneling") == 2 \
+		and "2 HP → 0 (4 damage)" in summary and summary.count("eliminated") == 3 \
+		and "miss" in summary and "triggered" not in summary and "killed" not in summary
+	board.free()
+	if not ok:
+		tests._fail("Show both hits, a miss and separate eliminations: %s" % summary)
+	else:
+		tests._pass("Overkill shows both contributions without assigning a killing blow")
+	return ok
+
+
+static func _cancelled_order(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [
+			{"def_path": "res://src/unit/definitions/scout.tres", "cell": [0, 0], "health": 1},
+			{"def_path": "res://src/unit/definitions/medic.tres", "cell": [1, 0], "energy": 4},
+			{"def_path": MARINE, "cell": [2, 0]}]},
+		{"name": "red", "units": [{"def_path": "res://src/unit/definitions/zergling.tres", "cell": [0, 0]}]},
+	]})
+	var actors := board.get_all_units()
+	_order(actors[0], "move_short", Vector2(1, 0), [Vector2.ZERO])
+	_order(actors[1], "heal_adjacent", Vector2(2, 0))
+	_order(actors[2], "rest_no_energy", actors[2].cell)
+	_order(actors[3], "rest_no_energy", actors[3].cell)
+	var summaries := []
+	var collect := func(lines, _title): summaries.append("\n".join(lines))
+	EventBus.show_replay_summary.connect(collect)
+	EventBus.execute_turn_requested.emit()
+	await board.turn_presented
+	EventBus.show_replay_summary.disconnect(collect)
+	await tests.get_tree().process_frame
+	board.free()
+	var summary: String = summaries.back()
+	if "cancelled" not in summary or "eliminated in Fast Ability" not in summary \
+			or "ineffective heal" not in summary:
+		tests._fail("Distinguish a cancelled order from ineffective healing: %s" % summary)
+		return false
+	tests._pass("A cancelled order is distinct from ineffective healing")
+	return true
+
+
+static func _lost_contact(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [{"def_path": MARINE, "cell": [0, 0]}]},
+		{"name": "red", "units": [
+			{"def_path": "res://src/unit/definitions/baneling.tres", "cell": [2, 0]}]},
+	]})
+	var result := board.match_session.submit({"red": [
+		{"unit_id": 2, "action_key": "move_short", "path": [[2, 0]], "end_point": [3, 0]},
+		{"unit_id": 2, "action_key": "explode", "path": [], "end_point": [3, 0]}]})
+	var summaries := []
+	var collect := func(lines, _title): summaries.append("\n".join(lines))
+	EventBus.show_replay_summary.connect(collect)
+	await board.playback.play(board, PlayerTurnView.prepare(result, "blue"))
+	EventBus.show_replay_summary.disconnect(collect)
+	board.free()
+	if not result.final_state.groups[1].units.is_empty() or "left sight" not in summaries.back() \
+			or "eliminated" in str(summaries) or "Explode" in str(summaries) or "Slow Ability" in str(summaries):
+		tests._fail("Losing sight must conceal a later explosion and death: %s" % [summaries])
+		return false
+	tests._pass("Losing sight conceals a later explosion and death")
+	return true

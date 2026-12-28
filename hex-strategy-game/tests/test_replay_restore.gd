@@ -14,7 +14,7 @@ static func run_all(tests: Node) -> bool:
 	ok = _test_replay_history_stores_multiple_turns(tests) and ok
 	ok = _test_replay_history_respects_capacity(tests) and ok
 	ok = _test_apply_scenario_uses_health_and_energy_overrides(tests) and ok
-	ok = _test_replay_summary_panel_hides_after_replay_finished(tests) and ok
+	ok = _test_replay_summary_panel_stays_open(tests) and ok
 	ok = _test_replay_summary_lines_group_by_phase_and_mark_cancelled(tests) and ok
 	ok = _test_replay_summary_filters_hidden_units_by_visibility(tests) and ok
 	ok = await _test_restored_unit_stays_visible(tests) and ok
@@ -328,8 +328,8 @@ static func _test_apply_scenario_uses_health_and_energy_overrides(tests: Node) -
 	container.free()
 	return true
 
-static func _test_replay_summary_panel_hides_after_replay_finished(tests: Node) -> bool:
-	tests._log("test_replay_restore: replay summary panel closes on replay_finished")
+static func _test_replay_summary_panel_stays_open(tests: Node) -> bool:
+	tests._log("test_replay_restore: replay summary panel remains available after playback")
 	var panel_scene := load("res://src/battle/replay_summary_panel.tscn") as PackedScene
 	if panel_scene == null:
 		tests._fail("expected replay_summary_panel scene to load")
@@ -346,11 +346,12 @@ static func _test_replay_summary_panel_hides_after_replay_finished(tests: Node) 
 		panel.free()
 		return false
 	EventBus.replay_finished.emit()
-	if panel.visible:
-		tests._fail("replay summary panel should hide when replay finishes")
+	EventBus.turn_changed.emit(3)
+	if not panel.visible:
+		tests._fail("replay summary panel should remain open when replay finishes")
 		panel.free()
 		return false
-	tests._pass("replay summary panel closes on replay_finished")
+	tests._pass("replay summary panel remains available after playback")
 	panel.free()
 	return true
 
