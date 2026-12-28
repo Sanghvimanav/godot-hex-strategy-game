@@ -183,6 +183,10 @@ func _ready() -> void:
 		_fail_count += 1
 	else:
 		_pass_count += 1
+	if not await load("res://tests/test_recorded_replay.gd").run_all(self):
+		_fail_count += 1
+	else:
+		_pass_count += 1
 	if not await TestReplayRestore.run_all(self):
 		_fail_count += 1
 	else:

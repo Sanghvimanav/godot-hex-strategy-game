@@ -1,0 +1,124 @@
+extends RefCounted
+
+const MARINE := "res://src/unit/definitions/marine.tres"
+
+
+static func run_all(tests: Node) -> bool:
+	var ok := await _partial_draft(tests)
+	ok = await _terminal(tests) and ok
+	return await _history(tests) and ok
+
+
+static func _history(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [{"def_path": MARINE, "cell": [0, 0]}]},
+		{"name": "red", "units": [{"def_path": MARINE, "cell": [4, 0]}]},
+	]})
+	for turn in 9:
+		for actor in board.get_all_units():
+			_order(actor, "reload", actor.cell)
+		# Exercise the red seat's observations without starting an external planner.
+		board.ai_group_names.append("red")
+		EventBus.execute_turn_requested.emit()
+		board.ai_group_names.clear()
+		await board.turn_presented
+		await tests.get_tree().process_frame
+	board.ai_group_names.append("red")
+	var recent := LlmPlanningRecentTurns.build_for_llm(board)
+	var analysis := board.match_full_turn_history
+	var views := board.replay_turn_history
+	var ok: bool = views.size() == 8 and views.front().turn == 2 and views.back().turn == 9 \
+		and views.front().view.starting_state.groups[1].units.is_empty() \
+		and analysis.size() == 9 and not analysis.front().recording.has("before_state") \
+		and analysis.front().recording.actions.size() == 2 \
+		and board.match_session.history().size() == 9 and recent.size() == 2 \
+		and recent.back().actions.size() == 1 and recent.back().actions.front().unit_id == 2
+	if ok:
+		tests._pass("Eight blue replays, nine compact analysis turns and only red observations for planning")
+	else:
+		tests._fail("History retention or observer isolation failed: %s / %s / %s" % [views.size(), analysis.size(), recent])
+	board.free()
+	return ok
+
+
+static func _terminal(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	board.apply_scenario({"offline_opponent": true, "groups": [
+		{"name": "blue", "units": [{"def_path": MARINE, "cell": [0, 0], "health": 1}]},
+		{"name": "red", "units": [{"def_path": MARINE, "cell": [1, 0], "health": 1}]},
+	]})
+	var pair := board.get_all_units()
+	for i in 2:
+		_order(pair[i], "attack_short", pair[1 - i].cell)
+	EventBus.execute_turn_requested.emit()
+	await board.turn_presented
+	await tests.get_tree().process_frame
+	var phase := board.battle_phase
+	EventBus.replay_turn_requested.emit(1)
+	var started := board.get_all_units().size() == 2
+	if started:
+		await EventBus.replay_finished
+	var ok := started and board.get_all_units().is_empty() and board.battle_phase == phase \
+		and not board.can_execute_turn() and board.match_session.history().size() == 1
+	if ok:
+		tests._pass("Replay restores eliminated units temporarily and returns to game over")
+	else:
+		tests._fail("Terminal replay should show both actors and return to game over")
+	board.free()
+	return ok
+
+
+static func _partial_draft(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [{"def_path": MARINE, "cell": [0, 0]}]},
+		{"name": "red", "units": [{"def_path": MARINE, "cell": [1, 0]}]},
+	]})
+	var pair := board.get_all_units()
+	var checkpoints := []
+	board.playback.phase_finished.connect(func(index, _phase):
+		var row := [index]
+		for actor in board.get_all_units():
+			row.append([actor.get_meta("unit_id"), actor.cell, actor.health])
+		checkpoints.append(row))
+	for i in 2:
+		_order(pair[i], "attack_short", pair[1 - i].cell)
+	EventBus.execute_turn_requested.emit()
+	await board.turn_presented
+	await tests.get_tree().process_frame
+	var live := checkpoints.duplicate(true)
+	checkpoints.clear()
+	_order(pair[0], "reload", pair[0].cell)
+	var draft := pair[0].planned_action
+	var selector := preload("res://src/battle/action_selector.tscn").instantiate()
+	board.add_child(selector)
+	EventBus.unit_pick_requested.emit(pair[1])
+	selector.move_buttons.get_child(0).pressed.emit()
+	var selected := board.selected_action_key
+	pair[1].hide()
+	var history := board.match_session.history()
+	EventBus.replay_turn_requested.emit(1)
+	EventBus.replay_turn_requested.emit(1)
+	await EventBus.replay_finished
+	var ok: bool = not live.is_empty() and checkpoints == live and board.get_all_units() == pair \
+		and selector.visible and selector.show_all_btn.visible and board.selected_action_key == selected \
+		and board.current_unit == pair[1] and pair[0].planned_action == draft and not pair[1].visible \
+		and board.turn_number == 2 and board.battle_phase == BattlePhase.Phase.PLANNING \
+		and board.match_session.history() == history
+	if ok:
+		tests._pass("Replay repeats live checkpoints once and restores the partial draft")
+	else:
+		tests._fail("Replay disagreed with live checkpoints or disturbed the draft: %s / %s" % [checkpoints, live])
+	board.free()
+	return ok
+
+
+static func _order(unit: Unit, key: String, target: Vector2) -> void:
+	var definition := ActionDefinition.new()
+	definition.action_key = key
+	unit.planned_action = ActionInstance.new(definition, unit)
+	unit.planned_action.end_point = target

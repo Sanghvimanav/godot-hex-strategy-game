@@ -22,7 +22,7 @@ static func capture_from_battle(units: UnitsContainer) -> void:
 	if units == null:
 		_pending = {}
 		return
-	var gs: Dictionary = units._build_game_state_from_scene()
+	var gs: Dictionary = units.match_session.state() if units.match_session else units._build_game_state_from_scene()
 	_pending = {
 		"match_had_llm_validated_plan": units.match_had_llm_validated_plan,
 		"scenario_id": Scenarios.selected_scenario_id,
@@ -163,13 +163,17 @@ static func _annotate_turn_history_with_sides(hist: Array, ai_names: Array[Strin
 			if not (action is Dictionary):
 				continue
 			var uid: int = int(action.get("unit_id", 0))
-			if unit_side_map.has(uid):
+			if action.has("group_name"):
+				action["side"] = "ai" if action.group_name in ai_names else "human"
+			elif unit_side_map.has(uid):
 				action["side"] = unit_side_map[uid]
 		for summary_entry in recording.get("summary", []):
 			if not (summary_entry is Dictionary):
 				continue
 			var uid: int = int(summary_entry.get("unit_id", 0))
-			if unit_side_map.has(uid):
+			if summary_entry.has("group_name"):
+				summary_entry["side"] = "ai" if summary_entry.group_name in ai_names else "human"
+			elif unit_side_map.has(uid):
 				summary_entry["side"] = unit_side_map[uid]
 		annotated.append(entry)
 	return annotated
