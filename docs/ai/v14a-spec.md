@@ -72,7 +72,7 @@ Use test-first development through public controller behavior, existing Godot Ar
 
 ## Out of scope
 
-No campaign launch from ticket publication. No gameplay default changes, authority to change standards or automatic promotion. V2 prepares training inputs and throughput measurements. V3 adds continuous self-play training, epoch comparisons, generation and checkpoint selection and an opponent league. V4 expands adaptation and learned exploiters. V5 extends discovery.
+No campaign launch from ticket publication. No gameplay default changes, authority to change standards or automatic promotion. See the [revised milestone plan](implementation-plan.md#later-milestones) for V2 self-play and subsequent work.
 
 ## Further notes
 
