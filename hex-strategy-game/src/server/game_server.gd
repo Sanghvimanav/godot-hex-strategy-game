@@ -346,7 +346,7 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 			_send_positions(game)
 		"request_snapshot":
 			var game: Dictionary = _games.get(_player_game_id.get(player_id, ""), {})
-			if game.is_empty() or game.game_id != msg.get("game_id") or game.instance_id != msg.get("instance_id"):
+			if game.is_empty() or not TurnScope.new(game).same_instance(msg):
 				return
 			for group in game.groups:
 				if group.player_id == player_id:
@@ -362,7 +362,7 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 			var game = _games.get(gid)
 			if game == null:
 				return
-			if player_id != 1 or msg.get("game_id") != gid or msg.get("instance_id") != game.instance_id:
+			if player_id != 1 or not TurnScope.new(game).same_instance(msg):
 				return
 			var previous: String = game.instance_id
 			var seats := {}
@@ -414,7 +414,7 @@ func _submission_reply(player_id: int, msg: Dictionary, error := "") -> void:
 
 func _submit_actions(player_id: int, msg: Dictionary) -> void:
 	var game: Dictionary = _games.get(_player_game_id.get(player_id, ""), {})
-	if game.is_empty() or msg.get("game_id") != game.game_id or msg.get("instance_id") != game.instance_id \
+	if game.is_empty() or not TurnScope.new(game).same_instance(msg) \
 			or not msg.get("turn") is int or msg.get("player_id") != player_id:
 		_submission_reply(player_id, msg, "Invalid match, player or turn")
 		return
@@ -437,10 +437,9 @@ func _submit_actions(player_id: int, msg: Dictionary) -> void:
 		game.accepted[msg.turn] = orders
 		game.player_actions[group.name] = msg.actions.duplicate(true)
 		_submission_reply(player_id, msg)
-		_broadcast_to_game(game, {
-			type = "readiness", game_id = game.game_id, instance_id = game.instance_id,
-			turn = game.turn, ready_groups = game.player_actions.keys()
-		})
+		_broadcast_to_game(game, TurnScope.new(game).to_dict().merged({
+			type = "readiness", ready_groups = game.player_actions.keys()
+		}))
 		_execute_if_ready(game)
 		return
 	_submission_reply(player_id, msg, "Wrong side")

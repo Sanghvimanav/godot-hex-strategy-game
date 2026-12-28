@@ -69,8 +69,8 @@ func _on_game_server_message(obj: Dictionary) -> void:
 	var kind: String = obj.get("type", "")
 	var state: Dictionary = obj.get("state", {})
 	var result: Dictionary = obj.get("turn_result", {})
-	var current := MultiplayerState.pending_battle_state
-	if kind == "interrupted" and obj.get("game_id") == current.game_id and obj.get("instance_id") == current.instance_id:
+	var current := TurnScope.new(MultiplayerState.pending_battle_state, _expected_turn)
+	if kind == "interrupted" and current.same_instance(obj):
 		_disconnect_match()
 		return
 	if kind == "game_state" and obj.get("previous_instance_id") == current.instance_id \
@@ -81,17 +81,16 @@ func _on_game_server_message(obj: Dictionary) -> void:
 		_restore(state, true)
 		return
 	if kind in ["submission_accepted", "submission_rejected", "readiness"]:
-		if _closed or _syncing or obj.get("game_id") != current.game_id or obj.get("instance_id") != current.instance_id:
+		if _closed or _syncing or not current.same_instance(obj):
 			return
 		if kind == "readiness" and obj.get("turn", 0) > _expected_turn:
 			_request_snapshot()
-		elif kind == "readiness" and obj.get("turn") == _expected_turn and _presenting:
+		elif kind == "readiness" and current.matches(obj) and _presenting:
 			_queued_readiness = obj.duplicate(true)
 		else:
 			units.receive_submission_status(obj)
 		return
-	if state.get("game_id", result.get("match_id")) != current.game_id \
-			or state.get("instance_id", result.get("instance_id")) != current.instance_id:
+	if not current.same_instance(state) and not (state.is_empty() and current.owns_result(result)):
 		return
 	if _syncing:
 		if kind == "snapshot" and state.get("turn", 0) >= units.turn_number \
@@ -100,8 +99,7 @@ func _on_game_server_message(obj: Dictionary) -> void:
 		return
 	if _closed or kind != "game_state":
 		return
-	if result.has("version") and (result.get("match_id") != current.game_id \
-			or result.get("instance_id") != current.instance_id or result.get("observer_group") != units.multiplayer_my_group):
+	if result.has("version") and (not current.owns_result(result) or result.get("observer_group") != units.multiplayer_my_group):
 		return
 	var terminal: bool = state.get("phase") == "terminal"
 	var resolved := int(result.get("resolved_turn", state.get("turn", 0) - (0 if terminal else 1)))

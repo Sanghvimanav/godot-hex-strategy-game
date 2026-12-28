@@ -429,14 +429,11 @@ func show_multiplayer_verdict(outcome: Dictionary) -> void:
 	submission_changed.emit(detail)
 
 
-func _submission_scope() -> Dictionary:
+func _submission_seat() -> Dictionary:
 	var state := MultiplayerState.pending_battle_state
 	for group in state.get("groups", []):
 		if group.name == multiplayer_my_group:
-			return {
-				game_id = state.game_id, instance_id = state.instance_id, turn = turn_number,
-				group = multiplayer_my_group, player_id = group.player_id, attempt = _submission_attempt
-			}
+			return group
 	return {}
 
 
@@ -450,16 +447,17 @@ func _publish_submission_status() -> void:
 
 
 func receive_submission_status(msg: Dictionary) -> void:
-	var scope := _submission_scope()
-	if scope.is_empty() or msg.get("game_id") != scope.game_id or msg.get("instance_id") != scope.instance_id \
-			or msg.get("turn") != turn_number or battle_phase == BattlePhase.Phase.EXECUTING:
+	var seat := _submission_seat()
+	if seat.is_empty() or battle_phase == BattlePhase.Phase.EXECUTING:
+		return
+	if not TurnScope.new(MultiplayerState.pending_battle_state, turn_number).matches(msg):
 		return
 	if msg.type == "readiness":
 		_ready_groups = msg.ready_groups
 		_publish_submission_status()
 		return
 	if battle_phase != BattlePhase.Phase.SUBMITTING or msg.get("attempt") != _submission_attempt \
-			or msg.get("player_id") != scope.player_id or msg.get("group") != multiplayer_my_group:
+			or msg.get("player_id") != seat.player_id or msg.get("group") != multiplayer_my_group:
 		return
 	if msg.type == "submission_accepted":
 		battle_phase = BattlePhase.Phase.WAITING
@@ -480,11 +478,12 @@ func _submit_actions_to_server() -> void:
 	if gs == null:
 		return
 	_submission_attempt += 1
-	var msg := _submission_scope()
-	if msg.is_empty():
+	var seat := _submission_seat()
+	if seat.is_empty():
 		return
-	msg.type = "submit_actions"
-	msg.actions = actions
+	var msg := TurnScope.new(MultiplayerState.pending_battle_state, turn_number).to_dict()
+	msg.merge({type = "submit_actions", actions = actions, group = multiplayer_my_group,
+		player_id = seat.player_id, attempt = _submission_attempt})
 	# The host may receive its answer synchronously inside receive_host_packet.
 	battle_phase = BattlePhase.Phase.SUBMITTING
 	_submission_error = ""
