@@ -124,8 +124,7 @@ static func _unit_has_stun(unit_dict: Dictionary) -> bool:
 		return true
 	return false
 
-## Adds a stun effect to a unit dict. pending_first_tick mirrors Unit.add_effect()
-## so newly-applied effects remain active for the following full turn.
+## The first tick activates stun for the following full turn.
 static func _apply_stun_effect(unit_dict: Dictionary, duration: int) -> void:
 	if duration <= 0:
 		return
@@ -138,7 +137,7 @@ static func _apply_stun_effect(unit_dict: Dictionary, duration: int) -> void:
 	})
 	unit_dict["effects"] = effects
 
-## End-of-turn effect ticking for dictionary state (server/core parity with Unit.tick_effects()).
+## Apply ongoing effects once at the end-of-turn checkpoint.
 static func _tick_unit_effects(unit_dict: Dictionary, result: TurnResult) -> void:
 	var effects: Array = unit_dict.get("effects", [])
 	if effects.is_empty():
@@ -487,8 +486,7 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 					"submission_id": int(action.get("_summary_submission_id", -1))
 				})
 
-		# Add passive abilities (e.g. attack_passive) so server matches single-player TurnExecutor:
-		# each unit's passive_action_keys become implicit actions in the appropriate ability phase.
+		# Each unit's passive_action_keys become implicit actions in the appropriate ability phase.
 		if action_type in ABILITY_TYPES:
 			for group in game_state.get("groups", []):
 				# Include AI groups for passive abilities (SP)

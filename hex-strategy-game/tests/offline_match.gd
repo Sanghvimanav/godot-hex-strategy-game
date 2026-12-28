@@ -84,8 +84,7 @@ func _play(seat: String, block_splash := false, instant := false) -> bool:
 	)
 	for turn in range(1, 21):
 		var expected := {}
-		var world := units._build_game_state_from_scene()
-		world.hex_radius = battle.hex_map.hex_radius
+		var world := units.match_session.state()
 		for unit in units.get_active_units():
 			var uid: int = unit.get_meta("unit_id")
 			if uid in expected or uid != ["Marine", "Scout", "Mage", "Zergling"].find(unit.def.name) + 1:
@@ -240,8 +239,7 @@ func _interrupt() -> bool:
 	Scenarios.offline_opponent = true
 	var battle = preload("res://src/battle/battle.tscn").instantiate()
 	add_child(battle)
-	var world: Dictionary = battle.units._build_game_state_from_scene()
-	world.hex_radius = battle.hex_map.hex_radius
+	var world: Dictionary = battle.units.match_session.state()
 	var definitions := []
 	for side in world.groups:
 		for unit in side.units:

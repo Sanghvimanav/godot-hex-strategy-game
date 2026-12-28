@@ -11,9 +11,7 @@ const _RulesCatalog = preload("res://src/llm_ai/llm_planning_rules_catalog.gd")
 static func _stable_unit_id(u: Unit) -> int:
 	if u == null:
 		return 0
-	if u.has_meta("unit_id"):
-		return int(u.get_meta("unit_id"))
-	return u.get_instance_id()
+	return int(u.get_meta("unit_id", 0))
 
 
 static func _merge_enemies_for_threat(visible: Array, last_known: Array) -> Array:

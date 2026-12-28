@@ -19,10 +19,10 @@ static func has_pending() -> bool:
 
 
 static func capture_from_battle(units: UnitsContainer) -> void:
-	if units == null:
+	if units == null or units.match_session == null:
 		_pending = {}
 		return
-	var gs: Dictionary = units.match_session.state() if units.match_session else units._build_game_state_from_scene()
+	var gs: Dictionary = units.match_session.state()
 	_pending = {
 		"match_had_llm_validated_plan": units.match_had_llm_validated_plan,
 		"scenario_id": Scenarios.selected_scenario_id,

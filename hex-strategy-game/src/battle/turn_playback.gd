@@ -10,6 +10,10 @@ signal phase_finished(index: int, phase: Dictionary)
 
 const Summary := preload("res://src/battle/turn_summary.gd")
 
+const HEAL := preload("res://src/unit/art/effects/heal_effect.tscn")
+const FLAME := preload("res://src/unit/art/effects/tile_flame.tscn")
+const IMPACT := preload("res://src/unit/art/effects/target_damage_effect.tscn")
+
 const SPEEDS := [1.0, 2.0, 4.0, 0.5]
 
 var _board: UnitsContainer
@@ -20,6 +24,7 @@ var _skipped := false
 var _aborted := false
 var _view: Dictionary
 var _feedback: Node2D
+var _effects: Array[Node2D] = []
 var _feedback_tween: Tween
 
 
@@ -57,6 +62,9 @@ func _update_rate() -> void:
 		unit.set_animation_rate(_rate)
 	if _feedback_tween and _feedback_tween.is_valid():
 		_feedback_tween.set_speed_scale(_rate)
+	for effect in _effects:
+		if is_instance_valid(effect):
+			effect.get_node("sprite").speed_scale = _rate
 	EventBus.playback_controls_changed.emit(SPEEDS[_speed_index], _board.replaying, _paused)
 
 
@@ -240,7 +248,21 @@ func _cell(point: Array) -> Vector2:
 	return Vector2(point[0], point[1])
 
 
+func _effect(scene: PackedScene, point: Vector2) -> void:
+	var effect := scene.instantiate() as Node2D
+	_board.add_child(effect)
+	effect.global_position = point
+	effect.get_node("sprite").speed_scale = _rate
+	_effects.append(effect)
+
+
 func _show_feedback(board: UnitsContainer, phase: Dictionary) -> Tween:
+	for action in phase.actions:
+		if action.action_key in ["attack_ray", "attack_hydralisk", "attack_spire"] and not action.cells.is_empty():
+			_effect(IMPACT, Navigation.cell_to_world(_cell(action.cells.back()), true))
+		elif action.action_key in ["attack_area_adjacent", "explode"]:
+			for cell in action.cells:
+				_effect(FLAME, Navigation.cell_to_world(_cell(cell), true))
 	if phase.totals.is_empty():
 		return null
 	_feedback = Node2D.new()
@@ -255,6 +277,7 @@ func _show_feedback(board: UnitsContainer, phase: Dictionary) -> Tween:
 		if total.damage:
 			_number("-%d" % total.damage, center + Vector2.LEFT * (10 if total.healing else 0), Color("ff857b"))
 		if total.healing:
+			_effect(HEAL, target.global_position)
 			_number("+%d" % total.healing, center + Vector2.RIGHT * (10 if total.damage else 0), Color("83f6aa"))
 	var tween := _feedback.create_tween().set_speed_scale(_rate)
 	tween.tween_property(_feedback, "position:y", -9.0, 0.55).set_trans(Tween.TRANS_SINE)
@@ -273,7 +296,7 @@ func _number(text: String, center: Vector2, color: Color) -> void:
 
 
 func _feedback_pending(units: Array) -> bool:
-	if _feedback_tween and _feedback_tween.is_running():
+	if _effects.any(is_instance_valid) or (_feedback_tween and _feedback_tween.is_running()):
 		return true
 	for unit in units:
 		if is_instance_valid(unit) and (unit.is_death_animation_pending() or unit.sprite.animation == &"hit"):
@@ -282,6 +305,11 @@ func _feedback_pending(units: Array) -> bool:
 
 
 func clear_feedback() -> void:
+	for effect in _effects:
+		if is_instance_valid(effect):
+			effect.hide()
+			effect.queue_free()
+	_effects.clear()
 	if _feedback_tween:
 		_feedback_tween.kill()
 		_feedback_tween = null

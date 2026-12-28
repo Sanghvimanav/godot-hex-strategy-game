@@ -5,6 +5,7 @@ const MARINE := "res://src/unit/definitions/marine.tres"
 
 static func run_all(tests: Node) -> bool:
 	var ok := await _resync(tests)
+	ok = await _visible_effects(tests) and ok
 	ok = await _recover(tests) and ok
 	ok = await _skip_movement(tests) and ok
 	ok = await _mutual_kill(tests, 0) and ok
@@ -112,6 +113,8 @@ static func _unseen_hit_and_heal(tests: Node) -> bool:
 	var cues := []
 	var indicators := []
 	var observe := func():
+		if board.find_child("target_damage_effect*", true, false) != null:
+			cues.append("source-specific impact")
 		for label in board.find_children("*", "Label", true, false):
 			if label.is_visible_in_tree() and label.text in ["-1", "+1"] and not indicators.has(label.text):
 				indicators.append(label.text)
@@ -156,6 +159,11 @@ static func _overkill(tests: Node) -> bool:
 	_order(actors[0], "attack_ray", Vector2(0, 1))
 	_order(actors[1], "explode", actors[1].cell)
 	_order(actors[2], "explode", actors[2].cell)
+	var flames := []
+	var count_flames := func(node: Node):
+		if node is AnimatedSprite2D and node.sprite_frames == preload("res://src/unit/art/mage/tile_flame_spriteframes.tres"):
+			flames.append(node)
+	tests.get_tree().node_added.connect(count_flames)
 	var summaries := []
 	var collect := func(lines, _title): summaries.append("\n".join(lines))
 	EventBus.show_replay_summary.connect(collect)
@@ -164,12 +172,14 @@ static func _overkill(tests: Node) -> bool:
 	EventBus.show_replay_summary.disconnect(collect)
 	var summary: String = summaries.back()
 	await tests.get_tree().process_frame
-	var ok := summary.count("Scout #1 took 2 damage from Baneling") == 2 \
+	tests.get_tree().node_added.disconnect(count_flames)
+	# Each explosion covers its center and six neighbors, once per action.
+	var ok := flames.size() == 14 and summary.count("Scout #1 took 2 damage from Baneling") == 2 \
 		and "2 HP → 0 (4 damage)" in summary and summary.count("eliminated") == 3 \
 		and "miss" in summary and "triggered" not in summary and "killed" not in summary
 	board.free()
 	if not ok:
-		tests._fail("Show both hits, a miss and separate eliminations: %s" % summary)
+		tests._fail("Expected 14 flames, both hits, a miss and separate eliminations. Saw %d flames, %s" % [flames.size(), summary])
 	else:
 		tests._pass("Overkill shows both contributions without assigning a killing blow")
 	return ok
@@ -336,4 +346,50 @@ static func _resync(tests: Node) -> bool:
 		tests._pass("Abort releases playback for resync without applying the obsolete final position")
 	else:
 		tests._fail("Overlapping or aborted playback affected the replacement board")
+	return ok
+
+
+static func _visible_effects(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [
+			{"def_path": MARINE, "cell": [1, 0], "health": 2, "max_health": 4},
+			{"def_path": "res://src/unit/definitions/medic.tres", "cell": [1, -1], "energy": 4},
+			{"def_path": "res://src/unit/definitions/scout.tres", "cell": [0, 0]}]},
+		{"name": "red", "units": [
+			{"def_path": "res://src/unit/definitions/hydralisk.tres", "cell": [2, 0], "health": 4, "max_health": 4}]},
+	]})
+	var actors := board.get_all_units()
+	_order(actors[0], "attack_short", Vector2(2, 0))
+	_order(actors[1], "heal_adjacent", Vector2(1, 0))
+	_order(actors[2], "attack_ray", Vector2(2, 0), [Vector2(1, 0)])
+	_order(actors[3], "attack_hydralisk", Vector2(1, 0))
+	var effects := []
+	var observe := func(node: Node):
+		if node.scene_file_path.ends_with("target_damage_effect.tscn") or node.scene_file_path.ends_with("heal_effect.tscn"):
+			effects.append(node.scene_file_path.get_file())
+	tests.get_tree().node_added.connect(observe)
+	var checkpoints := []
+	board.playback.phase_finished.connect(func(_i, phase):
+		if phase.name in ["ability", "end of turn"]:
+			var marine: Unit = board.get_node("blue").get_child(0)
+			checkpoints.append([phase.name, marine.get_effects_display_text(), marine.get_disabled_action_types().size()])
+	)
+	EventBus.execute_turn_requested.emit()
+	await board.turn_presented
+	await tests.get_tree().process_frame
+	var live := effects.duplicate()
+	effects.clear()
+	EventBus.replay_turn_requested.emit(1)
+	await EventBus.replay_finished
+	tests.get_tree().node_added.disconnect(observe)
+	var expected := [["ability", "Stun (1)", 0], ["end of turn", "Stun (1)", Actions.ACTION_ORDER.size()]]
+	var ok := live.count("target_damage_effect.tscn") == 2 and live.count("heal_effect.tscn") == 1 \
+		and effects == live and checkpoints == expected + expected and actors[1].energy == 3
+	board.free()
+	if not ok:
+		tests._fail("Visible impacts, healing and stun must agree in live and replay: %s %s %s" % [live, effects, checkpoints])
+	else:
+		tests._pass("Scout and Hydralisk impacts, Medic healing and next-turn stun agree in live and replay")
 	return ok

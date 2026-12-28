@@ -92,8 +92,7 @@ func _measure() -> bool:
 		Scenarios.offline_preview = true
 		var battle = preload("res://src/battle/battle.tscn").instantiate()
 		add_child(battle)
-		var world: Dictionary = battle.units._build_game_state_from_scene()
-		world.hex_radius = battle.hex_map.hex_radius
+		var world: Dictionary = battle.units.match_session.state()
 		battle.free()
 		inputs.append([world, seat])
 		var arena := ArenaPlaytestScenario.build(1701, seat)

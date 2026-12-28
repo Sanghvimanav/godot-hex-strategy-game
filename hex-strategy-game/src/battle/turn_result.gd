@@ -14,8 +14,6 @@ var phases: Array[Dictionary] = []
 var final_state: Dictionary
 var capture: Dictionary
 var outcome: Dictionary
-# Transitional local animation input. Excluded from serialization and history.
-var legacy_recording: Dictionary
 
 
 func begin_phase(name: String) -> Dictionary:

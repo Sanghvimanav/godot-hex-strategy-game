@@ -86,34 +86,6 @@ func _init_def() -> void:
 	sprite.scale = def.sprite_scale
 	sprite.position += def.sprite_offset
 	sprite.play()
-	
-	for component in def.type_components:
-		var comp = component.instantiate() as UnitTypeComponent
-		add_child(comp)
-		comp.unit = self
-
-func attack(ac: ActionInstance, play_animation: bool = true) -> void:
-	var is_passive := ac.definition and ac.definition.action_key in def.passive_action_keys
-	if not is_passive and max_energy > 0 and energy > 0:
-		energy -= 1
-		if energy_bar:
-			energy_bar.update_value(energy)
-	attack_beginning.emit(ac)
-	if play_animation:
-		sprite.play('attack')
-		if ac.end_point.x < cell.x:
-			sprite.flip_h = true
-		elif ac.end_point.x > cell.x:
-			sprite.flip_h = false
-		await sprite.animation_finished
-	attack_complete.emit()
-	if play_animation:
-		sprite.play('idle')
-
-## Plays ability animation (e.g. heal) without consuming energy. Used for support actions.
-func play_ability_animation(ac: ActionInstance, play_animation: bool = true) -> void:
-	if begin_ability_animation(ac, play_animation):
-		await attack_complete
 
 
 func begin_ability_animation(ac: ActionInstance, play_animation := true) -> bool:
@@ -192,13 +164,6 @@ func get_disabled_action_types() -> Array:
 			return Actions.ACTION_ORDER.duplicate()
 	return []
 
-## Adds an effect. Newly applied effects skip the current end-of-turn decrement once.
-func add_effect(effect: UnitEffect, mark_as_new: bool = true) -> void:
-	if effect != null and effect.duration > 0:
-		if mark_as_new:
-			effect.pending_first_tick = true
-		active_effects.append(effect)
-
 ## Returns a short string for UI: e.g. "Stun (1), HealOverTime (2)" or "None".
 func get_effects_display_text() -> String:
 	if active_effects.is_empty():
@@ -215,28 +180,6 @@ func get_effects_display_text() -> String:
 			_: name_str = "Effect"
 		parts.append("%s (%d)" % [name_str, e.duration])
 	return ", ".join(parts)
-
-## Call at end of turn: decrement duration, remove expired, apply HealOverTime etc.
-## Newly applied effects skip this first tick so they are active next turn.
-func tick_effects() -> void:
-	var to_remove: Array = []
-	for e in active_effects:
-		if not e is UnitEffect:
-			continue
-		if e.pending_first_tick:
-			e.pending_first_tick = false
-			continue
-		if e.kind == UnitEffect.Kind.HealOverTime:
-			var heal_per_turn: int = int(e.params.get("heal_per_turn", 0))
-			if heal_per_turn > 0:
-				health = mini(health + heal_per_turn, max_health)
-				if health_bar:
-					health_bar.update_value(health)
-		e.duration -= 1
-		if e.duration <= 0:
-			to_remove.append(e)
-	for e in to_remove:
-		active_effects.erase(e)
 
 ## Bonus move range from effects (e.g. MovementBuff). Summed for stacking.
 func get_move_range_bonus() -> int:
@@ -294,7 +237,7 @@ func _on_death_finished() -> void:
 	death_animation_complete.emit()
 	# Don't queue_free: enables replay/undo to restore state
 
-## Restore unit for replay/undo. Sets position, health, energy, effects, and visibility.
+## Restore a displayed unit from a checkpoint. Sets position, health, energy, effects, and visibility.
 func restore_state(target_cell: Vector2, health_val: int, energy_val: int = -1, effects_data: Array = []) -> void:
 	global_position = Navigation.cell_to_world(target_cell, true)
 	health = health_val
