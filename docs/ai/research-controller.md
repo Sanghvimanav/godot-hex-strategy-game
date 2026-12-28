@@ -48,7 +48,7 @@ Valid commands return JSON. Rejected transitions and invalid plans exit nonzero.
 
 ## Persistence and extensions
 
-`queue.json` contains the versioned checksummed event history. Each command
+`queue.json` contains the versioned checksummed event history. Each write
 holds an exclusive advisory lock on `queue.lock`, then publishes changes via a
 synced temporary file and atomic replacement. Keep the lock file, which marks
 initialization. On corruption or a missing journal restore a known good backup
@@ -66,6 +66,38 @@ reason, **details)` or `state.record_recovery(...)`. Avoid nested controller
 calls and direct edits. Changes commit only on normal exit. Recovery must
 reconcile outstanding games before requesting a retry. The controller checks
 mode, plan permission and attempt identity before advancing the attempt.
+
+## Optional weekly usage readings
+
+Only use this on a queue subject to weekly metering. The first reading enables
+the check for that queue. Record a nonnegative integer cumulative usage in
+consistent units and the next reset instant with an explicit UTC offset. Use
+the same trusted private root for every worker. No provider is contacted.
+
+```sh
+python3 "$tool" --root "$root" meter 80 --reset-at "$reset" --reason "Checked provider"
+python3 "$tool" --root "$root" meter 81 --reset-at "$reset" --reconcile --reason "Verified correction"
+```
+
+The first reset must fall within seven days. Later resets follow fixed
+seven-day UTC windows from that instant. At a boundary, a fresh reading is
+required and usage may decrease. A changed reset within a window, an
+unexpected next reset or a decrease within the same window blocks checks,
+reservations and worker polls. Inspect the returned JSON blocker even after
+a successful write. All readings remain in the journal. A consistent reading
+alone leaves a discrepancy open. Use `--reconcile` only after verification
+and provide a reading consistent with the last accepted readings. Weekly
+resets never clear resource charges or reservations.
+
+Only with an explicit owner decision, record one exception using
+`approve-meter ATTEMPT_ID --expires-at TIMESTAMP --reason REFERENCE`.
+The private operator records that decision locally. The controller does
+not authenticate the owner. The exception covers only the named queued,
+unreserved attempt and the current discrepancy. It ends at the specified
+instant (at latest the trusted reset), on settlement, on a new reading or
+when replaced. Admission records observed expiry so rolling the clock back
+after that check cannot revive it. Read-only views never write expiry.
+Power, controller mode, spending and all other limits still apply.
 
 ## Supervised local Arena (#133)
 
