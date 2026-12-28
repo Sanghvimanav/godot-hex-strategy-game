@@ -27,6 +27,7 @@ var initial_stats := {}
 var max_health: int = 2
 var health: int = 2: set = _set_health
 var flash_tween: Tween
+var move_tween: Tween
 var _death_timeout: SceneTreeTimer
 var max_energy: int = 0
 var energy: int = 0
@@ -109,23 +110,44 @@ func attack(ac: ActionInstance, play_animation: bool = true) -> void:
 
 ## Plays ability animation (e.g. heal) without consuming energy. Used for support actions.
 func play_ability_animation(ac: ActionInstance, play_animation: bool = true) -> void:
+	if begin_ability_animation(ac, play_animation):
+		await attack_complete
+
+
+func begin_ability_animation(ac: ActionInstance, play_animation := true) -> bool:
 	attack_beginning.emit(ac)
-	if play_animation and sprite.sprite_frames != null and sprite.sprite_frames.has_animation("attack"):
-		sprite.play('attack')
-		if ac.end_point.x < cell.x:
-			sprite.flip_h = true
-		elif ac.end_point.x > cell.x:
-			sprite.flip_h = false
-		await sprite.animation_finished
+	if not play_animation or not sprite.sprite_frames or not sprite.sprite_frames.has_animation("attack"):
+		attack_complete.emit()
+		return false
+	sprite.play("attack")
+	if ac.end_point.x != cell.x:
+		sprite.flip_h = ac.end_point.x < cell.x
+	sprite.animation_finished.connect(_on_ability_finished, CONNECT_ONE_SHOT)
+	return true
+
+
+func _on_ability_finished() -> void:
 	attack_complete.emit()
-	if play_animation:
-		sprite.play('idle')
+	sprite.play("idle")
+
+
+func animation_pending() -> bool:
+	return move_tween != null or sprite.animation_finished.is_connected(_on_ability_finished)
+
+
+func animation_interrupted() -> bool:
+	if move_tween:
+		return not move_tween.is_running()
+	if sprite.animation_finished.is_connected(_on_ability_finished):
+		return sprite.animation != &"attack" or not sprite.is_playing()
+	return false
+
 
 func move_along_path(path: Array) -> void:
 	if path.is_empty():
 		movement_complete.emit()
 		return
-	var move_tween = create_tween()
+	move_tween = create_tween()
 	move_tween.set_ease(Tween.EASE_OUT)
 	move_tween.set_trans(Tween.TRANS_CUBIC)
 	for pcell in path:
@@ -139,7 +161,11 @@ func move_along_path(path: Array) -> void:
 			sprite.flip_h = true
 		elif pcell.x > cell.x:
 			sprite.flip_h = false
-	await move_tween.finished
+	move_tween.finished.connect(_on_move_finished, CONNECT_ONE_SHOT)
+
+
+func _on_move_finished() -> void:
+	move_tween = null
 	movement_complete.emit()
 
 func get_attack_paths() -> Array:
@@ -225,7 +251,8 @@ func _set_health(value: int) -> void:
 		flash_tween.set_ease(Tween.EASE_OUT)
 		flash_tween.tween_property(sprite, 'modulate', Color.WHITE, 0.35)
 		# Don't await - lets all hit animations play in parallel (damage applied in one batch)
-		sprite.animation_finished.connect(func(): sprite.play('idle'), CONNECT_ONE_SHOT)
+		if not sprite.animation_finished.is_connected(_on_hit_finished):
+			sprite.animation_finished.connect(_on_hit_finished, CONNECT_ONE_SHOT)
 	health = value
 	if health_bar:
 		health_bar.update_value(health)
@@ -268,5 +295,23 @@ func restore_state(target_cell: Vector2, health_val: int, energy_val: int = -1, 
 		if d is Dictionary:
 			active_effects.append(UnitEffect.from_dict(d))
 	visible = true
-	sprite.play("idle")
+	cancel_animation()
+
+
+func cancel_animation() -> void:
+	_cancel_pending_death()
+	if sprite.animation_finished.is_connected(_on_hit_finished):
+		sprite.animation_finished.disconnect(_on_hit_finished)
+	if flash_tween and flash_tween.is_valid():
+		flash_tween.kill()
 	sprite.modulate = Color.WHITE
+	sprite.play("idle")
+	if move_tween and move_tween.is_valid():
+		move_tween.kill()
+	move_tween = null
+	if sprite.animation_finished.is_connected(_on_ability_finished):
+		sprite.animation_finished.disconnect(_on_ability_finished)
+
+
+func _on_hit_finished() -> void:
+	sprite.play("idle")

@@ -3,14 +3,18 @@ extends RefCounted
 ## Presentation only. Input is an observer's prepared view, never submitted
 ## orders, the match or unfiltered combat records.
 
+signal finished
 signal phase_started(index: int, phase: Dictionary)
 signal phase_finished(index: int, phase: Dictionary)
 
 
 const Summary := preload("res://src/battle/turn_summary.gd")
 
+var _skipped := false
+var _aborted := false
 var _view: Dictionary
 var _feedback: Node2D
+var _feedback_tween: Tween
 
 
 func _init() -> void:
@@ -26,79 +30,158 @@ func _show_outcome(index: int, _phase: Dictionary) -> void:
 	Summary.show(_view, index)
 
 
-func play(board: UnitsContainer, view: Dictionary) -> void:
+func is_playing() -> bool:
+	return not _view.is_empty()
+
+
+func skip() -> void:
+	_skipped = true
+
+
+## Stop before applying a replacement snapshot. Await finished before
+## replacing the board, or replay_finished when returning a parked draft.
+func abort() -> void:
+	_aborted = true
+	skip()
+
+
+func play(board: UnitsContainer, view: Dictionary) -> bool:
+	if is_playing():
+		return false
 	_view = view
+	_skipped = false
+	_aborted = false
+	EventBus.skip_playback_requested.connect(skip)
+	EventBus.playback_changed.emit(true)
 	EventBus.show_replay_summary.emit([], "Turn %d actions" % view.resolved_turn)
 	board.apply_display_state(view.starting_state)
 	await board.get_tree().process_frame
+	if not is_instance_valid(board) or not board.is_inside_tree():
+		abort()
 	for index in view.phases.size():
+		if _skipped:
+			break
 		var phase: Dictionary = view.phases[index]
 		if not Summary.observable(phase):
 			continue
 		phase_started.emit(index, phase)
-		await _animate(board, phase)
-		# All participants have acted. Present the combined HP changes together
-		# before refreshing fog or removing any dead actors.
-		for id in phase.unit_changes:
-			var change: Dictionary = phase.unit_changes[id]
-			if change.created or change.disappeared:
-				continue
-			var target := board._find_unit_by_stable_id(id)
-			if target and target.health != change.after.health:
-				target.health = change.after.health
-		var feedback := _show_feedback(board, phase)
-		var units := board.get_all_units()
-		await board._wait_for_death_animations(units)
-		while units.any(func(unit): return is_instance_valid(unit) and unit.sprite.animation == &"hit" and unit.sprite.is_playing()):
-			await board.get_tree().process_frame
-		if feedback and feedback.is_running():
-			await feedback.finished
+		var opening := TurnResult.rebuild_state(view.starting_state, view.phases, index)
+		if not _matches_checkpoint(board, opening):
+			push_warning("Playback display diverged. Restoring phase opening.")
+			board.apply_display_state(opening)
+		var completed := await _play_phase(board, phase)
 		clear_feedback()
+		if _skipped:
+			break
+		if not completed:
+			push_warning("Playback animation interrupted. Restoring phase outcome.")
+			for unit in board.get_all_units():
+				unit.cancel_animation()
 		board.apply_display_state(TurnResult.rebuild_state(view.starting_state, view.phases, index + 1))
 		phase_finished.emit(index, phase)
-	if not view.phases.any(Summary.observable):
-		Summary.show(view, -1)
-	board.apply_display_state(view.final_state)
+	if _skipped and is_instance_valid(board):
+		for unit in board.get_all_units():
+			unit.cancel_animation()
+	var accepted := not _aborted
+	if accepted:
+		if _skipped or not view.phases.any(Summary.observable):
+			Summary.show(view, view.phases.size() - 1)
+		board.apply_display_state(view.final_state)
+	EventBus.skip_playback_requested.disconnect(skip)
+	EventBus.playback_changed.emit(false)
 	_view = {}
+	finished.emit()
+	return accepted
 
 
-func _animate(board: UnitsContainer, phase: Dictionary) -> void:
+func _matches_checkpoint(board: UnitsContainer, state: Dictionary) -> bool:
+	for group in state.groups:
+		for spec in group.units:
+			var unit := board._find_unit_by_stable_id(spec.unit_id)
+			if not unit or unit.cell != _cell(spec.cell) or unit.health != spec.health or unit.energy != spec.energy:
+				return false
+	return true
+
+
+func _play_phase(board: UnitsContainer, phase: Dictionary) -> bool:
 	var tracks := {}
+	var actors := {}
 	for action in phase.actions:
-		if not tracks.has(action.actor_id):
-			tracks[action.actor_id] = []
-		tracks[action.actor_id].append(action)
-	var pending := tracks.duplicate()
-	for id in tracks:
-		_play_actor(board, id, tracks[id], phase.transitions, pending)
-	while not pending.is_empty():
+		var id: int = action.actor_id
+		if not tracks.has(id):
+			tracks[id] = []
+			actors[id] = board._find_unit_by_stable_id(id)
+			if not actors[id]:
+				for transition in phase.transitions:
+					if transition.unit_id == id and transition.event == "appear":
+						actors[id] = board.add_display_unit(transition.group, transition.unit)
+						break
+		tracks[id].append(action)
+
+	# Advance each actor independently. No suspended actor coroutine survives
+	# a removed node, a stopped sprite or a cancelled tween.
+	var elapsed := 0.0
+	while not tracks.is_empty():
+		if _skipped or elapsed > 10.0:
+			return false
+		for id in tracks.keys():
+			if not is_instance_valid(actors[id]):
+				return false
+			var actor: Unit = actors[id]
+			if not actor.is_inside_tree() or actor.animation_interrupted():
+				return false
+			if actor.animation_pending():
+				continue
+			if tracks[id].is_empty():
+				tracks.erase(id)
+			else:
+				_start_action(actor, tracks[id].pop_front())
+		if not tracks.is_empty():
+			await board.get_tree().process_frame
+			if not is_instance_valid(board) or not board.is_inside_tree():
+				abort()
+				return false
+			elapsed += board.get_process_delta_time()
+
+	# Apply the combined HP change only after every participant has acted.
+	for id in phase.unit_changes:
+		var change: Dictionary = phase.unit_changes[id]
+		if change.created or change.disappeared:
+			continue
+		var target := board._find_unit_by_stable_id(id)
+		if not target:
+			return false
+		if target.health != change.after.health:
+			target.health = change.after.health
+	_feedback_tween = _show_feedback(board, phase)
+	var units := board.get_all_units()
+	elapsed = 0.0
+	while _feedback_pending(units):
+		if _skipped or elapsed > 3.0:
+			return false
 		await board.get_tree().process_frame
+		if not is_instance_valid(board) or not board.is_inside_tree():
+			abort()
+			return false
+		elapsed += board.get_process_delta_time()
+	return true
 
 
-func _play_actor(board: UnitsContainer, id: int, actions: Array, transitions: Array, pending: Dictionary) -> void:
-	var actor := board._find_unit_by_stable_id(id)
-	if actor == null:
-		for transition in transitions:
-			if transition.unit_id == id and transition.event == "appear":
-				actor = board.add_display_unit(transition.group, transition.unit)
-				break
-	if actor:
-		for action in actions:
-			actor.global_position = Navigation.cell_to_world(_cell(action.origin), true)
-			if action.has("path"):
-				var path := []
-				for point in action.path.slice(1):
-					path.append(_cell(point))
-				await actor.move_along_path(path)
-			elif action.action_key not in ["reload", "recharge", "rest_no_energy"]:
-				var definition := ActionDefinition.new()
-				definition.action_key = action.action_key
-				var cue := ActionInstance.new(definition, actor)
-				for point in action.cells:
-					cue.path.append(_cell(point))
-				cue.end_point = cue.path.back() if not cue.path.is_empty() else _cell(action.origin)
-				await actor.play_ability_animation(cue)
-	pending.erase(id)
+func _start_action(actor: Unit, action: Dictionary) -> void:
+	actor.global_position = Navigation.cell_to_world(_cell(action.origin), true)
+	if action.has("path"):
+		var path := []
+		for point in action.path.slice(1):
+			path.append(_cell(point))
+		actor.move_along_path(path)
+	elif action.action_key not in ["reload", "recharge", "rest_no_energy"]:
+		var definition := ActionDefinition.new()
+		definition.action_key = action.action_key
+		var cue := ActionInstance.new(definition, actor)
+		for point in action.cells:
+			cue.path.append(_cell(point))
+		cue.end_point = cue.path.back() if not cue.path.is_empty() else _cell(action.origin)
+		actor.begin_ability_animation(cue)
 
 
 func _cell(point: Array) -> Vector2:
@@ -137,7 +220,19 @@ func _number(text: String, center: Vector2, color: Color) -> void:
 	label.position = center - label.get_minimum_size() / 2
 
 
+func _feedback_pending(units: Array) -> bool:
+	if _feedback_tween and _feedback_tween.is_running():
+		return true
+	for unit in units:
+		if is_instance_valid(unit) and (unit.is_death_animation_pending() or unit.sprite.animation == &"hit"):
+			return true
+	return false
+
+
 func clear_feedback() -> void:
+	if _feedback_tween:
+		_feedback_tween.kill()
+		_feedback_tween = null
 	if is_instance_valid(_feedback):
 		_feedback.hide()
 		_feedback.queue_free()

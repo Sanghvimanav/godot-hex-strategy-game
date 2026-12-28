@@ -34,3 +34,6 @@ signal tile_resource_deplete_requested(q: int, r: int, amount: int, reason: Stri
 signal tile_resource_changed(q: int, r: int, resource_type: String, amount: int, max_amount: int, reason: String)
 signal tile_resource_depleted(q: int, r: int, resource_type: String, reason: String)
 @warning_ignore_restore("unused_signal")
+
+signal playback_changed(active: bool)
+signal skip_playback_requested

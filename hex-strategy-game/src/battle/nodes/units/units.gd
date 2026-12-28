@@ -106,7 +106,7 @@ func _on_action_key_selected(action_key: String) -> void:
 
 func can_execute_turn() -> bool:
 	return (
-		battle_phase == BattlePhase.Phase.PLANNING and not _llm_batch_running
+		battle_phase == BattlePhase.Phase.PLANNING and not _llm_batch_running and not playback.is_playing()
 		and (match_session == null or not match_session.closed)
 		and (offline_match == null or offline_match.outcome.is_empty())
 		and _all_units_have_planned_action()
@@ -330,6 +330,7 @@ func apply_display_state(state: Dictionary) -> void:
 				child.global_position = Navigation.cell_to_world(Vector2(cell.x, cell.y), true)
 				if child.health != health:
 					child.health = health
+					child.cancel_animation()
 				child.visible = true
 				child.energy = energy
 				if child.energy_bar and child.max_energy > 0:
@@ -1815,7 +1816,7 @@ func store_replay_view(view: Dictionary) -> void:
 
 
 func can_replay_turn() -> bool:
-	return not replaying and not _llm_batch_running and not _drill_llm_running \
+	return not replaying and not playback.is_playing() and not _llm_batch_running and not _drill_llm_running \
 		and (battle_phase == BattlePhase.Phase.PLANNING or replay_terminal)
 
 

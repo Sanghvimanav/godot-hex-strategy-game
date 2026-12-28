@@ -4,7 +4,10 @@ const MARINE := "res://src/unit/definitions/marine.tres"
 
 
 static func run_all(tests: Node) -> bool:
-	var ok := await _mutual_kill(tests, 0)
+	var ok := await _resync(tests)
+	ok = await _recover(tests) and ok
+	ok = await _skip_movement(tests) and ok
+	ok = await _mutual_kill(tests, 0) and ok
 	ok = await _mutual_kill(tests, 1) and ok
 	ok = await _contact(tests) and ok
 	ok = await _overkill(tests) and ok
@@ -227,3 +230,110 @@ static func _lost_contact(tests: Node) -> bool:
 		return false
 	tests._pass("Losing sight conceals a later explosion and death")
 	return true
+
+
+static func _skip_movement(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	var panel := preload("res://src/battle/replay_summary_panel.tscn").instantiate()
+	tests.add_child(panel)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [{"def_path": MARINE, "cell": [0, 0]}]},
+		{"name": "red", "units": [{"def_path": MARINE, "cell": [4, 0]}]},
+	]})
+	var actors := board.get_all_units()
+	var actor := actors[0]
+	actor.move_speed_per_cell = 0.4
+	var completed := []
+	actor.movement_complete.connect(func(): completed.append(true))
+	_order(actor, "move_short", Vector2(1, 0), [Vector2.ZERO])
+	_order(actors[1], "reload", actors[1].cell)
+	EventBus.execute_turn_requested.emit()
+	await tests.get_tree().create_timer(0.1).timeout
+	var skip := panel.find_child("skip", true, false) as Button
+	var available := skip != null and skip.is_visible_in_tree()
+	if available:
+		skip.pressed.emit()
+	if board.turn_number == 1:
+		await board.turn_presented
+	await tests.get_tree().create_timer(0.5).timeout
+	var ok: bool = available and completed.is_empty() and not skip.visible and actor.cell == Vector2(1, 0) \
+		and board.turn_number == 2 and board.match_session.history().size() == 1 \
+		and panel.lines_container.get_child_count() > 0 and "▶" not in panel.header.text
+	board.free()
+	panel.free()
+	if ok:
+		tests._pass("Skip stops movement and completes the summary and turn once")
+	else:
+		tests._fail("Skip missing or movement survived exit")
+	return ok
+
+
+static func _recover(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [{"def_path": MARINE, "cell": [0, 0]}]},
+		{"name": "red", "units": [{"def_path": MARINE, "cell": [1, 0]}]},
+	]})
+	var pair := board.get_all_units()
+	for i in 2:
+		_order(pair[i], "attack_short", pair[1 - i].cell)
+	var completions := []
+	pair[0].attack_complete.connect(func(): completions.append(true))
+	board.playback.phase_started.connect(func(_index, phase):
+		if phase.name == "ability":
+			pair[1].free())
+	EventBus.execute_turn_requested.emit()
+	await pair[0].attack_beginning
+	await tests.get_tree().process_frame
+	pair[0].sprite.stop()
+	await tests.get_tree().create_timer(0.15).timeout
+	var resumed := board.turn_number == 2
+	if not resumed:
+		pair[0].sprite.play("attack")
+		await board.turn_presented
+	await tests.get_tree().process_frame
+	var restored := board.get_all_units()
+	pair[0].sprite.animation_finished.emit()
+	var ok := resumed and completions.is_empty() and restored.size() == 2 and restored[0].health == 3 \
+		and restored[1].health == 3 and board.match_session.history().size() == 1
+	board.free()
+	if ok:
+		tests._pass("Missing actor and interrupted attack recover from recorded checkpoints")
+	else:
+		tests._fail("Playback must recover without waiting for a stopped attack")
+	return ok
+
+
+static func _resync(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [{"def_path": MARINE, "cell": [0, 0]}]},
+		{"name": "red", "units": [{"def_path": MARINE, "cell": [1, 0]}]},
+	]})
+	var result := board.match_session.submit({"blue": [
+		{"unit_id": 1, "action_key": "attack_short", "path": [], "end_point": [1, 0]}]})
+	var view := PlayerTurnView.prepare(result, "blue")
+	var actor := board.get_all_units()[0]
+	var late := []
+	actor.death_animation_complete.connect(func(): late.append(true))
+	board.playback.play(board, view)
+	var overlap := await board.playback.play(board, view)
+	await actor.attack_beginning
+	await tests.get_tree().process_frame
+	actor.health = 0
+	board.playback.abort()
+	await board.playback.finished
+	var prior_hp := board.get_all_units()[1].health
+	board.apply_display_state(view.starting_state)
+	await tests.get_tree().create_timer(2.1).timeout
+	var ok := not overlap and prior_hp == 4 and late.is_empty() and actor.visible and actor.health == 4 \
+		and actor.sprite.animation == &"idle" and board.get_all_units()[1].health == 4
+	board.free()
+	if ok:
+		tests._pass("Abort releases playback for resync without applying the obsolete final position")
+	else:
+		tests._fail("Overlapping or aborted playback affected the replacement board")
+	return ok

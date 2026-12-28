@@ -7,6 +7,8 @@ extends PanelContainer
 
 
 func _ready() -> void:
+	EventBus.playback_changed.connect($margin/vbox/skip.set_visible)
+	$margin/vbox/skip.pressed.connect(EventBus.skip_playback_requested.emit)
 	EventBus.show_replay_summary.connect(_on_show_replay_summary)
 	EventBus.replay_history_changed.connect(func(turns: Array, _selected: int):
 		if turns.is_empty():

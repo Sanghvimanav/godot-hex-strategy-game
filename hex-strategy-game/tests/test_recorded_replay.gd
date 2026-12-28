@@ -4,7 +4,8 @@ const MARINE := "res://src/unit/definitions/marine.tres"
 
 
 static func run_all(tests: Node) -> bool:
-	var ok := await _partial_draft(tests)
+	var ok := await _skip_feedback(tests)
+	ok = await _partial_draft(tests) and ok
 	ok = await _terminal(tests) and ok
 	return await _history(tests) and ok
 
@@ -122,3 +123,55 @@ static func _order(unit: Unit, key: String, target: Vector2) -> void:
 	definition.action_key = key
 	unit.planned_action = ActionInstance.new(definition, unit)
 	unit.planned_action.end_point = target
+
+
+static func _skip_feedback(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [{"def_path": MARINE, "cell": [0, 0]}]},
+		{"name": "red", "units": [{"def_path": MARINE, "cell": [1, 0], "health": 1}]},
+	]})
+	var pair := board.get_all_units()
+	for i in 2:
+		_order(pair[i], "attack_short", pair[1 - i].cell)
+	var deaths := []
+	pair[1].death_animation_complete.connect(func(): deaths.append(true))
+	EventBus.execute_turn_requested.emit()
+	await _skip_on_death(tests, pair[1])
+	if board.playback.is_playing():
+		await board.turn_presented
+	await tests.get_tree().process_frame
+	var survivor := pair[0]
+	_order(survivor, "reload", survivor.cell)
+	var draft := survivor.planned_action
+	var history := board.match_session.history()
+	var saved := board.replay_turn_history.duplicate(true)
+	EventBus.replay_turn_requested.emit(1)
+	var replay := board.get_all_units()
+	if replay.size() == 2:
+		replay[1].death_animation_complete.connect(func(): deaths.append(true))
+		await _skip_on_death(tests, replay[1])
+	if board.replaying:
+		await EventBus.replay_finished
+	await tests.get_tree().create_timer(2.1).timeout
+	var ok := replay.size() == 2 and deaths.is_empty() and survivor.visible and survivor.health > 0 \
+		and survivor.planned_action == draft and board.get_all_units() == [survivor] \
+		and survivor.sprite.animation == &"idle" and survivor.sprite.modulate == Color.WHITE \
+		and board.match_session.history() == history and saved == board.replay_turn_history
+	board.free()
+	if ok:
+		tests._pass("Skipping during damage and death preserves the survivor and draft past the timeout")
+	else:
+		tests._fail("Damage or death outlived skip, or replay disturbed the draft")
+	return ok
+
+
+static func _skip_on_death(tests: Node, target: Unit) -> void:
+	for frame in 500:
+		if not is_instance_valid(target):
+			return
+		if target.is_death_animation_pending():
+			EventBus.skip_playback_requested.emit()
+			return
+		await tests.get_tree().process_frame
