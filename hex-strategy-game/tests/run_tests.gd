@@ -167,7 +167,7 @@ func _ready() -> void:
 		_fail_count += 1
 	else:
 		_pass_count += 1
-	if not TestServerTurnExecutor.run_all(self):
+	if not await TestServerTurnExecutor.run_all(self):
 		_fail_count += 1
 	else:
 		_pass_count += 1
