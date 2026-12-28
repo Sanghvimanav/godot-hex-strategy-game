@@ -166,8 +166,10 @@ def run(command, work, poll, deadline, launch=None):
         finally:
             process.stdin.close()
     remaining(deadline)
-    if process.returncode or "SCRIPT ERROR" in log.read_text():
-        raise ValueError("Godot execution failed")
+    if "SCRIPT ERROR" in log.read_text():
+        raise ValueError("Godot execution failed: SCRIPT ERROR")
+    if process.returncode:
+        raise ValueError(f"Godot execution failed: exit {process.returncode}")
 
 
 def store(controller, exp, attempt, data, kind):

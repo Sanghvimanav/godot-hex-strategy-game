@@ -79,7 +79,10 @@ def test(integration):
 def main(args):
     if sys.version_info[:2] != (3, 11):
         raise ValueError("Set PYTHON to a Python 3.11 interpreter")
-    if args == ["doctor"]:
+    if args[:1] == ["supervised"]:
+        import supervised
+        sys.exit(supervised.main(args[1:]))
+    elif args == ["doctor"]:
         doctor()
     elif args in (["test"], ["test", "--integration"]):
         test("--integration" in args)
