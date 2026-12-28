@@ -15,6 +15,8 @@ const SCHEMA_NAME := "ReplayV1"
 const SCHEMA_VERSION := 1
 
 
+## MatchSession.history() supplies exact orders and the adjudicated status.
+## Raw rollout inputs and historical replays retain their planning metadata.
 static func build(initial_state: Dictionary, turns: Array, options: Dictionary = {}) -> Dictionary:
 	var state: Dictionary = initial_state.duplicate(true)
 	var replay_turns: Array = []
@@ -36,7 +38,7 @@ static func build(initial_state: Dictionary, turns: Array, options: Dictionary =
 		if not (turn_variant is Dictionary):
 			return _build_error("invalid_turn", turn_index + 1)
 		var turn: Dictionary = turn_variant
-		var submitted_variant: Variant = turn.get("submitted_actions", {})
+		var submitted_variant: Variant = turn.get("submitted_actions", turn.get("orders", {}))
 		if not (submitted_variant is Dictionary):
 			return _build_error("invalid_submitted_actions", turn_index + 1)
 		var submitted_actions: Dictionary = (submitted_variant as Dictionary).duplicate(true)
@@ -46,6 +48,9 @@ static func build(initial_state: Dictionary, turns: Array, options: Dictionary =
 		if not (next_state_variant is Dictionary) or (next_state_variant as Dictionary).is_empty():
 			return _build_error("simulation_failed", turn_index + 1)
 		var next_state: Dictionary = next_state_variant
+		var advances: bool = turn.has("orders") and turn.get("outcome", {}).get("status") == "playing"
+		if advances:
+			next_state.turn = int(state.get("turn", 1)) + 1
 		var recording: Dictionary = _dictionary_copy(simulation.get("recording", {}))
 		var replay_turn := {
 			"turn": int(turn.get("turn", turn_index + 1)),
@@ -54,6 +59,8 @@ static func build(initial_state: Dictionary, turns: Array, options: Dictionary =
 			"state_hash_after": PureStateHash.hash_state(next_state),
 			"resolution_events": _reason_coded_events(recording),
 		}
+		if advances:
+			replay_turn["advance_turn"] = true
 		replay_turns.append(replay_turn)
 		state = next_state
 
@@ -157,6 +164,8 @@ static func verify(replay: Dictionary) -> Dictionary:
 		if not (next_state_variant is Dictionary):
 			return _verify_error("simulation_failed", recorded_turn, "", "")
 		var next_state: Dictionary = next_state_variant
+		if turn.get("advance_turn", false):
+			next_state.turn = int(state.get("turn", 1)) + 1
 		var after_actual := PureStateHash.hash_state(next_state)
 		var after_expected := str(turn.get("state_hash_after", ""))
 		if after_actual != after_expected:

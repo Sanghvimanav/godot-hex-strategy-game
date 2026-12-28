@@ -6,7 +6,7 @@ const PureStateReplayV1 = preload("res://src/simulation/pure_state_replay_v1.gd"
 
 
 static func run_all(tests: Node) -> bool:
-	var ok := true
+	var ok := _test_committed_hashes(tests)
 	ok = _test_replay_boundaries(tests) and ok
 	ok = _test_hash_ignores_dictionary_insertion_order(tests) and ok
 	ok = _test_hash_changes_when_state_changes(tests) and ok
@@ -175,4 +175,22 @@ static func _test_replay_boundaries(tests: Node) -> bool:
 		if boundary != "final":
 			replay.turns[1]["state_hash_" + boundary] = recorded["state_hash_" + boundary]
 	tests._pass("replay reports the first divergent recorded turn and boundary independently of policy")
+	return true
+
+static func _test_committed_hashes(tests: Node) -> bool:
+	var fixture := _make_fixture()
+	var opening: Dictionary = fixture.game_state
+	opening.turn = 6
+	var session := MatchSession.new(opening, "game", "one")
+	var first := session.submit({"terran": [], "zerg": []})
+	var last := session.submit(fixture.player_actions)
+	var replay := PureStateReplayV1.build(opening, session.history())
+	if first.final_state.turn != 7 or last.final_state.turn != 7 or not session.closed \
+			or replay.turns[0].state_hash_after != PureStateHash.hash_state(first.final_state) \
+			or replay.turns[1].state_hash_before != PureStateHash.hash_state(last.starting_state) \
+			or replay.turns[1].state_hash_after != PureStateHash.hash_state(session.state()) \
+			or not PureStateReplayV1.verify(replay).verified:
+		tests._fail("Replay must advance a continuing turn and retain the terminal turn number")
+		return false
+	tests._pass("Independent replay matches committed boundaries")
 	return true
