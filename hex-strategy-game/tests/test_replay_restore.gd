@@ -5,6 +5,7 @@ const UnitsContainer = preload("res://src/battle/nodes/units/units.gd")
 
 static func run_all(tests: Node) -> bool:
 	var ok := _test_stacked_opening(tests)
+	ok = await _test_fast_move_playback(tests, false, true) and ok
 	ok = await _test_fast_move_playback(tests, false) and ok
 	ok = await _test_fast_move_playback(tests, true) and ok
 	ok = _test_restore_before_state_recreates_missing_unit(tests) and ok
@@ -22,7 +23,7 @@ static func run_all(tests: Node) -> bool:
 	ok = await _test_resync_revives_hidden_unit(tests) and ok
 	return ok
 
-static func _test_fast_move_playback(tests: Node, legacy: bool) -> bool:
+static func _test_fast_move_playback(tests: Node, legacy: bool, detailed := false) -> bool:
 	var container := _make_container()
 	tests.add_child(container)
 	var state := {"groups": [
@@ -40,10 +41,17 @@ static func _test_fast_move_playback(tests: Node, legacy: bool) -> bool:
 	var origin: Unit = container.get_node("terran").get_child(0)
 	var destination: Unit = container.get_node("terran").get_child(1)
 	var zergling: Unit = container.get_node("zerg").get_child(0)
-	var result := ServerTurnExecutor.execute_turn(state, {
+	var orders := {
 		"terran": [{"unit_id": 2, "action_key": "move_short", "path": [[1, 0]], "end_point": [2, 0]}],
 		"zerg": [{"unit_id": 3, "action_key": "fast_move", "path": [[0, 0]], "end_point": [1, 0]}],
-	})
+	}
+	var result: Dictionary
+	if detailed:
+		var turn := MatchSession.new(state, "match", "first").submit(orders)
+		result = PlayerTurnView.to_dict(PlayerTurnView.prepare(turn, "terran"))
+		state = turn.final_state.merged({"game_id": "match", "instance_id": "first"})
+	else:
+		result = ServerTurnExecutor.execute_turn(state, orders)
 	if legacy:
 		# Older hosts collapsed every movement phase into "move".
 		for action in result.actions:
@@ -51,6 +59,11 @@ static func _test_fast_move_playback(tests: Node, legacy: bool) -> bool:
 	else:
 		# Playback must also work without the optional submitted-orders summary.
 		result.erase("summary")
+	var moves := []
+	container.playback.phase_finished.connect(func(_i, phase):
+		if phase.name.ends_with("move"):
+			moves.append([phase.name, container.get_node("zerg").get_child(0).cell, container.get_node("terran").get_child(1).cell])
+	)
 	await container.play_resolved_turn(result, state)
 	var ok := origin.visible and origin.health == 1 and destination.health == 2 \
 		and destination.cell == Vector2(2, 0) and zergling.cell == Vector2(1, 0)
@@ -60,16 +73,28 @@ static func _test_fast_move_playback(tests: Node, legacy: bool) -> bool:
 		tests._pass("Fast Move hits the destination before ordinary movement")
 	var lines: Array = []
 	var attack_cells: Array = []
-	EventBus.show_replay_summary.connect(func(summary, _title): lines.append_array(summary), CONNECT_ONE_SHOT)
-	zergling.attack_beginning.connect(func(_ac): attack_cells.append(zergling.cell))
+	var expected := [["fast move", Vector2(1, 0), Vector2(1, 0)], ["move", Vector2(1, 0), Vector2(2, 0)]]
+	if moves != expected:
+		tests._fail("Live playback must preserve movement timing: %s" % [moves])
+		container.free()
+		return false
+	moves.clear()
+	var on_summary := func(summary, _title): lines.assign(summary)
+	EventBus.show_replay_summary.connect(on_summary)
+	container.playback.phase_started.connect(func(_index, phase):
+		if phase.name == "fast ability":
+			var actor: Unit = container.get_node("zerg").get_child(0)
+			actor.attack_beginning.connect(func(_ac): attack_cells.append(actor.cell))
+	)
 	EventBus.replay_turn_requested.emit(1)
 	await EventBus.replay_finished
-	if attack_cells != [Vector2(1, 0)] or not lines.has("Fast Move") \
-		or not lines.has("  Scout: 3 HP → 2 (-1)") or "eliminated" in str(lines):
-		tests._fail("Replay should show the Fast Move strike at its destination and only the wounded Scout: %s %s" % [attack_cells, lines])
+	EventBus.show_replay_summary.disconnect(on_summary)
+	if moves != expected or attack_cells != ([Vector2(1, 0)] if detailed else []) or not lines.has("Fast Move") \
+			or not "Scout #2 · 3 HP → 2" in str(lines) or "eliminated" in str(lines):
+		tests._fail("Replay should show only recorded movement, confirmed strikes and HP: %s %s" % [attack_cells, lines])
 		ok = false
 	else:
-		tests._pass("Replay preserves Fast Move animation and damage summary")
+		tests._pass("Replay preserves Fast Move and only reports confirmed HP changes")
 	container.free()
 	return ok
 

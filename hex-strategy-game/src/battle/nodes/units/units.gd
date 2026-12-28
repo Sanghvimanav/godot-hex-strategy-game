@@ -29,6 +29,7 @@ var ai_group_names: Array[String] = []
 var drill_scripted_groups: Dictionary = {}
 ## Local human seat: faction group name. In multiplayer, only this group's units are controlled.
 ## In single-player, set to the human faction so fog-of-war and resource UI match that seat (same as MP).
+var _last_server_state := {}
 var multiplayer_my_group: String = ""
 var battle_phase: BattlePhase.Phase = BattlePhase.Phase.PLANNING
 var planning_unit_index: int = 0
@@ -251,6 +252,7 @@ func apply_scenario(scenario: Dictionary) -> void:
 func apply_multiplayer_state(state: Dictionary) -> void:
 	if state.is_empty():
 		return
+	_last_server_state = state.duplicate(true)
 	_render_state(state, state.groups)
 
 
@@ -360,6 +362,7 @@ func apply_display_state(state: Dictionary) -> void:
 
 
 func apply_server_state(state: Dictionary) -> void:
+	_last_server_state = state.duplicate(true)
 	apply_display_state(state)
 	turn_number = int(state.get("turn", 1))
 	if match_session == null or not match_session.closed:
@@ -2173,15 +2176,20 @@ func _build_summary_from_recording_actions(recording_actions: Array) -> Array:
 		summary.append(entry)
 	return summary
 
-## Build actions_by_type directly from server turn_result (dictionary recording) for multiplayer animation.
+## Play only the authorized view. Legacy packets have no confirmed combat events.
 func play_resolved_turn(turn_result: Dictionary, final_state: Dictionary) -> void:
+	var observer := _resolve_replay_observer_group_name()
 	var view := PlayerTurnView.from_dict(turn_result)
+	if not turn_result.has("version") and turn_result.has("actions"):
+		view = preload("res://src/battle/legacy_turn_view.gd").prepare(
+			turn_result, _last_server_state, final_state, observer, turn_number
+		)
 	if view.is_empty():
 		if not final_state.is_empty():
 			apply_server_state(final_state)
 		return
-	if view.observer_group != _resolve_replay_observer_group_name() or view.resolved_turn != turn_number \
-			or view.match_id != final_state.game_id or view.instance_id != final_state.instance_id:
+	if view.observer_group != observer or view.resolved_turn != turn_number \
+			or view.match_id != final_state.get("game_id", "legacy") or view.instance_id != final_state.get("instance_id", "legacy"):
 		return
 	battle_phase = BattlePhase.Phase.EXECUTING
 	EventBus.unit_selected_for_planning.emit(null)
@@ -2191,7 +2199,10 @@ func play_resolved_turn(turn_result: Dictionary, final_state: Dictionary) -> voi
 	EventBus.show_attack_acs.emit([], Vector2.ZERO)
 	_clear_all_planned_actions()
 	await playback.play(self, view)
-	MultiplayerState.pending_battle_state = final_state
+	store_replay_view(view)
+	_last_server_state = view.final_state
+	if MultiplayerState.is_multiplayer:
+		MultiplayerState.pending_battle_state = final_state
 	turn_number = int(view.final_state.get("turn", turn_number + 1))
 	turn_presented.emit()
 	if view.outcome.get("status", "playing") == "playing":
