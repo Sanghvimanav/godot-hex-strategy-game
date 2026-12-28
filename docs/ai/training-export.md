@@ -80,12 +80,13 @@ emitted here. Offline decision matrices contain privileged teacher data.
 A separate proposal dataset needs legal candidates, observation-aligned
 targets and training provenance before use.
 
-Ranked training rejects these exports until ranking pairs have verifiable
-training provenance. The value-only trainer requires `--split-key source.base_scenario_id` with
+Ranked training accepts only verified neural exports. The trainer reconstructs
+the value rows and ranking pairs from the original private shards and requires
+usable pairs in both family splits. The value-only trainer requires `--split-key source.base_scenario_id` with
 a positive validation fraction for these rows. At least two labeled families
 must survive. Keep all rotations, mirrored seats, policy repeats and sibling
 examples in the same family. Mixing with legacy rows or smoke diagnostics
-fails. Historical standalone datasets retain their existing behavior.
+fails. Historical standalone value-only datasets retain their existing behavior.
 
 ## Manual Value Model Experiment
 
@@ -119,8 +120,10 @@ for generation, training, resources and cost first. No runner is provisioned by 
    every exit including cancellations and lost workers. This workflow cannot
    retain a promotion checkpoint or trigger the legacy ranked follow-up.
 
-Neural Policy Follow-up still requests frozen Arena starts and mines Arena
-results. Migrate it separately before use. Do not repurpose Arena hard negatives.
+The separate [Neural Policy Follow-up](neural-policy-followup.md) defaults
+to a dry run and requires a private checkpoint and dedicated training starts.
+Ranked runs need separate approval for each attempt. Keep Arena results and
+hard negatives out of training.
 
 ## Local checks
 

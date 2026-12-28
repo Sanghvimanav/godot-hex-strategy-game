@@ -109,6 +109,159 @@ class TrainingExportTests(unittest.TestCase):
         self.assertIn("training seed", result.stderr)
         self.assertNotEqual(result.returncode, 0)
 
+    def neural_shards(self):
+        receipt = json.loads(self.validate().stdout)
+        shards = self.root / "shards"
+        self.merged = self.root / "merged"
+        self.inputs = dict(shards=shards, training_plan=self.root / "plan.json",
+                           checkpoint=self.checkpoint, seed_base=800000)
+        for index, (seed, family) in enumerate([(800000, "mixed_force"), (807919, "fester_siege")]):
+            folder = shards / str(index)
+            folder.mkdir(parents=True)
+            rows = []
+            games = []
+            for seat in ("terran", "zerg"):
+                game = f"{family}-s{seed}-challenger-{seat}"
+                games.append(dict(game_id=game, pair_id=f"{family}-s{seed}", neural_group=seat,
+                                  base_scenario_id=family, valid=True, status="terminal", winner=seat,
+                                  turns_played=1, example_count=4))
+                for turn in (0, 1):
+                    for group, opponent in (("terran", "zerg"), ("zerg", "terran")):
+                        source = dict(training_export=receipt, base_scenario_id=family,
+                                      scenario_seed=seed, neural_group=seat, arena_preset="smoke",
+                                      data_policy="neural_vs_handwritten")
+                        if turn:
+                            source["previous_orders"] = {
+                                "terran": ("a" if seat == "terran" else "b") * 64, "zerg": "c" * 64,
+                            }
+                        rows.append(dict(
+                            schema_version=1, game_id=game, source=source, target_kind="terminal_value",
+                            perspective_group=group, opponent_group=opponent, turn_index=turn,
+                            terminal=bool(turn), winner=seat, outcome=1 if seat == group else -1,
+                            state=dict(observer_group=group, groups=[], hex_radius=3 + int(turn and seat == "terran")),
+                        ))
+            data = "".join(json.dumps(row) + "\n" for row in rows).encode()
+            (folder / "examples.jsonl").write_bytes(data)
+            (folder / "manifest.json").write_text(json.dumps(dict(
+                training_export=receipt, value_sha256=hashlib.sha256(data).hexdigest(),
+                shard_count=2, shard_index=index, preset="smoke", data_policy="neural_vs_handwritten",
+                games=games, games_failed=0, games_labeled=2, seed_base=800000, profile="balanced",
+            )))
+
+    def ranked_preflight(self):
+        from ml.value_model.train_ranked import build_parser, train
+        return train(build_parser().parse_args([
+            "--preflight-only", "--data", str(self.merged / "examples.jsonl"),
+            "--ranking-data", str(self.merged / "ranking_pairs.jsonl"),
+            "--split-key", "source.base_scenario_id",
+            *(f"--{key.replace('_', '-')}={value}" for key, value in self.inputs.items()),
+        ]))
+
+    def test_verified_pairs(self):
+        from ml.neural_supervision import merge
+        self.neural_shards()
+        merge(output=self.merged, **self.inputs)
+        result = self.ranked_preflight()
+        self.assertEqual((result["train_ranking_pairs"], result["validation_ranking_pairs"]), (1, 1))
+        self.assertEqual(result["train_examples"], 8)
+        pairs = [json.loads(line) for line in (self.merged / "ranking_pairs.jsonl").read_text().splitlines()]
+        self.assertEqual(pairs[0]["better_outcome"], 1)
+        self.assertEqual(pairs[0]["worse_outcome"], -1)
+        self.assertEqual(pairs[0]["source"]["training_export"]["ancestry"], self.plan["ancestry"])
+
+    def test_rejects_tampered_pairs_even_with_recomputed_digest(self):
+        from ml.neural_supervision import merge
+        self.neural_shards()
+        merge(output=self.merged, **self.inputs)
+        path = self.merged / "ranking_pairs.jsonl"
+        original = path.read_bytes()
+        manifest = self.merged / "manifest.json"
+        for old, new in [(b"neural_vs_handwritten", b"arena_hard_negative"),
+                         (b"mixed_force", b"fester_siege"), (self.digest.encode(), b"0" * 64)]:
+            with self.subTest(field=old):
+                edited = original.replace(old, new)
+                self.assertNotEqual(original, edited)
+                path.write_bytes(edited)
+                meta = json.loads(manifest.read_text())
+                meta["pair_sha256"] = hashlib.sha256(edited).hexdigest()
+                manifest.write_text(json.dumps(meta, sort_keys=True) + "\n")
+                with self.assertRaisesRegex(ValueError, "ranking provenance"):
+                    self.ranked_preflight()
+
+    def test_merge_refuses_unverified_sources(self):
+        from ml.neural_supervision import merge
+        self.neural_shards()
+        directory = self.inputs["shards"] / "0"
+        path = directory / "examples.jsonl"
+        original = path.read_bytes()
+        manifest = directory / "manifest.json"
+        meta = json.loads(manifest.read_text())
+        for old, new in [(b"neural_vs_handwritten", b"arena_hard_negative"),
+                         (b"mixed_force", b"fester_siege"), (self.digest.encode(), b"0" * 64),
+                         (b"smoke", b"full"), (b"800000", b"1701"), (b"terminal_value", b"proposal")]:
+            with self.subTest(field=old):
+                edited = original.replace(old, new)
+                self.assertNotEqual(original, edited)
+                path.write_bytes(edited)
+                meta["value_sha256"] = hashlib.sha256(edited).hexdigest()
+                manifest.write_text(json.dumps(meta))
+                with self.assertRaises(ValueError):
+                    merge(output=self.merged, **self.inputs)
+                self.assertFalse(self.merged.exists())
+        path.write_bytes(original)
+        with self.assertRaisesRegex(ValueError, "digest"):
+            merge(output=self.merged, **self.inputs)
+
+    def test_pairs_need_shared_parent_observations(self):
+        from ml.neural_supervision import merge
+        self.neural_shards()
+        folder = self.inputs["shards"] / "1"
+        data = folder / "examples.jsonl"
+        manifest = folder / "manifest.json"
+        rows = [json.loads(line) for line in data.read_text().splitlines()]
+        rows[4]["state"]["hex_radius"] = 7
+        data.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        meta = json.loads(manifest.read_text())
+        meta["value_sha256"] = hashlib.sha256(data.read_bytes()).hexdigest()
+        manifest.write_text(json.dumps(meta))
+        with self.assertRaisesRegex(ValueError, "parent"):
+            merge(output=self.merged, **self.inputs)
+
+    def test_pairs_need_shared_response_in_both_splits(self):
+        from ml.neural_supervision import merge
+        self.neural_shards()
+        folder = self.inputs["shards"] / "1"
+        data = folder / "examples.jsonl"
+        manifest = folder / "manifest.json"
+        data.write_bytes(data.read_bytes().replace(b"c" * 64, b"d" * 64, 2))
+        meta = json.loads(manifest.read_text())
+        meta["value_sha256"] = hashlib.sha256(data.read_bytes()).hexdigest()
+        manifest.write_text(json.dumps(meta))
+        merge(output=self.merged, **self.inputs)
+        with self.assertRaisesRegex(ValueError, "both splits"):
+            self.ranked_preflight()
+
+    def test_ranked_preflight_rechecks_shard_game_provenance(self):
+        from ml.neural_supervision import merge
+        self.neural_shards()
+        merge(output=self.merged, **self.inputs)
+        manifest = self.inputs["shards"] / "0" / "manifest.json"
+        meta = json.loads(manifest.read_text())
+        meta["games"][0]["game_id"] = "unverified-prior-continuation"
+        manifest.write_text(json.dumps(meta))
+        with self.assertRaisesRegex(ValueError, "game manifest"):
+            self.ranked_preflight()
+
+    def test_neural_dispatch_rejects_empty_shards_and_bad_ancestry(self):
+        args = ("--preset=smoke", "--dry-run", "--seed-base=800000", f"--checkpoint={self.checkpoint}")
+        self.assertNotEqual(self.export("neural_policy", *args, "--shard-count=3").returncode, 0)
+        self.plan["ancestry"][0]["parent"] = "b" * 64
+        self.assertNotEqual(self.export("neural_policy", *args).returncode, 0)
+        self.plan["ancestry"][0]["parent"] = None
+        self.checkpoint.write_bytes(b"changed")
+        self.assertNotEqual(self.export("neural_policy", *args).returncode, 0)
+        self.assertFalse((self.root / "output").exists())
+
     def test_neural_dry_run_checks_expanded_openings_before_sharding(self):
         args = ("--preset=smoke", "--dry-run", "--seed-base=800000", f"--checkpoint={self.checkpoint}")
         result = self.export("neural_policy", *args, "--shard-count=2")
