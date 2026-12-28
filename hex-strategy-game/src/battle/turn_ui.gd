@@ -161,8 +161,7 @@ func _on_replay_pressed() -> void:
 	var turn_to_replay: int = _selected_replay_turn
 	if turn_to_replay <= 0 and not _replay_turn_numbers.is_empty():
 		turn_to_replay = _replay_turn_numbers[_replay_turn_numbers.size() - 1]
-	var is_planning: bool = _units_node != null and _units_node.battle_phase == BattlePhase.Phase.PLANNING
-	if not is_planning:
+	if not _units_node or not _units_node.can_replay_turn():
 		_replay_in_progress = false
 		_update_turn_controls()
 		return
@@ -208,15 +207,13 @@ func _on_replay_turn_selected(index: int) -> void:
 
 func _update_turn_controls() -> void:
 	var has_history: bool = not _replay_turn_numbers.is_empty()
-	var is_planning: bool = true
-	if _units_node != null:
-		is_planning = _units_node.battle_phase == BattlePhase.Phase.PLANNING
+	var can_replay := _units_node != null and _units_node.can_replay_turn()
 	if _units_node and (_units_node.offline_match or MultiplayerState.is_multiplayer):
 		execute_button.disabled = not _units_node.can_execute_turn()
 	if replay_button:
-		replay_button.disabled = (not _replay_available) or (not has_history) or _replay_in_progress or (not is_planning)
+		replay_button.disabled = (not _replay_available) or (not has_history) or _replay_in_progress or not can_replay
 	if replay_turn_picker:
-		replay_turn_picker.disabled = (not has_history) or _replay_in_progress or (not is_planning)
+		replay_turn_picker.disabled = (not has_history) or _replay_in_progress or not can_replay
 
 func _on_tile_resource_changed(_q: int, _r: int, _resource_type: String, _amount: int, _max_amount: int, _reason: String) -> void:
 	_update_hovered_tile_resource()
