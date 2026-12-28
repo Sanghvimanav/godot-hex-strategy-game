@@ -14,6 +14,8 @@ var _selected_action_key: String = ""
 
 func _ready() -> void:
 	EventBus.unit_selected_for_planning.connect(_on_unit_selected)
+	EventBus.replay_started.connect(hide)
+	EventBus.replay_finished.connect(_update_display)
 	show_all_btn.pressed.connect(_on_show_all_pressed)
 	hide()
 

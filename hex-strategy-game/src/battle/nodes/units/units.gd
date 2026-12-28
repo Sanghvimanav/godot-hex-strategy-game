@@ -38,9 +38,13 @@ var selected_action_key: String = ""
 var turn_number: int = 1
 
 var last_turn_recording: Dictionary = {}  # { actions: [], died_ids: [], summary: [] }
-var replay_turn_history: Array = []  # [{ turn: int, recording: Dictionary }]
+var replay_turn_history: Array = []  # [{ turn: int, view: Dictionary }]
+var replaying := false
+var replay_terminal := false
 ## Every executed turn for the whole match (not capped); used for post-game LLM. Replay UI still uses replay_turn_history (last MAX_REPLAY_TURN_HISTORY).
 var match_full_turn_history: Array = []
+var _recent_by_group := {}
+var _kills_by_group := {}
 
 var offline_match: Node
 
@@ -454,8 +458,11 @@ func start_battle() -> void:
 	battle_phase = BattlePhase.Phase.PLANNING
 	_clear_all_planned_actions()
 	last_turn_recording = {}
+	replay_terminal = false
 	replay_turn_history.clear()
 	match_full_turn_history.clear()
+	_recent_by_group.clear()
+	_kills_by_group.clear()
 	_ai_confirmed_enemy_kills = 0
 	_ai_killed_enemy_ids.clear()
 	EventBus.turn_changed.emit(turn_number)
@@ -1618,20 +1625,12 @@ func _execute_planned_actions() -> void:
 			ui.show_offline_result({"winner": "", "termination_reason": "resolution_failed"})
 		return
 	var view := PlayerTurnView.prepare(result, _resolve_replay_observer_group_name())
+	_record_analysis(result)
 	turn_committed.emit(result)
 	_clear_all_planned_actions()
 	await playback.play(self, view)
-	# Temporary bridge for the old replay reader.
-	var recording := result.legacy_recording.duplicate(true)
-	recording.before_state = {}
-	for group in view.starting_state.groups:
-		for unit in group.units:
-			var snapshot: Dictionary = unit.duplicate(true)
-			snapshot.group_name = group.name
-			snapshot.cell = Vector2(unit.cell[0], unit.cell[1])
-			snapshot.unit_name = load(unit.def_path).name
-			recording.before_state[unit.unit_id] = snapshot
-	_store_replay_recording_for_turn(result.resolved_turn, recording)
+	replay_terminal = match_session.closed
+	store_replay_view(view)
 	if offline_match != null:
 		offline_match.present(result)
 	turn_presented.emit()
@@ -1646,6 +1645,57 @@ func _execute_planned_actions() -> void:
 		turn_number = match_session.turn_number()
 		EventBus.turn_changed.emit(turn_number)
 		_begin_planning()
+
+
+func _record_analysis(result: TurnResult) -> void:
+	# Exact submissions, capture and diagnostics remain in MatchSession.
+	var recording := {"actions": [], "summary": [], "died_ids": [], "hits": []}
+	var sides := {}
+	for group in result.starting_state.groups:
+		for unit in group.units:
+			sides[unit.unit_id] = group.name
+	for phase in result.phases:
+		for action in phase.actions:
+			var entry: Dictionary = action.duplicate(true)
+			entry.unit_id = entry.actor_id
+			entry.erase("actor_id")
+			entry.group_name = sides.get(entry.unit_id, "")
+			entry.type = phase.name
+			recording.actions.append(entry)
+		for order in phase.cancellations:
+			recording.summary.append({"group_name": sides.get(order.actor_id, ""),
+				"unit_id": order.actor_id, "action_key": order.action_key,
+				"cancelled": true, "reason": order.reason, "action_type": phase.name})
+		for hit in phase.hits:
+			var event: Dictionary = hit.duplicate(true)
+			event.phase = phase.name
+			recording.hits.append(event)
+		for uid in phase.unit_changes:
+			if phase.unit_changes[uid].removed:
+				recording.died_ids.append(uid)
+	match_full_turn_history.append({"turn": result.resolved_turn, "recording": recording})
+
+	for group in result.starting_state.groups:
+		var observer: String = group.name
+		if observer not in ai_group_names and drill_scripted_groups.get(observer) != "llm_ai":
+			continue
+		var view := PlayerTurnView.prepare(result, observer)
+		var recent: Array = _recent_by_group.get_or_add(observer, [])
+		recent.append(LlmPlanningRecentTurns.from_view(view))
+		if recent.size() > LlmPlanningRecentTurns.MAX_TURNS:
+			recent.pop_front()
+		for phase in view.phases:
+			for change in phase.unit_changes.values():
+				if change.removed and not change.disappeared and change.group != observer:
+					_kills_by_group[observer] = _kills_by_group.get(observer, 0) + 1
+
+
+func planning_observations(observer: String) -> Array:
+	return _recent_by_group.get(observer, []).duplicate(true)
+
+
+func confirmed_kills(observer: String) -> int:
+	return _kills_by_group.get(observer, 0)
 
 
 func _record_turn_before_execution() -> void:
@@ -1754,16 +1804,77 @@ func _on_unit_pick_requested(unit: Unit) -> void:
 		return
 	_select_unit_for_planning(unit)
 
+func store_replay_view(view: Dictionary) -> void:
+	if view.is_empty() or view.observer_group != _resolve_replay_observer_group_name():
+		return
+	replay_turn_history.append({"turn": view.resolved_turn, "view": view.duplicate(true)})
+	if replay_turn_history.size() > MAX_REPLAY_TURN_HISTORY:
+		replay_turn_history.pop_front()
+	EventBus.replay_available_changed.emit(true)
+	_emit_replay_history_changed(view.resolved_turn)
+
+
+func can_replay_turn() -> bool:
+	return not replaying and not _llm_batch_running and not _drill_llm_running \
+		and (battle_phase == BattlePhase.Phase.PLANNING or replay_terminal)
+
+
 func _on_replay_turn_requested(requested_turn: int) -> void:
-	if battle_phase != BattlePhase.Phase.PLANNING or replay_turn_history.is_empty():
+	if not can_replay_turn():
 		return
-	var replay_entry: Dictionary = _get_replay_history_entry(requested_turn)
-	var replay_recording: Dictionary = replay_entry.get("recording", {})
-	if replay_recording.is_empty():
+	var entry := _get_replay_history_entry(requested_turn)
+	if entry.has("recording"):
+		await _replay_turn_recording(entry.recording, entry.turn)
 		return
-	var replay_turn: int = int(replay_entry.get("turn", requested_turn))
-	_emit_replay_history_changed(replay_turn)
-	_replay_turn_recording(replay_recording, replay_turn)
+	if not entry.has("view"):
+		return
+	var return_phase := battle_phase
+	replaying = true
+	battle_phase = BattlePhase.Phase.EXECUTING
+	_emit_replay_history_changed(entry.turn)
+	EventBus.replay_started.emit()
+	EventBus.show_selected_unit_cell.emit(null)
+	EventBus.show_move_path.emit(null, Vector2.ZERO)
+	EventBus.show_move_acs.emit([])
+	EventBus.show_attack_acs.emit([], Vector2.ZERO)
+
+	# Keep the draft actors and their ActionInstance references intact, even
+	# when the historical roster lacks some of today's units.
+	var parked := Node2D.new()
+	parked.hide()
+	add_child(parked)
+	var original := groups
+	groups = []
+	for group in original:
+		group.reparent(parked)
+		var temporary := Node2D.new()
+		temporary.name = group.name
+		add_child(temporary)
+		groups.append(temporary)
+	var hex_map := get_parent().get_node_or_null("hex_map")
+	var tiles: Dictionary = hex_map.get_tile_resource_state() if hex_map and hex_map.has_method("get_tile_resource_state") else {}
+	await playback.play(self, entry.view.duplicate(true))
+	for group in groups:
+		group.free()
+	groups = original
+	for group in groups:
+		group.reparent(self)
+	parked.free()
+	var visibility := {}
+	for unit in get_all_units():
+		visibility[unit] = unit.visible
+	if hex_map and hex_map.has_method("apply_tile_resource_state"):
+		hex_map.apply_tile_resource_state(tiles)
+	if hex_map and hex_map.has_method("refresh_fog"):
+		hex_map.refresh_fog()
+	for unit in visibility:
+		unit.visible = visibility[unit]
+	battle_phase = return_phase
+	if return_phase == BattlePhase.Phase.PLANNING:
+		_update_highlights()
+	replaying = false
+	EventBus.replay_finished.emit()
+
 
 func _phase_display_name(action_type: String) -> String:
 	if action_type.is_empty():

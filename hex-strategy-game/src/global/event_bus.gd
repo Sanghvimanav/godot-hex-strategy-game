@@ -17,6 +17,7 @@ signal action_key_selected(action_key)
 signal turn_changed(turn_number)
 signal replay_available_changed(available: bool)
 signal replay_history_changed(turn_numbers: Array, selected_turn: int)
+signal replay_started
 signal replay_finished
 ## LLM opponent planning (Phase 2). `status` examples: idle, requesting, waiting, parsing, ready, failed, partial.
 signal llm_planning_status(status: String, detail: String)
