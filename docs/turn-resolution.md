@@ -40,6 +40,8 @@ Use typed GDScript values for played turns and explicit versioned dictionaries f
 
 Preserve stable numeric identities across JSON round trips, including numeric dictionary keys. Validate versions and required fields on decode. Exclude nodes, callbacks and scene references. Preserve deterministic order for display and serialization without assigning combat priority to that order.
 
+Multi-side matches reserve IDs from 1,000,001 for spawns, with separate sequences for each side and space for 1,000 births per side per planning turn. The private next IDs survive removal, serialization and reconstruction. They stay out of player snapshots and planning observations. Use opening IDs below the reserved range. Custom higher IDs move the allocation above the largest opening ID to avoid collisions. Single-side simulations retain consecutive numbering.
+
 ### Phase semantics
 
 Run **Fast Move → Fast Ability → Move → Ability → Slow Move → Slow Ability → Spawn → End of turn**. The last checkpoint records ongoing effect ticks and expiry after the seven existing action phases. Preserve existing effect activation timing. Apply command capture and outcome rules after the resolved position is available.
@@ -53,13 +55,13 @@ Run **Fast Move → Fast Ability → Move → Ability → Slow Move → Slow Abi
 
 Keep the most recent eight detailed player views for visual replay. Preserve compact full-match history for authorized analysis, including exact orders and Arena diagnostics. Avoid duplicating detailed snapshots across histories. Keep hidden facts out of player-facing history and opponent planning inputs.
 
-Search may omit detailed recording and must allocate no presentation objects or detailed playback records. Identical inputs must yield identical gameplay results in either mode. Keep `PureStateReplayV1` independent. It re-resolves recorded orders and checks state hashes without consuming animation output.
+Search may omit detailed recording and must allocate no presentation objects or detailed playback records. Identical inputs must yield identical gameplay results in either mode. Keep `PureStateReplayV1` independent. It re-resolves recorded orders and checks state hashes without consuming animation output. Pass the opening and `MatchSession.history()` to `PureStateReplayV1.build` to check committed boundaries. A continuing turn carries `advance_turn` and increments the planning turn before hashing. Terminal turns and raw simulation records retain the input turn. Verification of recordings without `stable_spawn_ids` uses the historical ID rule and state shape.
 
 ## Visibility and playback
 
 Apply [player visibility](adr/0025-preserve-player-visibility-in-replay.md) before transmission, animation, summaries and visual history. Use event-time sight from resolved positions, including visible path segments and changes at phase boundaries. Never use just the opening or ending visibility set.
 
-- Clip movement at the sight boundary. Hide unseen endpoints and later unseen deaths. A later sighting cannot reveal earlier hidden events. Distinguish leaving sight from dying.
+- Clip movement at the sight boundary. Movement segments use `start_step` and sight transitions use `step` on the same one-based sequence of observable steps. Omit steps with no observable changes. Hide unseen endpoints and later unseen deaths. A later sighting cannot reveal earlier hidden events. Distinguish leaving sight from dying.
 - Show a visible victim reacting to an unseen hit. Omit identifying IDs, origin, trajectory, directional sound, camera movement and hidden action details. Use a neutral description such as “Marine took 1 damage from an unseen source.”
 - Give host and remote clients the same protections. Keep full results internal to authorized match operations and verification. Omniscient replay requires separate authorization.
 

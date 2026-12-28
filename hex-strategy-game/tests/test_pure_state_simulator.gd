@@ -435,7 +435,7 @@ static func _test_reconstruction(tests: Node) -> bool:
 	var second := _resolved(first.final_state, {"a": [], "b": []}, 2)
 	var before_tick: Dictionary = first.reconstruct(7)
 	if before_tick.groups[0].units[1].health != 1 or before_tick.groups[0].units[1].cell != [4, 0] \
-			or before_tick.groups[0].units[2].unit_id != 5 or before_tick.groups[0].resources.people != 3:
+			or before_tick.groups[0].units[2].unit_id != 1_000_001 or before_tick.groups[0].resources.people != 3:
 		tests._fail("spawn checkpoint must include movement, inventory and replacement before healing")
 		return false
 	if first.final_state.groups[0].units[1].health != 2 or first.capture.occupants.a != [3] \

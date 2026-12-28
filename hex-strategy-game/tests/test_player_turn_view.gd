@@ -161,9 +161,11 @@ static func _spawn_identity(tests: Node) -> bool:
 			{"unit_id": 5, "def_path": SCOUT, "cell": [9, 0], "health": 1}]},
 	]}
 	var views := []
-	for key in ["explode", "reload", "spawn_scout"]:
+	for key in ["explode", "reload", "spawn_scout", "rest_no_energy"]:
+		var hidden_id := 893 if key == "rest_no_energy" else 5
+		opening.groups[1].units[0].unit_id = hidden_id
 		var session := MatchSession.new(opening, "game", "one", 0, false)
-		var first := session.submit({"red": [{"unit_id": 5, "action_key": key, "end_point": [9, 0]}]})
+		var first := session.submit({"red": [{"unit_id": hidden_id, "action_key": key, "end_point": [9, 0]}]})
 		var restored := TurnResult.from_dict(JSON.parse_string(JSON.stringify(first.to_dict())))
 		var resumed := MatchSession.new(restored.reconstruct(8), "game", "one", 0, false)
 		var second := resumed.submit({"blue": [{"unit_id": 4, "action_key": "spawn_scout", "end_point": [0, 0]}]})

@@ -467,11 +467,21 @@ static func _highest_id(state: Dictionary) -> int:
 	return highest
 
 
+## Keep generated IDs independent of hidden scenario IDs and leave space
+## between planning turns, so a later sighting need not expose past births.
+const SPAWN_ID_BASE := 1_000_001
+const SPAWN_IDS_PER_TURN := 1_000
+
+
 ## Freeze disjoint sequences before the first roster change. Neither losing
 ## the highest ID nor another side spawning can change this side's next ID.
 static func _spawn_ids(state: Dictionary) -> Dictionary:
 	if not state.has("next_unit_ids"):
 		var first := _highest_id(state) + 1
+		if state.groups.size() > 1:
+			first = maxi(first, SPAWN_ID_BASE)
+			# Keep the side slots aligned even for custom high opening IDs.
+			first += posmod(SPAWN_ID_BASE - first, state.groups.size())
 		var ids := {}
 		for group in state.groups:
 			ids[group.name] = first + ids.size()
@@ -765,7 +775,12 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 				else:
 					var ids := _spawn_ids(game_state)
 					new_id = ids[entry.group.name]
-					ids[entry.group.name] += game_state.groups.size()
+					var stride: int = game_state.groups.size()
+					if stride > 1:
+						var round_index := maxi(0, int(game_state.get("turn", 1)) - 1)
+						var floor_id: int = SPAWN_ID_BASE + round_index * SPAWN_IDS_PER_TURN * stride
+						new_id = maxi(new_id, floor_id + game_state.groups.find(entry.group))
+					ids[entry.group.name] = new_id + stride
 				var new_unit: Dictionary = {
 					"unit_id": new_id,
 					"def_path": spawn_path,
