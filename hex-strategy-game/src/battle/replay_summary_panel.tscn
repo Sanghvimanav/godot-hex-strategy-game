@@ -41,7 +41,23 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 2
 
-[node name="skip" type="Button" parent="margin/vbox"]
+[node name="controls" type="HBoxContainer" parent="margin/vbox"]
 visible = false
 layout_mode = 2
+
+[node name="speed" type="Button" parent="margin/vbox/controls"]
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Change playback speed"
+text = "1×"
+
+[node name="pause" type="Button" parent="margin/vbox/controls"]
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Pause"
+
+[node name="skip" type="Button" parent="margin/vbox/controls"]
+layout_mode = 2
+size_flags_horizontal = 3
 text = "Skip"

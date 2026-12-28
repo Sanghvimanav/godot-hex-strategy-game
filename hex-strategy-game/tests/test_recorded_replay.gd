@@ -4,7 +4,9 @@ const MARINE := "res://src/unit/definitions/marine.tres"
 
 
 static func run_all(tests: Node) -> bool:
-	var ok := await _skip_feedback(tests)
+	var ok := await _pause_move(tests)
+	ok = await _speed(tests) and ok
+	ok = await _skip_feedback(tests) and ok
 	ok = await _partial_draft(tests) and ok
 	ok = await _terminal(tests) and ok
 	return await _history(tests) and ok
@@ -149,13 +151,14 @@ static func _skip_feedback(tests: Node) -> bool:
 	var saved := board.replay_turn_history.duplicate(true)
 	EventBus.replay_turn_requested.emit(1)
 	var replay := board.get_all_units()
+	var frozen := false
 	if replay.size() == 2:
 		replay[1].death_animation_complete.connect(func(): deaths.append(true))
-		await _skip_on_death(tests, replay[1])
+		frozen = await _skip_on_death(tests, replay[1], true)
 	if board.replaying:
 		await EventBus.replay_finished
 	await tests.get_tree().create_timer(2.1).timeout
-	var ok := replay.size() == 2 and deaths.is_empty() and survivor.visible and survivor.health > 0 \
+	var ok := frozen and replay.size() == 2 and deaths.is_empty() and survivor.visible and survivor.health > 0 \
 		and survivor.planned_action == draft and board.get_all_units() == [survivor] \
 		and survivor.sprite.animation == &"idle" and survivor.sprite.modulate == Color.WHITE \
 		and board.match_session.history() == history and saved == board.replay_turn_history
@@ -167,11 +170,110 @@ static func _skip_feedback(tests: Node) -> bool:
 	return ok
 
 
-static func _skip_on_death(tests: Node, target: Unit) -> void:
+static func _skip_on_death(tests: Node, target: Unit, pause := false) -> bool:
 	for frame in 500:
 		if not is_instance_valid(target):
-			return
+			return false
 		if target.is_death_animation_pending():
+			var frozen := true
+			if pause:
+				EventBus.toggle_replay_pause_requested.emit()
+				var progress := target.sprite.frame_progress
+				var index := target.sprite.frame
+				await tests.get_tree().create_timer(3.2).timeout
+				frozen = is_instance_valid(target) and target.visible and target.is_death_animation_pending() \
+					and target.sprite.frame == index and target.sprite.frame_progress == progress
 			EventBus.skip_playback_requested.emit()
-			return
+			return frozen
 		await tests.get_tree().process_frame
+	return false
+
+
+static func _speed(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	var panel := preload("res://src/battle/replay_summary_panel.tscn").instantiate()
+	tests.add_child(panel)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [{"def_path": MARINE, "cell": [0, 0]}]},
+		{"name": "red", "units": [{"def_path": MARINE, "cell": [1, 0]}]},
+	]})
+	var pair := board.get_all_units()
+	var hits := []
+	for i in 2:
+		_order(pair[i], "attack_short", pair[1 - i].cell)
+		pair[i].attack_complete.connect(func(): hits.append([pair[0].health, pair[1].health]))
+	pair[0].sprite.speed_scale = 1.5
+	EventBus.execute_turn_requested.emit()
+	await pair[0].attack_beginning
+	var speed := panel.find_child("speed", true, false) as Button
+	var pause := panel.find_child("pause", true, false) as Button
+	var ok := speed != null and speed.is_visible_in_tree() and pause != null and not pause.visible
+	if ok:
+		for rate in [2.0, 4.0, 0.5, 1.0, 2.0]:
+			speed.pressed.emit()
+			ok = ok and pair[0].sprite.speed_scale == rate * 1.5 and pair[1].sprite.speed_scale == rate
+	await board.turn_presented
+	await tests.get_tree().process_frame
+	ok = ok and hits == [[4, 4], [4, 4]] and pair[0].health == 3 and pair[1].health == 3 \
+		and pair[0].sprite.speed_scale == 1.5 and not speed.is_visible_in_tree()
+	panel.free()
+	board.free()
+	if ok:
+		tests._pass("Live speed changes preserve both attacks and restore sprite rates")
+	else:
+		tests._fail("Live speed controls or combined outcome failed")
+	return ok
+
+
+static func _pause_move(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	var panel := preload("res://src/battle/replay_summary_panel.tscn").instantiate()
+	tests.add_child(panel)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [{"def_path": MARINE, "cell": [0, 0]}]},
+		{"name": "red", "units": [{"def_path": MARINE, "cell": [4, 0]}]},
+	]})
+	var pair := board.get_all_units()
+	_order(pair[0], "move_short", Vector2.RIGHT)
+	pair[0].planned_action.path = [Vector2.ZERO]
+	_order(pair[1], "reload", pair[1].cell)
+	var checkpoints := []
+	board.playback.phase_finished.connect(func(index, _phase):
+		checkpoints.append([index, board.get_all_units()[0].cell]))
+	EventBus.execute_turn_requested.emit()
+	await board.turn_presented
+	await tests.get_tree().process_frame
+	var live := checkpoints.duplicate()
+	checkpoints.clear()
+	_order(pair[0], "reload", pair[0].cell)
+	var draft := pair[0].planned_action
+	EventBus.replay_turn_requested.emit(1)
+	var actor := board.get_all_units()[0]
+	actor.move_speed_per_cell = 0.4
+	var completions := []
+	actor.movement_complete.connect(func(): completions.append(actor.cell))
+	var pause := panel.find_child("pause", true, false) as Button
+	var speed := panel.find_child("speed", true, false) as Button
+	await tests.get_tree().create_timer(0.1).timeout
+	var ok := pause.is_visible_in_tree()
+	if ok:
+		var position := actor.position
+		pause.pressed.emit()
+		speed.pressed.emit()
+		speed.pressed.emit()
+		await tests.get_tree().create_timer(0.5).timeout
+		ok = board.replaying and actor.position == position and checkpoints.is_empty() \
+			and completions.is_empty() and pause.text == "Resume" and speed.text == "4×"
+		pause.pressed.emit()
+	if board.replaying:
+		await EventBus.replay_finished
+	ok = ok and checkpoints == live and completions == [Vector2.RIGHT] and pair[0].planned_action == draft
+	panel.free()
+	board.free()
+	if ok:
+		tests._pass("Paused movement stays fixed through speed changes and resumes to the live checkpoints")
+	else:
+		tests._fail("Replay movement, pause, speed changes or draft restoration failed")
+	return ok

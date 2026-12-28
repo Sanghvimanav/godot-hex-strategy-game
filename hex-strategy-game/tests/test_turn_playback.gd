@@ -257,7 +257,7 @@ static func _skip_movement(tests: Node) -> bool:
 	if board.turn_number == 1:
 		await board.turn_presented
 	await tests.get_tree().create_timer(0.5).timeout
-	var ok: bool = available and completed.is_empty() and not skip.visible and actor.cell == Vector2(1, 0) \
+	var ok: bool = available and completed.is_empty() and not skip.is_visible_in_tree() and actor.cell == Vector2(1, 0) \
 		and board.turn_number == 2 and board.match_session.history().size() == 1 \
 		and panel.lines_container.get_child_count() > 0 and "▶" not in panel.header.text
 	board.free()

@@ -37,3 +37,6 @@ signal tile_resource_depleted(q: int, r: int, resource_type: String, reason: Str
 
 signal playback_changed(active: bool)
 signal skip_playback_requested
+signal cycle_playback_speed_requested
+signal toggle_replay_pause_requested
+signal playback_controls_changed(rate: float, replay: bool, paused: bool)
