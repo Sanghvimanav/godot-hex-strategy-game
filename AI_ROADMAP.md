@@ -2,6 +2,8 @@
 
 [Competitive AI specification](docs/ai/competitive-ai-spec.md) · [Implementation plan and ticket review](docs/ai/implementation-plan.md)
 
+[Read-only research status command](docs/ai/research-status.md)
+
 ## Status after supervised pilot #140
 
 The handwritten champion remains the default. Both [smoke comparisons](docs/ai/research-pilot.md) were inconclusive. The [diagnostic replay](docs/ai/pilot-trace.md) found zero replacements across 186 decisions, so these comparisons could not test ranking changes. The [seven-day campaign](docs/ai/research-campaign.md) remains inactive pending separate owner approval. The [scheduler](docs/ai/research-schedule.md) is a simulation.

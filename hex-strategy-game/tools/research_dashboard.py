@@ -16,6 +16,7 @@ from research_execution import OUTCOME, private_root
 from research_league import DOCS, leaderboard, summary
 from research_resources import budget_summary
 import weakness_report
+from research_status import overview
 
 
 class Snapshot(Controller):
@@ -112,7 +113,8 @@ def reviewed_weaknesses(pairs, controller, runs):
 
 
 class Dashboard:
-    def __init__(self, root=None, screens=(), roster=None, pairs=()):
+    def __init__(self, root=None, screens=(), roster=None, pairs=(), *, probe=None):
+        self.probe = probe
         if root and screens:
             raise ValueError("Select one evidence pool")
         self.root = root
@@ -123,17 +125,19 @@ class Dashboard:
     def summary(self):
         data = dict(mode="unavailable", index="unavailable", resources=None, experiments=[],
                     archive=not self.root, league=None, weaknesses=None, pool="development" if self.root else "validation")
+        now = datetime.now(timezone.utc)
         runs = {}
         if self.root:
             try:
                 controller = Snapshot(self.root)
                 index, events = controller.indexed_events()
                 data.update(mode=controller.status()["mode"], index=index,
-                            resources=budget_summary(events, datetime.now(timezone.utc)))
+                            resources=budget_summary(events, now))
                 items = controller.status()["experiments"]
                 closed = {arm for event in events if event["action"] == "iteration"
                           for arm in event["decision"].get("closed_arms", [])}
             except BAD_INPUT:
+                data["operations"] = overview(data, self.roster, now)
                 return data
         else:
             items = self.screens
@@ -198,6 +202,8 @@ class Dashboard:
                 data["arms"] = self.pairs[0]
             except BAD_INPUT + (ArithmeticError,):
                 data["weaknesses"] = "unavailable"
+        if self.root:
+            data["operations"] = overview(data, self.roster, now, controller, self.probe)
         return data
 
     def replay(self, exp, game_id):

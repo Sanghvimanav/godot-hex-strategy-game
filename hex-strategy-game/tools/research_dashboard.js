@@ -19,8 +19,32 @@ const options = (items,selected) => items.map(([id,label]) =>
   `<option value="${id}" ${id===selected?'selected':''}>${label}</option>`).join('');
 let data, rows, done, boards, weak, version=0;
 
+function operations(){
+  const o=data.operations;
+  if(!o) return '';
+  const list=values=>Array.isArray(values)?values.join(', ')||'None':title(values);
+  const last=o.last_verified_run, report=o.supervised, inventory=o.recovery, meter=o.weekly_meter;
+  const scope=meter.exception;
+  const summary=typeof report==='string'?title(report):
+    `${report.verified} of ${report.expected} verified · ${report.pending_games} pending · ${report.complete?'Complete':'Partial'}`;
+  const counts=typeof inventory==='string'?title(inventory):
+    Object.entries(inventory).map(([k,v])=>v+' '+k).join(' · ');
+  return panel('Research status',note(`As of ${new Date(o.as_of).toLocaleString()} · Integration <code>${o.integration_revision}</code>`)+
+    table(['Controller','Campaign','Check-ins','Power','Pending games'],
+      [[title(o.controller),title(o.campaign),title(o.check_ins),o.power,o.pending_games]])+
+    note(`Admission blockers · ${list(o.admission_blockers)}. <a href="#resources">Inspect resource limits →</a>`))+
+    '<div class="split">'+panel('Evidence',table(['Source','Latest snapshot'],[
+      ['Champion',title(o.champion)],['Last verified run',last.id?last.id+' · '+last.at:title(last)],
+      ['Supervised report',summary],['Recovery inventory',counts]]))+
+    panel('Operator context',note(title(o.operator_context)+(o.observed_at?' · '+o.observed_at:''))+
+      table(['Review','Scope'],[['Retained Challengers',list(o.retained_challengers)],
+        ['Unanswered questions',list(o.unanswered_questions)],['Approval',title(o.approval_scope)],
+        ['Weekly meter',title(meter.status)],['Meter exception',scope?scope.attempt_id+' until '+scope.expires_at:'None recorded']])+
+      note('This view cannot authorize work.'))+'</div>';
+}
+
 function overview(){
-  if(!data.archive && data.mode==='unavailable') return note('Controller unavailable. Check the private root and journal.');
+  if(!data.archive && data.mode==='unavailable') return operations()+note('Controller unavailable. Check the private root and journal.');
   const games = done.flatMap(r=>r.games);
   const pending = rows.filter(r=>['planned','in_progress'].includes(r.status));
   const overall = weak?.overall;
@@ -43,7 +67,7 @@ function overview(){
       `<div class="track"><progress aria-label="${name} ${i?'trial':'control'}" class="${i?'trial':''}" value="${arm.score??0}" max="1"></progress>${pct(arm.score)}</div>`).join('')}</div>${delta(s.delta_pp)}</div>`).join('')+
     note(`Resolved games only. Counting caps as losses gives ${pct(overall.control.caps_as_losses)} for control and ${pct(overall.trial.caps_as_losses)} for trial.`)) :
     panel('Experiment activity',work(rows.slice(-6)));
-  return head+`<div class="split"><div>${comparisons}</div><div>`+coverage+
+  return operations()+head+`<div class="split"><div>${comparisons}</div><div>`+coverage+
     panel('Loss review',overall ?
       note(weak.ranking.length ? `${title(weak.ranking[0].hypothesis)} leads with ${weak.ranking[0].frequency} affected matchups.` : 'No ranked hypotheses.')+
       '<a href="#weaknesses">Review regressions →</a>' : weaknessEmpty())+
@@ -115,7 +139,10 @@ function weaknesses(){
 function resources(){
   const r=data.resources;
   if(!r) return note('Resource use and remaining limits unavailable. Select a valid private controller root for daily accounting.');
-  return panel('Daily limits · '+r.day+' Pacific',table(['Resource','Used','Reserved','Remaining'],
+  const meter=data.operations.weekly_meter;
+  return panel('Weekly meter',note(title(meter.status))+(meter.observed_at?
+    table(['Used','Observed','Reset','Blocker'],[[meter.used,meter.observed_at,meter.reset_at,title(meter.blocker)]]):''))+
+    panel('Daily limits · '+r.day+' Pacific',table(['Resource','Used','Reserved','Remaining'],
     [['games','Games'],['seconds','Compute seconds'],['incremental_usd','Incremental USD']].map(([k,name])=>[name,r[k].used,r[k].reserved,r[k].remaining]))+
     note('The ledger includes outstanding reservations. Remaining capacity does not authorize dispatch.'))+
     panel('Controller',note(`Mode · ${title(data.mode)}　 SQLite index · ${title(data.index)}`));

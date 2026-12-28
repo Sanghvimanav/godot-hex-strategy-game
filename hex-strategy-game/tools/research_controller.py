@@ -384,6 +384,8 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     for action in ("dry-run", "queue", "status", "start", "pause", "resume", "stop", "rebuild"):
         command = commands.add_parser(action)
+        if action == "status":
+            command.add_argument("--overview", action="store_true", help="Redacted read-only dashboard overview")
         if action in ("dry-run", "queue"):
             command.add_argument("plan", type=Path)
         if action not in ("dry-run", "status", "rebuild"):
@@ -421,8 +423,14 @@ def main():
             result = controller.report(args.experiment_id)
         elif args.action == "replay":
             result = controller.replay(args.experiment_id, args.game_id)
-        elif args.action in ("status", "rebuild"):
-            result = getattr(controller, args.action)()
+        elif args.action == "status":
+            if args.overview:
+                from research_dashboard import Dashboard
+                result = Dashboard(root=args.root).summary()["operations"]
+            else:
+                result = controller.read_snapshot()
+        elif args.action == "rebuild":
+            result = controller.rebuild()
         else:
             result = getattr(controller, args.action)(args.reason)
     except (KeyError, TypeError, IndexError, AttributeError):

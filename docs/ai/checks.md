@@ -26,6 +26,8 @@ changes before relying on that result. Python reports skips for missing
 private T20 and human recordings in both modes. Godot Tests runs the
 mirrored fixture on relevant changes. It needs no private data or PyTorch.
 
+See [read-only research status](research-status.md) for the controller and dashboard snapshot.
+
 ## Audit the stopped pilot
 
 Run `scripts/ai experiment audit` with the private #140 archive available
