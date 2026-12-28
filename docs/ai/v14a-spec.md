@@ -58,6 +58,14 @@ Prioritize preventable command captures, Terran positioning, both sides’ forec
 
 Plan completion-driven analysis with 30-minute checks, nightly recovery review, a daily 08:00 Pacific summary and weekly review. Skip idle analysis. Alert on serious regression, qualification, blockers or owner decisions. The local read-only dashboard covers overview, live Arena and replays, history, league, weaknesses and resources. Show actual capability measures and label missing human evidence.
 
+### Operational follow-up from #194
+
+- Extend the read-only dashboard from #138 with a timestamped view of the integration revision, champion, retained Challengers, last verified run, pending games, unanswered questions and admission blockers. Show power, resources, approval scope and separate controller, campaign and check-in states. Mark stale or unknown values explicitly. Reading status must never activate work.
+- Where weekly metering applies, preserve prior readings and distinguish a normal reset from a conflicting reset date or a decrease within the same window. Test that unresolved discrepancies block admission and that a scoped owner exception expires without carrying into a later run. Do not reset ledgers.
+- Link the status command from the AI navigation guide. Reuse the recovery inventory in #197 and supervised reports in #198. Test with synthetic records and keep private evidence local.
+
+See [read-only research status](research-status.md).
+
 ## Testing decisions
 
 Use test-first development through public controller behavior, existing Godot Arena games, replay and record verification. Check observable results against known comparisons. Exercise concurrent budget reservation, interruption, duplicate notifications, recovery, sleep, stop across restart, invalid inputs, retention and privacy. Require structured diagnostics, independent specification and implementation reviews, and passing Godot and Python regression suites. Keep automated tests isolated from real schedules, charges and promotion data.

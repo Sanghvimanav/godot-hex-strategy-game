@@ -121,6 +121,18 @@ class Replacement(unittest.TestCase):
     def preview(self):
         return self.restart().preview(self.plans, live_workers=set())["arms"][0]
 
+    def test_weekly_conflict_blocks_replacement_and_preserves_paused_journal(self):
+        self.interrupt()
+        reset = self.now.replace(day=2)
+        for used in (80, 20):
+            self.controller.record_meter(used, reset, "fixture", observed_at=self.now)
+        approval = self.preview()["approval_sha256"]
+        before = self.controller.status()
+        with self.assertRaisesRegex(ValueError, "weekly_usage_decreased"):
+            with self.replace(approval):
+                self.fail("meter conflict allowed replacement")
+        self.assertEqual(self.controller.status(), before)
+
     def test_post_receipt_replaces_only_missing_seat_once(self):
         receipt = dict(game_id=self.games[0], outcome="draw", sha256="a" * 64)
         self.interrupt(2, [receipt, receipt])

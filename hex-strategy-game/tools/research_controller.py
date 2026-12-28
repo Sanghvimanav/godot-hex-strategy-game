@@ -15,7 +15,8 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from research_recovery import validate_recovery_event
+import research_meter
+from research_recovery import attempt_id, split_attempt, validate_recovery_event
 from experiment_records import COMMIT_SHA_PATTERN, validate_record
 
 
@@ -118,6 +119,12 @@ class _Transaction(dict):
             self["experiments"][event["experiment_id"]] = {
                 "plan": event["plan"], "attempt_id": event["attempt_id"], "evidence": []
             }
+        elif event["action"] == "meter":
+            research_meter.apply(self, event)
+        elif event["action"] == "meter_exception":
+            self["meter_exception"] = event
+        elif event["action"] == "meter_expired":
+            self.pop("meter_exception", None)
         elif event["action"] == "simulation":
             self.update(simulation=True, pending={}, delivery_failures=[])
         elif event["action"] == "schedule":
@@ -148,8 +155,8 @@ class _Transaction(dict):
             self._validate_recovery(event["experiment_id"], event["attempt_id"], event["data"], event["retry"])
             if event["retry"]:
                 item = self["experiments"][event["experiment_id"]]
-                identity, number = item["attempt_id"].split(":")
-                item["attempt_id"] = f"{identity}:{int(number) + 1}"
+                identity, number = split_attempt(item["attempt_id"])
+                item["attempt_id"] = attempt_id(identity, number + 1)
         elif event["action"] not in {"reserve", "usage", "finish", "iteration", "qualification"}:
             raise ValueError("Unknown queue event")
         self["events"].append(event)
@@ -160,12 +167,21 @@ class _Transaction(dict):
             raise ValueError("Expected a resource event")
         if action == "reserve" and self["mode"] in {"paused", "stopped"}:
             raise ValueError("Admission blocked by controller")
+        if action == "reserve" and "meter" in self:
+            now = datetime.fromisoformat(details["since"])
+            if reason_blocked := research_meter.blocker(self, now, details["experiment"], details["attempt"]):
+                raise ValueError(reason_blocked)
         self._append(action, reason, **details)
 
     def _append(self, action, reason, **details):
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("reason required")
         self._apply(dict(action=action, reason=reason, at=datetime.now(timezone.utc).isoformat(), **details))
+
+    def expire_meter(self, now):
+        if owner := self.get("meter_exception"):
+            if now >= datetime.fromisoformat(owner["expires_at"]):
+                self._append("meter_expired", "Owner exception expired", attempt_id=owner["attempt_id"])
 
     def pause(self, reason):
         if self["mode"] in {"idle", "running"}:
@@ -234,8 +250,12 @@ class Controller:
                 pending.unlink(missing_ok=True)
 
     def status(self):
-        with self.locked_status() as state:
-            return dict(state)
+        try:
+            return dict(self.read_snapshot())
+        except FileNotFoundError:
+            if (self.root / "queue.lock").exists() or (self.root / "queue.sqlite").exists():
+                raise ValueError("Missing research journal, restore from backup")
+            return dict(_Transaction([]))
 
     def queue(self, plan, reason):
         identity = _validate_plan(plan)
@@ -248,8 +268,20 @@ class Controller:
                 research_iteration.protect_validation(state, plan)
                 if "iteration" in plan:
                     research_iteration.freeze(state, plan)
-                state._append("queue", reason, experiment_id=identity, attempt_id=identity + ":1", plan=plan)
+                state._append("queue", reason, experiment_id=identity, attempt_id=attempt_id(identity), plan=plan)
             return dict(state)
+
+    def record_meter(self, used, reset_at, reason, *, observed_at=None, reconcile=False):
+        with self.locked_status() as state:
+            observed = observed_at or datetime.now(timezone.utc)
+            state._append("meter", reason, reconcile=reconcile, **research_meter.reading(used, reset_at, observed))
+            return research_meter.status(state, observed)
+
+    def approve_meter(self, attempt_id, expires_at, reason, *, now=None):
+        with self.locked_status() as state:
+            now = now or datetime.now(timezone.utc)
+            state._append("meter_exception", reason, **research_meter.approval(state, attempt_id, expires_at, now))
+            return research_meter.status(state, now)
 
     def start(self, reason):
         with self.locked_status() as state:
@@ -384,6 +416,8 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     for action in ("dry-run", "queue", "status", "start", "pause", "resume", "stop", "rebuild"):
         command = commands.add_parser(action)
+        if action == "status":
+            command.add_argument("--overview", action="store_true", help="Redacted read-only dashboard overview")
         if action in ("dry-run", "queue"):
             command.add_argument("plan", type=Path)
         if action not in ("dry-run", "status", "rebuild"):
@@ -401,6 +435,15 @@ def main():
     command = commands.add_parser("confirmation")
     command.add_argument("receipt", type=Path)
     command.add_argument("--approved-sha256", required=True)
+    command = commands.add_parser("meter")
+    command.add_argument("used", type=int)
+    command.add_argument("--reconcile", action="store_true")
+    command.add_argument("--reset-at", required=True, type=datetime.fromisoformat)
+    command.add_argument("--reason", required=True)
+    command = commands.add_parser("approve-meter")
+    command.add_argument("attempt_id")
+    command.add_argument("--expires-at", required=True, type=datetime.fromisoformat)
+    command.add_argument("--reason", required=True)
     command = commands.add_parser("import-evidence")
     command.add_argument("experiment_id")
     command.add_argument("bundle", type=Path)
@@ -423,6 +466,10 @@ def main():
             result = Recovery(controller).preview(json.loads(args.plans.read_text()), live_workers=workers)
         elif args.action == "confirmation":
             result = controller.confirmation(args.receipt, approved_sha256=args.approved_sha256)
+        elif args.action == "meter":
+            result = controller.record_meter(args.used, args.reset_at, args.reason, reconcile=args.reconcile)
+        elif args.action == "approve-meter":
+            result = controller.approve_meter(args.attempt_id, args.expires_at, args.reason)
         elif args.action == "import-evidence":
             result = controller.import_evidence(args.experiment_id, args.bundle, approved_sha256=args.approved_sha256)
         elif args.action == "iterate":
@@ -433,8 +480,14 @@ def main():
             result = controller.report(args.experiment_id)
         elif args.action == "replay":
             result = controller.replay(args.experiment_id, args.game_id)
-        elif args.action in ("status", "rebuild"):
-            result = getattr(controller, args.action)()
+        elif args.action == "status":
+            if args.overview:
+                from research_dashboard import Dashboard
+                result = Dashboard(root=args.root).summary()["operations"]
+            else:
+                result = controller.read_snapshot()
+        elif args.action == "rebuild":
+            result = controller.rebuild()
         else:
             result = getattr(controller, args.action)(args.reason)
     except (KeyError, TypeError, IndexError, AttributeError):
