@@ -14,6 +14,8 @@ var phases: Array[Dictionary] = []
 var final_state: Dictionary
 var capture: Dictionary
 var outcome: Dictionary
+# Transitional local animation input. Excluded from serialization and history.
+var legacy_recording: Dictionary
 
 
 func begin_phase(name: String) -> Dictionary:
@@ -202,13 +204,21 @@ static func rebuild_state(opening: Dictionary, checkpoints: Array, phase_count: 
 	return state
 
 
-func to_dict() -> Dictionary:
-	var data := {
+func _data() -> Dictionary:
+	return {
 		"version": VERSION, "match_id": match_id, "instance_id": instance_id,
 		"resolved_turn": resolved_turn, "starting_state": starting_state, "orders": orders,
 		"phases": phases, "final_state": final_state, "capture": capture, "outcome": outcome,
 	}
-	return encode_record(data)
+
+
+func is_valid() -> bool:
+	var data := _data()
+	return _safe(data, false) and _valid(data, false)
+
+
+func to_dict() -> Dictionary:
+	return encode_record(_data())
 
 
 static func encode_record(data: Dictionary) -> Dictionary:

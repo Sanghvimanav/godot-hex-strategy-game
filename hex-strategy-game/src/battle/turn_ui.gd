@@ -359,3 +359,5 @@ func show_offline_result(outcome: Dictionary) -> void:
 	turn_label.text = "Draw" if outcome.winner == "" else "%s wins" % str(outcome.winner).capitalize()
 	if outcome.termination_reason == "invalid_plan":
 		turn_label.text = "Planning failed"
+	elif outcome.termination_reason == "resolution_failed":
+		turn_label.text = "Turn resolution failed"

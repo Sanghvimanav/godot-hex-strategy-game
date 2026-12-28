@@ -28,6 +28,7 @@ static func resolve_turn(
 	result.starting_state = game_state.duplicate(true)
 	result.orders = player_actions.duplicate(true)
 	var simulation := _simulate(game_state, player_actions, result)
+	result.legacy_recording = simulation.recording
 	result.final_state = simulation.next_state
 	result.capture = simulation.capture
 	result.outcome = simulation.outcome
