@@ -15,6 +15,9 @@ const SPEEDS := [1.0, 2.0, 4.0, 0.5]
 var _board: UnitsContainer
 var _speed_index := 0
 var _paused := false
+var _completed := 0
+var _in_phase := false
+var _seeking := false
 var _rate := 1.0
 var _skipped := false
 var _aborted := false
@@ -60,8 +63,40 @@ func _update_rate() -> void:
 	EventBus.playback_controls_changed.emit(SPEEDS[_speed_index], _board.replaying, _paused)
 
 
+func _navigation_changed() -> void:
+	if _board.replaying:
+		EventBus.replay_navigation_changed.emit(_in_phase or _completed > 0, _completed < _view.phases.size())
+
+
+func _step(direction: int) -> void:
+	# During animation the previous boundary is this phase's opening.
+	var target := _completed if _in_phase and direction < 0 else _completed + direction
+	if target >= 0 and target <= _view.phases.size():
+		_seek(target, true)
+
+
+func _restart() -> void:
+	_seek(0, _paused)
+
+
+func _seek(count: int, paused: bool) -> void:
+	if _skipped:
+		return
+	_seeking = true
+	_in_phase = false
+	_completed = count
+	_paused = paused
+	clear_feedback()
+	for unit in _board.get_all_units():
+		unit.cancel_animation()
+	_board.apply_display_state(TurnResult.rebuild_state(_view.starting_state, _view.phases, count))
+	Summary.show(_view, count - 1, false, true)
+	_update_rate()
+	_navigation_changed()
+
+
 func _wait_if_paused() -> void:
-	while _paused and not _skipped:
+	while _paused and not _skipped and not _seeking:
 		await _board.get_tree().process_frame
 		if not is_instance_valid(_board) or not _board.is_inside_tree():
 			abort()
@@ -83,6 +118,12 @@ func play(board: UnitsContainer, view: Dictionary) -> bool:
 		return false
 	_view = view
 	_board = board
+	_completed = 0
+	_in_phase = false
+	_seeking = false
+	if board.replaying:
+		EventBus.replay_step_requested.connect(_step)
+		EventBus.replay_restart_requested.connect(_restart)
 	EventBus.toggle_replay_pause_requested.connect(_toggle_pause)
 	EventBus.cycle_playback_speed_requested.connect(_cycle_speed)
 	_skipped = false
@@ -91,47 +132,60 @@ func play(board: UnitsContainer, view: Dictionary) -> bool:
 	EventBus.playback_changed.emit(true)
 	EventBus.show_replay_summary.emit([], "Turn %d actions" % view.resolved_turn)
 	board.apply_display_state(view.starting_state)
+	_navigation_changed()
 	_update_rate()
 	await board.get_tree().process_frame
 	if not is_instance_valid(board) or not board.is_inside_tree():
 		abort()
-	await _wait_if_paused()
-	for index in view.phases.size():
-		if _skipped:
+	while not _skipped:
+		_seeking = false
+		await _wait_if_paused()
+		if _seeking or _skipped:
+			continue
+		if _completed == view.phases.size():
 			break
+		var index := _completed
 		var phase: Dictionary = view.phases[index]
 		if not Summary.observable(phase):
+			_completed += 1
 			continue
+		_in_phase = true
+		_navigation_changed()
 		phase_started.emit(index, phase)
 		await _wait_if_paused()
-		if _skipped:
-			break
+		if _skipped or _seeking:
+			continue
 		var opening := TurnResult.rebuild_state(view.starting_state, view.phases, index)
 		if not _matches_checkpoint(board, opening):
 			push_warning("Playback display diverged. Restoring phase opening.")
 			board.apply_display_state(opening)
 		var completed := await _play_phase(board, phase)
 		clear_feedback()
-		if _skipped:
-			break
+		if _skipped or _seeking:
+			continue
 		if not completed:
 			push_warning("Playback animation interrupted. Restoring phase outcome.")
 			for unit in board.get_all_units():
 				unit.cancel_animation()
 		board.apply_display_state(TurnResult.rebuild_state(view.starting_state, view.phases, index + 1))
+		_completed += 1
+		_in_phase = false
+		_navigation_changed()
 		phase_finished.emit(index, phase)
-		await _wait_if_paused()
 	if _skipped and is_instance_valid(board):
 		for unit in board.get_all_units():
 			unit.cancel_animation()
 	var accepted := not _aborted
 	if accepted:
-		if _skipped or not view.phases.any(Summary.observable):
-			Summary.show(view, view.phases.size() - 1)
+		# Clear the checkpoint highlight even when only empty phases remained.
+		Summary.show(view, view.phases.size() - 1)
 		board.apply_display_state(view.final_state)
 	if is_instance_valid(board):
 		for unit in board.get_all_units():
 			unit.set_animation_rate(1.0)
+	if EventBus.replay_step_requested.is_connected(_step):
+		EventBus.replay_step_requested.disconnect(_step)
+		EventBus.replay_restart_requested.disconnect(_restart)
 	_board = null
 	_paused = false
 	EventBus.toggle_replay_pause_requested.disconnect(_toggle_pause)
@@ -172,7 +226,7 @@ func _play_phase(board: UnitsContainer, phase: Dictionary) -> bool:
 	# a removed node, a stopped sprite or a cancelled tween.
 	var elapsed := 0.0
 	while not tracks.is_empty():
-		if _skipped or elapsed > 10.0:
+		if _skipped or _seeking or elapsed > 10.0:
 			return false
 		for id in tracks.keys():
 			if not is_instance_valid(actors[id]):
@@ -208,7 +262,7 @@ func _play_phase(board: UnitsContainer, phase: Dictionary) -> bool:
 	var units := board.get_all_units()
 	elapsed = 0.0
 	while _feedback_pending(units):
-		if _skipped or elapsed > 3.0:
+		if _skipped or _seeking or elapsed > 3.0:
 			return false
 		await board.get_tree().process_frame
 		if not is_instance_valid(board) or not board.is_inside_tree():

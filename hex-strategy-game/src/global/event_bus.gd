@@ -39,4 +39,7 @@ signal playback_changed(active: bool)
 signal skip_playback_requested
 signal cycle_playback_speed_requested
 signal toggle_replay_pause_requested
+signal replay_step_requested(direction: int)
+signal replay_restart_requested
+signal replay_navigation_changed(can_previous: bool, can_next: bool)
 signal playback_controls_changed(rate: float, replay: bool, paused: bool)
