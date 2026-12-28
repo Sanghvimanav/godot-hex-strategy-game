@@ -12,8 +12,8 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 ## Resolves one simultaneous turn without mutating either input.
 ## Capture progress and outcome are derived only for two-sided command maps.
-static func simulate_turn(game_state: Dictionary, player_actions: Dictionary) -> Dictionary:
-	return _simulate(game_state, player_actions, null)
+static func simulate_turn(game_state: Dictionary, player_actions: Dictionary, legacy_replay_ids := false) -> Dictionary:
+	return _simulate(game_state, player_actions, null, legacy_replay_ids)
 
 
 ## Resolve an isolated played turn with the same rules as a hypothetical turn.
@@ -36,10 +36,10 @@ static func resolve_turn(
 	return result
 
 
-static func _simulate(game_state: Dictionary, player_actions: Dictionary, result: TurnResult) -> Dictionary:
+static func _simulate(game_state: Dictionary, player_actions: Dictionary, result: TurnResult, legacy_replay_ids := false) -> Dictionary:
 	var next_state: Dictionary = game_state.duplicate(true)
 	var actions_copy: Dictionary = player_actions.duplicate(true)
-	var recording: Dictionary = TurnExecutionCore.execute_turn(next_state, actions_copy, result)
+	var recording: Dictionary = TurnExecutionCore.execute_turn(next_state, actions_copy, result, legacy_replay_ids)
 	var hexes = game_state.get("command_hexes", {})
 	var capture := {}
 	if hexes is Dictionary and hexes.size() == 2:

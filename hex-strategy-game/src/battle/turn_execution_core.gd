@@ -459,7 +459,27 @@ static func _finalize_submitted_action_summary(submitted_by_id: Dictionary, orde
 	return summary
 
 
-static func execute_turn(game_state: Dictionary, player_actions: Dictionary, result: TurnResult = null) -> Dictionary:
+static func _highest_id(state: Dictionary) -> int:
+	var highest := 0
+	for group in state.groups:
+		for unit in group.units:
+			highest = maxi(highest, int(unit.get("unit_id", 0)))
+	return highest
+
+
+## Freeze disjoint sequences before the first roster change. Neither losing
+## the highest ID nor another side spawning can change this side's next ID.
+static func _spawn_ids(state: Dictionary) -> Dictionary:
+	if not state.has("next_unit_ids"):
+		var first := _highest_id(state) + 1
+		var ids := {}
+		for group in state.groups:
+			ids[group.name] = first + ids.size()
+		state.next_unit_ids = ids
+	return state.next_unit_ids
+
+
+static func execute_turn(game_state: Dictionary, player_actions: Dictionary, result: TurnResult = null, legacy_ids := false) -> Dictionary:
 	var recording: Dictionary = { actions = [], died_ids = [], summary = [] }
 	var submitted_summary_meta: Dictionary = _build_submitted_action_summary(game_state, player_actions)
 	var submitted_actions_by_group: Dictionary = submitted_summary_meta.get("actions_by_group", {})
@@ -739,11 +759,13 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 					spawn_cell = [int(ep[0]) if ep is Array and ep.size() > 0 else int(uc[0]), int(ep[1]) if ep is Array and ep.size() > 1 else int(uc[1])]
 				else:
 					spawn_cell = [int(uc[0]), int(uc[1])]
-				var max_id: int = 0
-				for g in game_state.get("groups", []):
-					for u in g.get("units", []):
-						max_id = maxi(max_id, int(u.get("unit_id", 0)))
-				var new_id: int = max_id + 1
+				var new_id: int
+				if legacy_ids:
+					new_id = _highest_id(game_state) + 1
+				else:
+					var ids := _spawn_ids(game_state)
+					new_id = ids[entry.group.name]
+					ids[entry.group.name] += game_state.groups.size()
 				var new_unit: Dictionary = {
 					"unit_id": new_id,
 					"def_path": spawn_path,
@@ -773,6 +795,10 @@ static func execute_turn(game_state: Dictionary, player_actions: Dictionary, res
 				_mark_submitted_action_executed(submitted_by_id, int(entry.get("submission_id", -1)))
 			_apply_phase_stat_deltas(game_state, phase_spawn_health_delta_by_id, phase_spawn_energy_delta_by_id, recording, result)
 
+	if not legacy_ids and not recording.died_ids.is_empty():
+		_spawn_ids(game_state)
+	if result != null and game_state.has("next_unit_ids"):
+		result.phases.back()["next_unit_ids"] = game_state.next_unit_ids.duplicate()
 	for group in game_state.get("groups", []):
 		var units: Array = group.get("units", [])
 		var died: Array = recording.get("died_ids", [])

@@ -6,7 +6,7 @@ const MOUNTAIN := "res://src/unit/definitions/mountain.tres"
 
 
 static func run_all(tests: Node) -> bool:
-	return _unseen_shot(tests) and _moving_sight(tests) and _round_trip(tests) and _summary(tests) and _reentry(tests)
+	return _spawn_identity(tests) and _unseen_shot(tests) and _moving_sight(tests) and _round_trip(tests) and _summary(tests) and _reentry(tests)
 
 
 static func _shot(uid: int, x: int) -> TurnResult:
@@ -151,4 +151,28 @@ static func _reentry(tests: Node) -> bool:
 		tests._fail("Re-entry must reconstruct the visible roster without exposing a hidden path")
 		return false
 	tests._pass("Re-entry")
+	return true
+
+static func _spawn_identity(tests: Node) -> bool:
+	var opening := {"turn": 1, "groups": [
+		{"name": "blue", "resources": {"people": 3}, "units": [
+			{"unit_id": 4, "def_path": SCOUT, "cell": [0, 0], "health": 3}]},
+		{"name": "red", "resources": {"people": 3}, "units": [
+			{"unit_id": 5, "def_path": SCOUT, "cell": [9, 0], "health": 1}]},
+	]}
+	var views := []
+	for key in ["explode", "reload", "spawn_scout"]:
+		var session := MatchSession.new(opening, "game", "one", 0, false)
+		var first := session.submit({"red": [{"unit_id": 5, "action_key": key, "end_point": [9, 0]}]})
+		var restored := TurnResult.from_dict(JSON.parse_string(JSON.stringify(first.to_dict())))
+		var resumed := MatchSession.new(restored.reconstruct(8), "game", "one", 0, false)
+		var second := resumed.submit({"blue": [{"unit_id": 4, "action_key": "spawn_scout", "end_point": [0, 0]}]})
+		var child: int = second.phases[6].actions[0].spawned_unit_id
+		views.append(View.to_dict(View.prepare(second, "blue")))
+		var replay := PureStateReplayV1.build(opening, session.history() + resumed.history())
+		if child == 5 or views.back() != views.front() or replay.result.final_state_hash != PureStateHash.hash_state(resumed.state()) \
+				or not PureStateReplayV1.verify(replay).verified:
+			tests._fail("A restored spawn must never reuse an ID or disclose a hidden death or spawn")
+			return false
+	tests._pass("Private stable spawn IDs survive restoration and independent replay")
 	return true

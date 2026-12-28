@@ -193,6 +193,8 @@ static func rebuild_state(opening: Dictionary, checkpoints: Array, phase_count: 
 				state.tile_resources.erase(key)
 			else:
 				state.tile_resources[key] = value.duplicate(true) if value is Dictionary else value
+		if phase.has("next_unit_ids"):
+			state["next_unit_ids"] = phase.next_unit_ids.duplicate()
 		if phase.has("next_turn"):
 			state["turn"] = phase.next_turn
 		if phase.has("turn_outcome"):
@@ -349,6 +351,8 @@ static func _valid_phase(phase: Dictionary, player_view: bool) -> bool:
 			if not (event is Dictionary and event.get("unit_id") is int and event.get("group") is String
 					and _position(event.get("unit")) and event.unit.get("unit_id") == event.unit_id and event.get("event") in ["appear", "disappear"]):
 				return false
+	if phase.has("next_unit_ids") and (player_view or phase.name != "spawn" or not phase.next_unit_ids is Dictionary):
+		return false
 	if phase.has("next_turn") and (phase.name != "end of turn" or not phase.next_turn is int):
 		return false
 	if phase.has("turn_outcome") and (phase.name != "end of turn" or not phase.turn_outcome is Dictionary):

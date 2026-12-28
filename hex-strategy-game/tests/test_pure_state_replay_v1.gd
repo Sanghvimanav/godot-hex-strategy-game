@@ -121,6 +121,15 @@ static func _test_replay_round_trip_verifies(tests: Node) -> bool:
 	if not saw_elimination or not saw_executed_action:
 		tests._fail("ReplayV1 should include reason-coded execution/elimination events")
 		return false
+	# Historical records have no allocation metadata and retain raw turns.
+	var old_state: Dictionary = fixture.game_state.duplicate(true)
+	old_state.groups[1].units.clear()
+	replay.erase("stable_spawn_ids")
+	replay.turns[0].state_hash_after = PureStateHash.hash_state(old_state)
+	replay.result.final_state_hash = replay.turns[0].state_hash_after
+	if not PureStateReplayV1.verify(replay).verified:
+		tests._fail("Historical raw hashes must remain verifiable after elimination")
+		return false
 	tests._pass("replay round trip verifies")
 	return true
 

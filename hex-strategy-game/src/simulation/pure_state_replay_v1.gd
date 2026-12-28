@@ -23,6 +23,7 @@ static func build(initial_state: Dictionary, turns: Array, options: Dictionary =
 	var replay := {
 		"schema": SCHEMA_NAME,
 		"schema_version": SCHEMA_VERSION,
+		"stable_spawn_ids": true,
 		"rules_version": str(options.get("rules_version", "")),
 		"initial_state": initial_state.duplicate(true),
 		"initial_state_hash": PureStateHash.hash_state(initial_state),
@@ -159,7 +160,7 @@ static func verify(replay: Dictionary) -> Dictionary:
 		var submitted_variant: Variant = turn.get("submitted_actions", {})
 		if not (submitted_variant is Dictionary):
 			return _verify_error("invalid_submitted_actions", recorded_turn, "", "")
-		var simulation := PureStateSimulator.simulate_turn(state, submitted_variant)
+		var simulation := PureStateSimulator.simulate_turn(state, submitted_variant, not replay.get("stable_spawn_ids", false))
 		var next_state_variant: Variant = simulation.get("next_state", {})
 		if not (next_state_variant is Dictionary):
 			return _verify_error("simulation_failed", recorded_turn, "", "")
