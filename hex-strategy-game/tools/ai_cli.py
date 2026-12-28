@@ -95,7 +95,7 @@ def main(args):
     elif args[:2] == ["experiment", "audit"] and len(args) <= 3:
         audit(Path(args[2]) if len(args) == 3 else None)
     else:
-        raise ValueError("Usage: scripts/ai doctor | test [--integration] | replay --help | experiment audit [QUEUE] | experiment validate PLAN")
+        raise ValueError("Usage: scripts/ai doctor | test [--integration] | supervised --help | replay --help | experiment audit [QUEUE] | experiment validate PLAN")
 
 
 if __name__ == "__main__":

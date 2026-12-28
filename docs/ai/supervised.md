@@ -1,0 +1,98 @@
+# Supervised development comparisons
+
+One command previews tracks, race and survival. No campaign, scheduler, retries,
+secrets, spend or measured evidence are enabled by this change. A plan or
+digest alone grants no permission. Leave the controller and check-ins paused.
+
+## Preview
+
+Save this synthetic historical example outside Git. The full control and
+Challenger SHAs identify the source of each arm. The checkout SHA identifies
+the separate runner. Use the original record timestamp to reproduce a plan.
+
+```json
+{
+  "schema": 1,
+  "kind": "survival",
+  "control": "c80142c20744c379588636a64108fd9df9e8cc55",
+  "challenger": "2eaeb7e8df12fe02e5636a0d4f14be843a5d18aa",
+  "checkout": "cccccccccccccccccccccccccccccccccccccccc",
+  "created_at": "2026-12-26T00:00:00+00:00"
+}
+```
+
+```sh
+scripts/ai supervised "$plan" --root "$root"
+scripts/ai supervised "$plan" --root "$root" --report
+```
+
+The default read-only JSON preview works without a queue, Git ancestry or
+Godot. Inspect the resolved plans, budgets, expected game IDs, verified counts,
+outcomes, charges and remaining work. During a run, repeat this same command.
+Use `--report` for a read-only exit check. It exits nonzero for an incomplete
+roster. Completion measures receipt coverage and settlement. Strength,
+changed decisions, statistical thresholds and advancement require separate
+review of the declared criteria. There is no promotion or qualification verdict.
+
+## Plan versions
+
+Schema 1 is read-only. It preserves the plan builders from 2eaeb7e and keeps
+the old paths intact. Use the same SHA twice for tracks, which varies flags
+within one build. Race and survival need distinct SHAs. Each original arm
+uses the control build for both seats. Revised and diagnostic arms use the
+Challenger build for both seats. Only the depth policy and tests may differ
+under the game project. No branch names, parent lookup or policy fallback.
+
+| Kind | Historical diagnostic | Historical comparison | Total games | Schema 2 comparison |
+| --- | --- | --- | ---: | --- |
+| tracks | 710013–14, four profiles | 710048–55 | 80 | 710104–111 |
+| race | 710013–14 | 710056–71 | 196 | 710088–103 |
+| survival | six protected seeds | 710072–87 | 204 | 710112–127 |
+
+Schema 2 gives every diagnostic the [six exposed openings](mirrored-report.md)
+in both seats and uses separate development ranges from the historical public
+catalog. Tracks compares cached, depth, scoring and both against Balanced.
+Race and survival compare both builds against Balanced and four frozen
+tactical opponents. Only Balanced gets the entire 16-opening block. Each
+other opponent gets its first eight. Every plan uses 4×4 work and 5000 ms
+per seat. Inspect the exact flags and aggregate limits in the preview.
+The first admitted step freezes all plans with new IDs in the shared journal.
+
+## Operator procedure for separately authorized work
+
+Use a trusted clean runner checkout and trusted local policy commits containing
+the Vanguard development adapter. This branch does not ship the gameplay
+policies. Set GODOT to a trusted absolute Godot 4.6 executable. Use the
+existing private [controller root](research-controller.md) outside Git.
+A supervised step requires a paused, previously running local controller.
+A stop, scheduled queue or simulation blocks dispatch. Admission samples
+current machine conditions and shared capacity. No historical power override
+or campaign authorization is imported.
+
+Place the reviewed [mirrored history](mirrored-report.md) at
+`$root/mirrored-history.json`. Preserve the original history and its evidence.
+The history is trusted reviewed input. The comparison recomputes each current
+row from the hashed manifest and trace against the exact frozen plan. Missing
+or incompatible history, an opposite-seat downgrade, failed exposed targets
+or a cap blocks widening. Keep history stable during review and execution.
+
+After owner review of the exact plan, root, journal, history and next arm,
+supply `--step EXPERIMENT_ID --approve SCOPE` to the preview command for one
+step only. Verify that authorization is still current. Never pipe preview
+values directly into dispatch. The CLI checks the pinned checkout, snapshots
+tracked game inputs, runs Godot with temporary user directories, verifies
+each result, charges launches and restores pause or preserves a stop.
+A script error, failed exit, invalid receipt, interrupted import or incomplete
+step returns nonzero. An abrupt controller death may leave an open reservation.
+Reconcile it before any further action.
+
+Use the [recovery procedure](research-recovery.md) after interruption.
+The preview already includes the recovery inventory. Only after confirming
+absence, settling and acknowledging the failure, add `--workers-absent` to
+the preview. A linked step additionally requires `--workers-absent` and
+`--replacement APPROVAL_SHA256` with separate owner approval for those
+exact missing IDs. Earlier receipts and charges remain attributed to the
+original attempts.
+
+Run `python3.11 -m unittest ml.tests.test_supervised` for isolated synthetic
+CLI tests. No historical checkout or private data is required.

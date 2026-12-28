@@ -84,3 +84,5 @@ handwritten Arena profile from the opening. Different legal decisions are
 allowed. The branch ends at a terminal state, the recording boundary or the
 first incompatible human order. An incompatible continuation is a diagnostic
 stop and gives no match result.
+
+See [supervised comparisons](supervised.md) for pinned local development previews and reports.
