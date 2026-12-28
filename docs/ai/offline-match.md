@@ -1,20 +1,23 @@
 # Offline single-player · #119 and #120
 
-Open **Single player**, choose **Default (Marine, Scout, Mage vs Zergling)**,
-choose Terran or Zerg, switch on **Offline AI** and press **Start Battle**.
-Give each unit an order, then press Execute or Enter. Eliminate the other
-side to win. The turn label shows the result. Return with Scenarios.
+Open **Single player → Default (Marine, Scout, Mage vs Zergling)**.
+Offline AI starts enabled with **Sentinel → Expert** (5 seconds). Choose
+Terran or Zerg and press **Start Battle**. Give each unit an order, then
+press Execute or Enter. Eliminate the other side to win. The turn label
+shows the result. Return with Scenarios.
 
-Offline AI is off initially. Selecting a scenario clears the switch. Only
-Default supports it. Campaigns, random maps, drills, multiplayer and Arena
-keep their existing paths. Local matches skip API planning, retry and
-post-game learning even with a configured key. The local seat starts planning alongside you. You can execute as soon
-as your units have orders. Replaying a previous turn pauses Execute until
-playback finishes. Clicking a stack only lists units visible to your side.
-The shared Arena Balanced profile targets 8 actions and 4 plans per
-side with handwritten GameplayAI. Its Normal budget is 500 ms. This
-changes delivery timing without promoting a new opponent. There is no turn cap.
-Repeated resting can produce a stalemate.
+To restore the previous opponent, select **Balanced → Normal** (500 ms).
+Turn **Offline AI** off for ordinary single player. Only Default supports
+this switch. Campaigns, random maps, drills and multiplayer keep their
+existing paths. [Arena Playtest](sentinel-demo.md) has its own picker.
+
+Local matches skip API planning, retry and post-game learning even with a
+configured key. The local seat starts planning alongside you. You can
+execute as soon as your units have orders. Sentinel publishes a complete
+root search and then a refinement. Submitting before either finishes can
+yield legal rests. Replaying a previous turn pauses Execute until playback
+finishes. Clicking a stack only lists units visible to your side.
+There is no turn cap. Repeated resting can produce a stalemate.
 
 ## Reproduce the scene test
 
@@ -62,8 +65,10 @@ dictionary. `completed_stage()` exposes only a number while planning.
 
 The main thread freezes GameplayAI's observation, strips fixed orders,
 retains the unit definitions and prepares legal Rest orders for every
-eligible unit. This is stage 0. A pool worker tries a search capped at
-two plans per side (stage 1), then the requested settings (stage 2).
+eligible unit. This is stage 0. For Balanced and Selective preview, a pool
+worker tries a search capped at two plans per side (stage 1), then the
+requested settings (stage 2). Sentinel uses a full root search for stage 1
+and refinement for stage 2.
 Each completed stage replaces the prior result only before the monotonic
 cutoff. A mutex guards publication and commitment. Search checks for
 cancellation after candidate generation and between replies. A running
@@ -96,13 +101,12 @@ strength advantage. Both routes use local handwritten GameplayAI with
 interruptible planner. Difficulty changes the time ceiling. Increasing it
 has no effect once stage 2 finishes.
 
-- In Single player choose Default, enable Offline AI and switch Balanced to
-  Selective preview. Either faction works. Balanced and Normal are selected
-  initially. Changing scenario clears the opt-in. Campaigns, random and
+- In Single player choose Default, leave Offline AI on and switch Sentinel
+  to Selective preview. Either faction works. Campaigns, random and
   debug maps, drills, other ordinary scenarios and multiplayer are unsupported.
-- In AI Arena Playtest choose Selective preview under AI variant and set
+- In Arena Playtest choose Selective preview under AI variant and set
   Preview difficulty. It replaces the profile control and works with either
-  faction on the fast seed list. Handwritten/Fast remains the initial choice.
+  faction on the fast seed list. Handwritten/Vanguard Sentinel is preselected.
   Select Handwritten and Balanced to restore the original Balanced search.
   Neural and LLM still require their usual setup. Arena retains command
   hexes, the turn limit and its existing local playtest export. In preview,

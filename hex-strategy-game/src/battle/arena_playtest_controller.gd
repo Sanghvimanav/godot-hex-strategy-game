@@ -91,7 +91,7 @@ func setup(scenario: Dictionary, units: UnitsContainer, hex_map: Node) -> bool:
 		_arena_config["llm_prompt_version"] = llm_settings.planning_prompt_version
 	else:
 		var evaluator := GameplayAI.EVALUATOR_NEURAL if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_NEURAL else GameplayAI.EVALUATOR_HANDWRITTEN
-		_ai_settings = PureStateArenaSuite.agent_settings(
+		_ai_settings = ArenaPlaytestScenario.search_settings(
 			str(_arena_config.get("agent_profile", "fast")),
 			evaluator
 		)
@@ -254,6 +254,7 @@ func _commit_pending_turn() -> void:
 		return
 	_pending_ready = false
 	var state_after: Dictionary = (_pending_simulation.get("next_state", {}) as Dictionary).duplicate(true)
+	PureStateGameRollout.deliver_feedback(_planner, _pending_ai_decision, _pending_simulation)
 	var capture: Dictionary = _pending_simulation.capture
 	var human_actions: Array = (_pending_player_actions.get(_human_group, []) as Array).duplicate(true)
 	var ai_actions: Array = (_pending_ai_decision.get("actions", []) as Array).duplicate(true)
@@ -389,6 +390,10 @@ func _llm_settings_metadata(settings: RefCounted) -> Dictionary:
 
 
 func _opponent_label() -> String:
+	if _arena_config.get("agent_profile") == ArenaPlaytestScenario.SENTINEL:
+		var pin := ArenaPlaytestScenario.policy_identity(ArenaPlaytestScenario.SENTINEL)
+		return "%s · %s · synchronous · %d ms refinement cutoff" % [
+			pin.agent_profile.capitalize(), pin.policy_revision.left(7), pin.refinement_ms]
 	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
 		return "Selective preview · %d ms" % _arena_config.budget_ms
 	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_LLM:
@@ -489,15 +494,20 @@ func _show_finish_overlay(status: String, winner: String, termination_reason: St
 	detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail.text = "Reason: %s\nTurns: %d" % [termination_reason.replace("_", " "), _history.size()]
+	if _arena_config.get("agent_profile") == ArenaPlaytestScenario.SENTINEL:
+		detail.text += "\n" + _opponent_label()
 	vbox.add_child(detail)
 	var data_label := Label.new()
 	data_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if bool(write_result.get("ok", false)):
-		data_label.text = "Saved training/evaluation data to:\n%s\n%d human-policy examples • %d value examples" % [
-			str(write_result.get("absolute_path", write_result.get("path", ""))),
-			int(write_result.get("human_policy_example_count", 0)),
-			int(write_result.get("value_example_count", 0)),
-		]
+		if _arena_config.get("agent_profile") == ArenaPlaytestScenario.SENTINEL:
+			data_label.text = "Private diagnostic saved locally. Excluded from training and evaluation."
+		else:
+			data_label.text = "Saved training/evaluation data to:\n%s\n%d human-policy examples • %d value examples" % [
+				str(write_result.get("absolute_path", write_result.get("path", ""))),
+				int(write_result.get("human_policy_example_count", 0)),
+				int(write_result.get("value_example_count", 0)),
+			]
 	else:
 		data_label.text = "Could not write playtest data: %s" % str(write_result.get("error", "unknown error"))
 	vbox.add_child(data_label)
