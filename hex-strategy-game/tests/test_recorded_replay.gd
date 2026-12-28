@@ -4,7 +4,9 @@ const MARINE := "res://src/unit/definitions/marine.tres"
 
 
 static func run_all(tests: Node) -> bool:
-	var ok := await _pause_move(tests)
+	var ok := await _navigate(tests)
+	ok = await _spawn_step(tests) and ok
+	ok = await _pause_move(tests) and ok
 	ok = await _speed(tests) and ok
 	ok = await _skip_feedback(tests) and ok
 	ok = await _partial_draft(tests) and ok
@@ -63,6 +65,12 @@ static func _terminal(tests: Node) -> bool:
 	EventBus.replay_turn_requested.emit(1)
 	var started := board.get_all_units().size() == 2
 	if started:
+		for i in 4:
+			EventBus.replay_step_requested.emit(1)
+		started = board.get_all_units().is_empty()
+		EventBus.replay_step_requested.emit(-1)
+		started = started and board.get_all_units().size() == 2
+		EventBus.toggle_replay_pause_requested.emit()
 		await EventBus.replay_finished
 	var ok := started and board.get_all_units().is_empty() and board.battle_phase == phase \
 		and not board.can_execute_turn() and board.match_session.history().size() == 1
@@ -183,6 +191,8 @@ static func _skip_on_death(tests: Node, target: Unit, pause := false) -> bool:
 				await tests.get_tree().create_timer(3.2).timeout
 				frozen = is_instance_valid(target) and target.visible and target.is_death_animation_pending() \
 					and target.sprite.frame == index and target.sprite.frame_progress == progress
+				EventBus.replay_restart_requested.emit()
+				frozen = frozen and target.health == 1 and target.visible and not target.is_death_animation_pending()
 			EventBus.skip_playback_requested.emit()
 			return frozen
 		await tests.get_tree().process_frame
@@ -276,4 +286,106 @@ static func _pause_move(tests: Node) -> bool:
 		tests._pass("Paused movement stays fixed through speed changes and resumes to the live checkpoints")
 	else:
 		tests._fail("Replay movement, pause, speed changes or draft restoration failed")
+	return ok
+
+
+static func _navigate(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	var panel := preload("res://src/battle/replay_summary_panel.tscn").instantiate()
+	tests.add_child(panel)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [{"def_path": MARINE, "cell": [0, 0]}]},
+		{"name": "red", "units": [{"def_path": MARINE, "cell": [3, 0]}]},
+	]})
+	var pair := board.get_all_units()
+	_order(pair[0], "move_short", Vector2.RIGHT)
+	pair[0].planned_action.path = [Vector2.ZERO]
+	_order(pair[1], "reload", pair[1].cell)
+	var live := []
+	board.playback.phase_finished.connect(func(index, _phase):
+		if index == 2 and not board.replaying:
+			live.append(_roster(board)))
+	EventBus.execute_turn_requested.emit()
+	await board.turn_presented
+	await tests.get_tree().process_frame
+	_order(pair[0], "reload", pair[0].cell)
+	var draft := pair[0].planned_action
+	var history := board.match_session.history()
+	var previous := panel.find_child("previous", true, false) as Button
+	var next := panel.find_child("next", true, false) as Button
+	var restart := panel.find_child("restart", true, false) as Button
+	EventBus.replay_turn_requested.emit(1)
+	var ok := previous != null and next != null and restart != null and previous.is_visible_in_tree()
+	if ok:
+		var actor := board.get_all_units()[0]
+		actor.move_speed_per_cell = 0.5
+		var movements := []
+		actor.movement_complete.connect(func(): movements.append(actor.cell))
+		await tests.get_tree().create_timer(0.1).timeout
+		next.pressed.emit()
+		ok = [_roster(board)] == live and board.get_all_units().size() == 2 and panel.header.text.ends_with("▶ Move")
+		previous.pressed.emit()
+		await tests.get_tree().create_timer(0.6).timeout
+		ok = ok and movements.is_empty() and actor.cell == Vector2.ZERO and board.get_all_units().size() == 1 \
+			and panel.header.text.ends_with("▶ Fast Ability") and panel.lines_container.get_child_count() == 0
+		panel.find_child("speed", true, false).pressed.emit()
+		next.pressed.emit()
+		ok = ok and [_roster(board)] == live
+		for i in 5:
+			next.pressed.emit()
+		ok = ok and next.disabled and panel.header.text.ends_with("▶ End Of Turn")
+		restart.pressed.emit()
+		ok = ok and previous.disabled and panel.lines_container.get_child_count() == 0 and actor.cell == Vector2.ZERO
+		panel.find_child("pause", true, false).pressed.emit()
+	if board.replaying:
+		await EventBus.replay_finished
+	ok = ok and pair[0].planned_action == draft and board.match_session.history() == history
+	panel.free()
+	board.free()
+	if ok:
+		tests._pass("Replay steps restore sight, empty checkpoints and summary, then restart into the draft")
+	else:
+		tests._fail("Replay navigation disagreed with live movement or changed the draft")
+	return ok
+
+
+static func _roster(board: UnitsContainer) -> Array:
+	var rows := []
+	for actor in board.get_all_units():
+		rows.append([actor.get_meta("unit_id"), actor.cell, actor.health, actor.visible])
+	return rows
+
+
+static func _spawn_step(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "resources": {"people": 5}, "units": [
+			{"def_path": "res://src/unit/definitions/fester.tres", "health": 6, "cell": [0, 0]}]},
+		{"name": "red", "units": [{"def_path": MARINE, "cell": [5, 0]}]},
+	]})
+	var pair := board.get_all_units()
+	_order(pair[0], "spawn_shardling", pair[0].cell)
+	_order(pair[1], "reload", pair[1].cell)
+	EventBus.execute_turn_requested.emit()
+	await board.turn_presented
+	await tests.get_tree().process_frame
+	var roster := board.get_all_units()
+	EventBus.replay_turn_requested.emit(1)
+	for i in 7:
+		EventBus.replay_step_requested.emit(1)
+	var spawned := _roster(board)
+	EventBus.replay_step_requested.emit(-1)
+	var ok: bool = spawned.size() == 2 and spawned[0][2] == 2 and board.get_all_units().size() == 1 		and board.get_all_units()[0].health == 6 and board.get_node("blue").get_meta("resource_inventory").people == 5
+	EventBus.replay_step_requested.emit(1)
+	ok = ok and _roster(board) == spawned and board.get_node("blue").get_meta("resource_inventory").people == 2
+	EventBus.skip_playback_requested.emit()
+	await EventBus.replay_finished
+	ok = ok and board.get_all_units() == roster and board.match_session.history().size() == 1
+	board.free()
+	if ok:
+		tests._pass("Stepping through spawn restores HP, inventory and the historical roster before skip")
+	else:
+		tests._fail("Spawn replay diverged or charged the cost twice: %s" % [spawned])
 	return ok

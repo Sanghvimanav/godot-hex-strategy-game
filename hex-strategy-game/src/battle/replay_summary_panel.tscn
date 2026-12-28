@@ -61,3 +61,25 @@ text = "Pause"
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Skip"
+
+[node name="navigation" type="HBoxContainer" parent="margin/vbox"]
+visible = false
+layout_mode = 2
+
+[node name="previous" type="Button" parent="margin/vbox/navigation"]
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Pause at the previous phase boundary"
+text = "Previous"
+
+[node name="next" type="Button" parent="margin/vbox/navigation"]
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Pause at the next phase boundary"
+text = "Next"
+
+[node name="restart" type="Button" parent="margin/vbox/navigation"]
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Return to the start of this replay"
+text = "Restart"

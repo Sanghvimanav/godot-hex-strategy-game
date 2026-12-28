@@ -1,6 +1,7 @@
 extends PanelContainer
 ## Both live and replay summaries stay available until the next playback.
 
+@onready var navigation: HBoxContainer = $margin/vbox/navigation
 @onready var controls: HBoxContainer = $margin/vbox/controls
 @onready var header: Button = $margin/vbox/title
 @onready var scroll: ScrollContainer = $margin/vbox/scroll
@@ -9,6 +10,16 @@ extends PanelContainer
 
 func _ready() -> void:
 	EventBus.playback_changed.connect(controls.set_visible)
+	EventBus.playback_changed.connect(func(active: bool):
+		if not active:
+			navigation.hide())
+	navigation.get_node("previous").pressed.connect(EventBus.replay_step_requested.emit.bind(-1))
+	navigation.get_node("next").pressed.connect(EventBus.replay_step_requested.emit.bind(1))
+	navigation.get_node("restart").pressed.connect(EventBus.replay_restart_requested.emit)
+	EventBus.replay_navigation_changed.connect(func(can_previous: bool, can_next: bool):
+		navigation.show()
+		navigation.get_node("previous").disabled = not can_previous
+		navigation.get_node("next").disabled = not can_next)
 	controls.get_node("speed").pressed.connect(EventBus.cycle_playback_speed_requested.emit)
 	controls.get_node("pause").pressed.connect(EventBus.toggle_replay_pause_requested.emit)
 	EventBus.playback_controls_changed.connect(func(rate: float, replay: bool, paused: bool):
