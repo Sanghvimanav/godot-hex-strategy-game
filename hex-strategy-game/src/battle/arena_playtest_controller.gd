@@ -218,7 +218,7 @@ func _apply_ai_actions_to_scene(actions: Array) -> bool:
 			continue
 		var action: Dictionary = action_variant
 		var unit_id := int(action.get("unit_id", -1))
-		var unit: Unit = _units._find_unit_by_stable_id(unit_id)
+		var unit: Unit = _units.display_unit(unit_id)
 		if unit == null or not unit.is_active:
 			return false
 		var action_key := str(action.get("action_key", ""))

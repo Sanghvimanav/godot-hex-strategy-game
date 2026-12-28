@@ -164,8 +164,10 @@ func play(board: UnitsContainer, view: Dictionary) -> bool:
 		if _skipped or _seeking:
 			continue
 		var opening := TurnResult.rebuild_state(view.starting_state, view.phases, index)
-		if not _matches_checkpoint(board, opening):
+		if not board.matches_display_state(opening):
 			push_warning("Playback display diverged. Restoring phase opening.")
+			for unit in board.get_all_units():
+				unit.cancel_animation()
 			board.apply_display_state(opening)
 		var completed := await _play_phase(board, phase)
 		clear_feedback()
@@ -205,15 +207,6 @@ func play(board: UnitsContainer, view: Dictionary) -> bool:
 	return accepted
 
 
-func _matches_checkpoint(board: UnitsContainer, state: Dictionary) -> bool:
-	for group in state.groups:
-		for spec in group.units:
-			var unit := board._find_unit_by_stable_id(spec.unit_id)
-			if not unit or unit.cell != _cell(spec.cell) or unit.health != spec.health or unit.energy != spec.get("energy", 0):
-				return false
-	return true
-
-
 func _play_phase(board: UnitsContainer, phase: Dictionary) -> bool:
 	if phase.name.ends_with("move") and not phase.transitions.is_empty():
 		return await _play_motion(board, phase)
@@ -224,7 +217,7 @@ func _play_phase(board: UnitsContainer, phase: Dictionary) -> bool:
 		var change: Dictionary = phase.unit_changes[id]
 		if change.created or change.disappeared:
 			continue
-		var target := board._find_unit_by_stable_id(id)
+		var target := board.display_unit(id)
 		if not target:
 			return false
 		if target.health != change.after.health:
@@ -289,7 +282,7 @@ func _play_actions(board: UnitsContainer, actions: Array) -> bool:
 		var id: int = action.actor_id
 		if not tracks.has(id):
 			tracks[id] = []
-			actors[id] = board._find_unit_by_stable_id(id)
+			actors[id] = board.display_unit(id)
 		tracks[id].append(action)
 
 	_update_rate()
@@ -364,7 +357,7 @@ func _show_feedback(board: UnitsContainer, phase: Dictionary) -> Tween:
 	_feedback.z_index = 20
 	board.add_child(_feedback)
 	for id in phase.totals:
-		var target := board._find_unit_by_stable_id(id)
+		var target := board.display_unit(id)
 		if not target:
 			continue
 		var total: Dictionary = phase.totals[id]
@@ -394,7 +387,7 @@ func _feedback_pending(units: Array) -> bool:
 	if _effects.any(is_instance_valid) or (_feedback_tween and _feedback_tween.is_running()):
 		return true
 	for unit in units:
-		if is_instance_valid(unit) and (unit.is_death_animation_pending() or unit.sprite.animation == &"hit"):
+		if is_instance_valid(unit) and unit.feedback_pending():
 			return true
 	return false
 

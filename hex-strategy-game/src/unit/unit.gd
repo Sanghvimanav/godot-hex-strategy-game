@@ -219,6 +219,28 @@ func _set_health(value: int) -> void:
 		_death_timeout.tween_interval(2.0)
 		_death_timeout.finished.connect(_on_death_finished, CONNECT_ONE_SHOT)
 
+func feedback_pending() -> bool:
+	return is_death_animation_pending() or sprite.animation == &"hit"
+
+
+func matches_display(spec: Dictionary) -> bool:
+	var position_on_map := Navigation.cell_to_world(Vector2(spec.cell[0], spec.cell[1]), true)
+	if not visible or not global_position.is_equal_approx(position_on_map) or health != spec.health \
+			or energy != spec.get("energy", 0) or max_health != spec.get("max_health", max_health) \
+			or max_energy != spec.get("max_energy", max_energy) or def.resource_path != spec.get("def_path", def.resource_path):
+		return false
+	var effects: Array = spec.get("effects", [])
+	if effects.size() != active_effects.size():
+		return false
+	for i in effects.size():
+		var actual: UnitEffect = active_effects[i]
+		var expected := UnitEffect.from_dict(effects[i])
+		if actual.kind != expected.kind or actual.duration != expected.duration or actual.params != expected.params \
+				or actual.pending_first_tick != expected.pending_first_tick:
+			return false
+	return true
+
+
 func is_death_animation_pending() -> bool:
 	return _death_timeout != null
 

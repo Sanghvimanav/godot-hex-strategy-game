@@ -4,7 +4,8 @@ const MARINE := "res://src/unit/definitions/marine.tres"
 
 
 static func run_all(tests: Node) -> bool:
-	var ok := await _mid_move_sight(tests)
+	var ok := await _recover_roster(tests)
+	ok = await _mid_move_sight(tests) and ok
 	ok = await _resync(tests) and ok
 	ok = await _visible_effects(tests) and ok
 	ok = await _recover(tests) and ok
@@ -430,4 +431,33 @@ static func _mid_move_sight(tests: Node) -> bool:
 		tests._fail("Live and replay show contacts only while in sight during movement: %s" % [observations])
 		return false
 	tests._pass("Stationary contact and entering mover follow the observer in live and replay")
+	return true
+
+static func _recover_roster(tests: Node) -> bool:
+	var board := UnitsContainer.new()
+	tests.add_child(board)
+	board.apply_scenario({"groups": [
+		{"name": "blue", "units": [{"def_path": MARINE, "cell": [0, 0]}]},
+		{"name": "red", "units": [{"def_path": MARINE, "cell": [1, 0]}]},
+	]})
+	var pair := board.get_all_units()
+	var observed := []
+	_order(pair[0], "attack_short", pair[1].cell)
+	_order(pair[1], "reload", pair[1].cell)
+	board.playback.phase_started.connect(func(_index, phase):
+		if phase.name == "ability":
+			board.add_display_unit("red", {"unit_id": 23, "def_path": MARINE, "cell": [0, 1]})
+			pair[0].active_effects.append(UnitEffect.new())
+			board.get_node("blue").set_meta("resource_inventory", {"people": 9}))
+	pair[0].attack_beginning.connect(func(_cue):
+		observed.append([board.get_all_units().size(), pair[0].active_effects.size(),
+			board.get_node("blue").get_meta("resource_inventory")]))
+	EventBus.execute_turn_requested.emit()
+	await board.turn_presented
+	await tests.get_tree().process_frame
+	board.free()
+	if observed != [[2, 0, {}]]:
+		tests._fail("Restore extra actors, effects and inventory before an attack: %s" % [observed])
+		return false
+	tests._pass("Divergent roster, effects and inventory restored before animation")
 	return true

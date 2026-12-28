@@ -289,6 +289,38 @@ func add_display_unit(group_name: String, spec: Dictionary) -> Unit:
 	return unit
 
 
+func matches_display_state(state: Dictionary) -> bool:
+	var expected := 0
+	for side in state.groups:
+		var group := get_node_or_null(side.name)
+		if not group or group.get_meta("resource_inventory", {}) != side.get("resources", {}):
+			return false
+		for spec in side.units:
+			var actor := display_unit(spec.unit_id)
+			if not actor or actor.get_parent() != group or not actor.matches_display(spec):
+				return false
+			expected += 1
+	if get_all_units().size() != expected:
+		return false
+	var map := get_parent().get_node_or_null("hex_map")
+	if map and map.has_method("get_tile_resource_state"):
+		var tiles: Dictionary = map.get_tile_resource_state()
+		var recorded: Dictionary = state.get("tile_resources", {})
+		if MultiplayerState.is_multiplayer and tiles.size() != recorded.size():
+			return false
+		for key in recorded:
+			var entry = recorded[key]
+			if not tiles.has(key):
+				return false
+			if entry is Dictionary:
+				for field in ["amount", "max_amount", "resource_type"]:
+					if entry.has(field) and tiles[key].get(field) != entry[field]:
+						return false
+			elif tiles[key].amount != entry:
+				return false
+	return true
+
+
 ## Render a checkpoint without advancing the match or touching the draft.
 func apply_display_state(state: Dictionary) -> void:
 	var groups_ser: Array = state.get("groups", [])
@@ -298,10 +330,9 @@ func apply_display_state(state: Dictionary) -> void:
 		if group_node == null:
 			continue
 		group_node.set_meta("resource_inventory", g.get("resources", {}).duplicate(true))
-		var live_ids: Array[int] = []
+		var live_units := {}
 		for u_spec in g.get("units", []):
 			var unit_id: int = int(u_spec.get("unit_id", 0))
-			live_ids.append(unit_id)
 			var cell_arr: Array = u_spec.get("cell", [0, 0])
 			var cell: Vector2i = Vector2i(int(cell_arr[0]), int(cell_arr[1])) if cell_arr.size() >= 2 else Vector2i.ZERO
 			var health: int = int(u_spec.get("health", 0))
@@ -313,6 +344,11 @@ func apply_display_state(state: Dictionary) -> void:
 					continue
 				if not child.has_meta("unit_id") or child.get_meta("unit_id") != unit_id:
 					continue
+				if child.def.resource_path != u_spec.get("def_path", child.def.resource_path) \
+						or child.max_health != u_spec.get("max_health", child.max_health) \
+						or child.max_energy != u_spec.get("max_energy", child.max_energy):
+					continue
+				live_units[child] = true
 				if not child.is_active and health > 0:
 					# Undo a predicted death. The fog refresh below still governs enemy visibility.
 					child.restore_state(Vector2(cell), health, energy, effects_data)
@@ -330,16 +366,13 @@ func apply_display_state(state: Dictionary) -> void:
 				found = true
 				break
 			if not found:
-				add_display_unit(group_name, u_spec)
+				live_units[add_display_unit(group_name, u_spec)] = true
 		# Remove units no longer in server state (dead)
 		var to_remove: Array[Node] = []
 		for child in group_node.get_children():
 			if not child is Unit:
 				continue
-			if not child.has_meta("unit_id"):
-				continue
-			var uid: int = child.get_meta("unit_id")
-			if uid not in live_ids:
+			if not live_units.has(child):
 				to_remove.append(child)
 		for node in to_remove:
 			group_node.remove_child(node)
@@ -353,7 +386,7 @@ func apply_display_state(state: Dictionary) -> void:
 
 
 func apply_sight_transition(event: Dictionary) -> bool:
-	var unit := _find_unit_by_stable_id(event.unit_id)
+	var unit := display_unit(event.unit_id)
 	if event.event == "appear":
 		return unit == null and add_display_unit(event.group, event.unit) != null
 	if unit == null:
@@ -442,18 +475,7 @@ func _submit_actions_to_server() -> void:
 	for u in get_active_units():
 		if u.planned_action == null:
 			continue
-		var ac = u.planned_action
-		var unit_id: int = u.get_meta("unit_id", 0) if u.has_meta("unit_id") else 0
-		var action_key: String = ac.definition.action_key if ac.definition else ""
-		var path_arr: Array = []
-		for p in ac.path:
-			path_arr.append([int(p.x), int(p.y)])
-		# Server expects path to include end cell for move actions (full_path = path + [end], full_path.size() == build_path_to.size() + 1).
-		var atype: String = Actions.get_action_type(action_key) if action_key else ""
-		if atype in ["fast move", "move", "slow move"]:
-			path_arr.append([int(ac.end_point.x), int(ac.end_point.y)])
-		var end_arr: Array = [int(ac.end_point.x), int(ac.end_point.y)]
-		actions.append({ unit_id = unit_id, action_key = action_key, path = path_arr, end_point = end_arr })
+		actions.append(serialize_order(u, u.planned_action))
 	var gs = get_node_or_null("/root/GameServer")
 	if gs == null:
 		return
@@ -515,7 +537,7 @@ func _get_unit_stable_id(u: Unit) -> int:
 		return 0
 	return int(u.get_meta("unit_id", 0))
 
-func _find_unit_by_stable_id(unit_id: int) -> Unit:
+func display_unit(unit_id: int) -> Unit:
 	if unit_id <= 0:
 		return null
 	for u in get_all_units():
@@ -1397,7 +1419,7 @@ func _execute_planned_actions() -> void:
 		for group in match_session.state().groups:
 			get_node(group.name).set_meta("resource_inventory", group.get("resources", {}))
 			for spec in group.units:
-				if _find_unit_by_stable_id(spec.unit_id) == null:
+				if display_unit(spec.unit_id) == null:
 					add_display_unit(group.name, spec).hide()
 		turn_number = match_session.turn_number()
 		EventBus.turn_changed.emit(turn_number)
