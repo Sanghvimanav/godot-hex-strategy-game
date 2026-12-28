@@ -28,7 +28,9 @@ var max_health: int = 2
 var health: int = 2: set = _set_health
 var flash_tween: Tween
 var move_tween: Tween
-var _death_timeout: SceneTreeTimer
+var _death_timeout: Tween
+var _animation_rate := 1.0
+var _sprite_base_speed := 1.0
 var max_energy: int = 0
 var energy: int = 0
 
@@ -131,6 +133,16 @@ func _on_ability_finished() -> void:
 	sprite.play("idle")
 
 
+func set_animation_rate(rate: float) -> void:
+	if _animation_rate == 1.0:
+		_sprite_base_speed = sprite.speed_scale
+	_animation_rate = rate
+	sprite.speed_scale = _sprite_base_speed * rate
+	for tween in [move_tween, flash_tween, _death_timeout]:
+		if tween and tween.is_valid():
+			tween.set_speed_scale(rate)
+
+
 func animation_pending() -> bool:
 	return move_tween != null or sprite.animation_finished.is_connected(_on_ability_finished)
 
@@ -147,7 +159,7 @@ func move_along_path(path: Array) -> void:
 	if path.is_empty():
 		movement_complete.emit()
 		return
-	move_tween = create_tween()
+	move_tween = create_tween().set_speed_scale(_animation_rate)
 	move_tween.set_ease(Tween.EASE_OUT)
 	move_tween.set_trans(Tween.TRANS_CUBIC)
 	for pcell in path:
@@ -247,7 +259,7 @@ func _set_health(value: int) -> void:
 			flash_tween.kill()
 		sprite.play('hit')
 		sprite.modulate = flash_color
-		flash_tween = create_tween()
+		flash_tween = create_tween().set_speed_scale(_animation_rate)
 		flash_tween.set_ease(Tween.EASE_OUT)
 		flash_tween.tween_property(sprite, 'modulate', Color.WHITE, 0.35)
 		# Don't await - lets all hit animations play in parallel (damage applied in one batch)
@@ -260,8 +272,9 @@ func _set_health(value: int) -> void:
 		sprite.play('death')
 		sprite.animation_finished.connect(_on_death_finished, CONNECT_ONE_SHOT)
 		# Fall back if the animation is missing or never finishes.
-		_death_timeout = get_tree().create_timer(2.0)
-		_death_timeout.timeout.connect(_on_death_finished, CONNECT_ONE_SHOT)
+		_death_timeout = create_tween().set_speed_scale(_animation_rate)
+		_death_timeout.tween_interval(2.0)
+		_death_timeout.finished.connect(_on_death_finished, CONNECT_ONE_SHOT)
 
 func is_death_animation_pending() -> bool:
 	return _death_timeout != null
@@ -270,8 +283,7 @@ func is_death_animation_pending() -> bool:
 func _cancel_pending_death() -> void:
 	if _death_timeout == null:
 		return
-	if _death_timeout.timeout.is_connected(_on_death_finished):
-		_death_timeout.timeout.disconnect(_on_death_finished)
+	_death_timeout.kill()
 	if sprite.animation_finished.is_connected(_on_death_finished):
 		sprite.animation_finished.disconnect(_on_death_finished)
 	_death_timeout = null
