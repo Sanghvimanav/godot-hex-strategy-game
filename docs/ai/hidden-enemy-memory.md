@@ -1,6 +1,6 @@
 # Hidden enemy memory for Coordinated search
 
-The selectable handwritten Vanguard Sentinel profile extends Vanguard Coordinated with all three experimental settings and confirmed loss feedback. Arena defaults are unchanged.
+The selectable handwritten Vanguard Sentinel profile extends Vanguard Coordinated with all three experimental settings and confirmed loss feedback. The original experiment left Arena defaults unchanged. [V1 Tactical](t22.md) subsequently made Sentinel the Arena Playtest default.
 
 ## Who owns each fact
 

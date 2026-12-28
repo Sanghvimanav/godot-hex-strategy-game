@@ -12,7 +12,7 @@ In the [first public tactical comparison](docs/ai/tactical-six-results.md), Sent
 
 ### Local opponent
 
-The [creator chose Sentinel](docs/ai/t22.md) for its coordination, challenge and enjoyment. Single player → Default opens with Offline AI enabled at Sentinel Expert (5 seconds). Arena Playtest preselects Handwritten → Vanguard Sentinel. [Balanced remains selectable](docs/ai/sentinel-demo.md). The owner made a one-time exception to the [promotion gate](#promotion-gates) for these playable defaults. The decision leaves benchmark settings and qualification findings unchanged and grants no public release approval.
+The [creator chose Sentinel](docs/ai/t22.md) for its coordination, challenge and enjoyment. Single player → Default opens with Offline AI enabled at Sentinel Expert (5 seconds). Arena Playtest preselects Handwritten → Vanguard Sentinel. [Balanced remains selectable](docs/ai/sentinel-demo.md). The owner made a one-time exception to the [promotion gate](#promotion-gates) for these playable defaults. The owner separately approved merging into main and releasing [V1 Tactical v1.0.0](https://github.com/Sanghvimanav/godot-hex-strategy-game/releases/tag/v1.0.0). Benchmark settings and qualification findings remain unchanged.
 
 ### Historical economy comparisons
 

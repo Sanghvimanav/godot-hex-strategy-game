@@ -1,6 +1,6 @@
 # Play Sentinel locally · #128
 
-Use the current checkout with Godot 4.6. The [creator review](t22.md)
+Open the [V1 Tactical macOS app](https://github.com/Sanghvimanav/godot-hex-strategy-game/releases/tag/v1.0.0) or run the project with Godot 4.6. The [creator review](t22.md)
 records the decision to make Sentinel the local default and the open
 competitive risks. Older exported builds retain their original pickers.
 
