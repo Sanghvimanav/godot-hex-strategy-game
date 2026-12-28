@@ -11,6 +11,7 @@ func _ready() -> void:
 	var TestHexGrid = load("res://tests/test_hex_grid.gd") as GDScript
 	var TestTurnExecutor = load("res://tests/test_turn_executor.gd") as GDScript
 	var TestEventBus = load("res://tests/test_event_bus.gd") as GDScript
+	var TestPlayerTurnView = load("res://tests/test_player_turn_view.gd") as GDScript
 	var TestTurnExecutionCore = load("res://tests/test_turn_execution_core.gd") as GDScript
 	var TestPureStateSimulator = load("res://tests/test_pure_state_simulator.gd") as GDScript
 	var TestPureStateReplayV1 = load("res://tests/test_pure_state_replay_v1.gd") as GDScript
@@ -59,6 +60,10 @@ func _ready() -> void:
 	else:
 		_pass_count += 1
 	if not TestEventBus.run_all(self):
+		_fail_count += 1
+	else:
+		_pass_count += 1
+	if not TestPlayerTurnView.run_all(self):
 		_fail_count += 1
 	else:
 		_pass_count += 1
