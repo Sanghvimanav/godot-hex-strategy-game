@@ -6,7 +6,7 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 static func run_all(tests: Node) -> bool:
 	var ok := _test_restart_opening(tests)
-	ok = _test_last_survivor(tests) and ok
+	ok = await _test_last_survivor(tests) and ok
 	if ServerTurnExecutor.validate_action(_make_game_state(), {
 		unit_id = 2, action_key = "attack_passive", path = [], end_point = [-1, 1]
 	}, "zerg").valid:
@@ -288,7 +288,9 @@ static func _test_restart_opening(tests: Node) -> bool:
 			states.append(message.state)
 	)
 	server.receive_host_packet({"type": "create_game", "scenario_id": "eval_phase_fastmove_contact_zergling_vs_scout_hp1"})
-	server.receive_host_packet({"type": "restart"})
+	var restart := {type = "restart", game_id = states[0].game_id, instance_id = states[0].instance_id}
+	server.receive_host_packet(restart)
+	server.receive_host_packet(restart)
 	server.free()
 	if states.size() != 2 or states[0].game_id != states[1].game_id \
 		or states[0].get("instance_id", "") == states[1].get("instance_id", "") \
@@ -320,7 +322,7 @@ static func _test_submission(tests: Node) -> bool:
 	server.receive_host_packet(submit.duplicate(true))
 	submit.actions[0].action_key = "attack_ray"
 	server.receive_host_packet(submit)
-	server.receive_host_packet({type = "restart"})
+	server.receive_host_packet({type = "restart", game_id = state.game_id, instance_id = state.instance_id})
 	server.receive_host_packet(submit)
 	server.free()
 	var types := messages.map(func(m): return m.type)
@@ -410,7 +412,7 @@ static func _waiting_messages(tests: Node, server: Node, host: MultiplayerAPI, c
 	if not ok:
 		tests._fail("Opening a battle while waiting should show who is ready and respect the local lock")
 	messages.clear()
-	server.receive_host_packet({type = "restart"})
+	server.receive_host_packet({type = "restart", game_id = state.game_id, instance_id = state.instance_id})
 	return _poll_until(host, client, func(): return not messages.is_empty()) and ok
 
 
@@ -507,6 +509,43 @@ static func _test_remote_submission(tests: Node) -> bool:
 				ok = false
 			elif not await _watch_turn(tests, state, packets.back(), view):
 				ok = false
+		var resolved: Dictionary = messages[1]
+		for loss in ["missing snapshot", "missing result", "gap during playback"]:
+			MultiplayerState.is_multiplayer = true
+			MultiplayerState.pending_battle_state = state
+			MultiplayerState.my_group = "zerg"
+			var recovering := preload("res://src/battle/battle.tscn").instantiate()
+			tests.add_child(recovering)
+			var board: UnitsContainer = recovering.units
+			messages.clear()
+			if loss == "missing snapshot":
+				GameServer.client_receive_message({type = "game_state", turn_result = resolved.turn_result})
+			elif loss == "missing result":
+				GameServer.client_receive_message({type = "readiness", game_id = state.game_id,
+					instance_id = state.instance_id, turn = 2, ready_groups = ["terran"]})
+			else:
+				GameServer.client_receive_message(resolved)
+				var gap := resolved.duplicate(true)
+				gap.turn_result.resolved_turn = 3
+				gap.state.turn = 4
+				GameServer.client_receive_message(gap)
+			var locked: bool = not board.can_replay_turn() and recovering.get_node("turn_ui").llm_status_label.text.contains("Synchron")
+			var answered := _poll_until(host, client, func(): return not messages.is_empty() and messages.back().type == "snapshot")
+			if board.playback.is_playing():
+				await board.playback.finished
+			await tests.get_tree().process_frame
+			if not locked or not answered or messages.back().state != resolved.state or board.turn_number != 2 \
+					or not board.can_replay_turn() or not board.replay_turn_history.is_empty():
+				tests._fail("Recover the private position without inventing history after %s" % loss)
+				ok = false
+			recovering.free()
+			MultiplayerState.clear()
+		host_messages.clear()
+		peer.close()
+		if not _poll_until(host, client, func(): return not host_messages.is_empty()) \
+				or host_messages.back() != {type = "interrupted", game_id = state.game_id, instance_id = state.instance_id}:
+			tests._fail("Notify the host when a seated peer disconnects")
+			ok = false
 	GameServer.server_message_received.disconnect(capture)
 	client.multiplayer_peer = original
 	peer.close()
@@ -539,8 +578,52 @@ static func _test_last_survivor(tests: Node) -> bool:
 	server.receive_host_packet(order)
 	var result := PlayerTurnView.from_dict(messages.back().get("turn_result", {}))
 	var terminal: bool = messages.back().state.phase == "terminal"
-	server.receive_host_packet({type = "restart"})
-	state = messages.back().state
+	var packet: Dictionary = messages.back()
+	server.receive_host_packet(order.merged({turn = 2}, true))
+	terminal = terminal and messages.back().type == "submission_rejected"
+	server.receive_host_packet({type = "restart", game_id = state.game_id, instance_id = state.instance_id})
+	var restart: Dictionary = messages.back()
+	for host in [true, false]:
+		MultiplayerState.is_multiplayer = true
+		MultiplayerState.is_host = host
+		MultiplayerState.my_group = "terran"
+		MultiplayerState.pending_battle_state = state
+		var battle := preload("res://src/battle/battle.tscn").instantiate()
+		tests.add_child(battle)
+		var board: UnitsContainer = battle.units
+		var ui = battle.get_node("turn_ui")
+		var incoming := GameServer.host_message_received if host else GameServer.server_message_received
+		incoming.emit(packet)
+		incoming.emit(packet)
+		var ok: bool = board.playback.is_playing() and not ui.llm_status_label.text.contains("wins")
+		if host:
+			board.playback.skip()
+		var deadline := tests.get_tree().create_timer(3.0)
+		while board.playback.is_playing() and deadline.time_left > 0:
+			await tests.get_tree().process_frame
+		ok = ok and ui.llm_status_label.text == "Terran wins" and not ui.replay_button.disabled \
+			and board.replay_turn_history.size() == 1 and not board.can_execute_turn()
+		if ok:
+			ui.replay_button.pressed.emit()
+			ok = board.replaying
+			board.playback.skip()
+			await EventBus.replay_finished
+			ok = ok and board.can_replay_turn() and not board.can_execute_turn() and ui.llm_status_label.text == "Terran wins"
+		if ok:
+			ui.replay_button.pressed.emit()
+			incoming.emit(restart)
+			await EventBus.replay_finished
+			await tests.get_tree().process_frame
+			incoming.emit(packet)
+			ok = MultiplayerState.pending_battle_state.instance_id == restart.state.instance_id \
+				and board.replay_turn_history.is_empty() and board.battle_phase == BattlePhase.Phase.PLANNING \
+				and ui.llm_status_label.text.is_empty() and not board.playback.is_playing()
+		if not ok:
+			tests._fail("Show one verdict after the last playback and preserve it through post-game replay")
+			terminal = false
+		battle.free()
+		MultiplayerState.clear()
+	state = restart.state
 	messages.clear()
 	order.instance_id = state.instance_id
 	# A non-wire extension invalidates the result after the Scout moved.
@@ -586,6 +669,22 @@ static func _watch_turn(tests: Node, state: Dictionary, packet: Dictionary, view
 		for spec in side.units:
 			var unit: Unit = board.get_node(side.name).get_child(0)
 			ok = ok and unit.get_meta("unit_id") == spec.unit_id and unit.health == spec.health and unit.energy == spec.energy
+	if MultiplayerState.is_host:
+		GameServer.host_message_received.emit(delivered)
+	else:
+		GameServer.client_receive_message(delivered)
+	ok = ok and not board.playback.is_playing() and board.replay_turn_history.size() == 1
+	EventBus.replay_turn_requested.emit(1)
+	if MultiplayerState.is_host:
+		GameServer.host_message_received.emit({type = "interrupted", game_id = state.game_id, instance_id = state.instance_id})
+	else:
+		GameServer.multiplayer.server_disconnected.emit()
+	await tests.get_tree().process_frame
+	await tests.get_tree().process_frame
+	if board.can_replay_turn() or board.can_execute_turn() or board.playback.is_playing() \
+			or not battle.get_node("turn_ui").llm_status_label.text.contains("disconnected"):
+		tests._fail("Disconnect should interrupt replay and keep %s locked" % view.observer_group)
+		ok = false
 	battle.free()
 	MultiplayerState.clear()
 	if not ok:

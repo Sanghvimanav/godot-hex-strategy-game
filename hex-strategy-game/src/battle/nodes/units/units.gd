@@ -370,11 +370,27 @@ func apply_server_state(state: Dictionary) -> void:
 	_last_server_state = state.duplicate(true)
 	apply_display_state(state)
 	turn_number = int(state.get("turn", 1))
+	if state.get("phase") == "terminal":
+		_clear_all_planned_actions()
+		show_multiplayer_verdict(state.get("outcome", {}))
+		return
 	if match_session == null or not match_session.closed:
 		EventBus.turn_changed.emit(turn_number)
 	_clear_all_planned_actions()
 	if match_session == null or not match_session.closed:
 		_begin_planning(state.get("ready_groups", []))
+
+func show_multiplayer_verdict(outcome: Dictionary) -> void:
+	battle_phase = BattlePhase.Phase.TERMINAL
+	replay_terminal = true
+	var winner: String = outcome.get("winner", "")
+	var detail := "Draw" if outcome.get("draw", false) else "Game over"
+	if outcome.get("status") == "turn_limit":
+		detail = "Turn limit reached"
+	if not winner.is_empty():
+		detail = "%s wins" % winner.capitalize()
+	submission_changed.emit(detail)
+
 
 func _submission_scope() -> Dictionary:
 	var state := MultiplayerState.pending_battle_state
@@ -1874,8 +1890,9 @@ func _on_replay_turn_requested(requested_turn: int) -> void:
 		hex_map.refresh_fog()
 	for unit in visibility:
 		unit.visible = visibility[unit]
-	battle_phase = return_phase
-	if return_phase == BattlePhase.Phase.PLANNING:
+	if battle_phase != BattlePhase.Phase.SUSPENDED:
+		battle_phase = return_phase
+	if battle_phase == BattlePhase.Phase.PLANNING:
 		_update_highlights()
 	replaying = false
 	EventBus.replay_finished.emit()
@@ -2301,6 +2318,8 @@ func play_resolved_turn(turn_result: Dictionary, final_state: Dictionary) -> voi
 		)
 	if view.is_empty():
 		if not final_state.is_empty():
+			if MultiplayerState.is_multiplayer:
+				MultiplayerState.pending_battle_state = final_state
 			apply_server_state(final_state)
 		return
 	if view.observer_group != observer or view.resolved_turn != turn_number \
@@ -2324,6 +2343,8 @@ func play_resolved_turn(turn_result: Dictionary, final_state: Dictionary) -> voi
 	if view.outcome.get("status", "playing") == "playing":
 		EventBus.turn_changed.emit(turn_number)
 		_begin_planning(final_state.get("ready_groups", []))
+	else:
+		show_multiplayer_verdict(view.outcome)
 
 
 ## Collects planned + passive actions from units, grouped by type.

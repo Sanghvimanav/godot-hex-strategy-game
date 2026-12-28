@@ -210,6 +210,9 @@ func _update_turn_controls() -> void:
 	var can_replay := _units_node != null and _units_node.can_replay_turn()
 	if _units_node and (_units_node.offline_match or MultiplayerState.is_multiplayer):
 		execute_button.disabled = not _units_node.can_execute_turn()
+	if MultiplayerState.is_multiplayer and MultiplayerState.is_host and _units_node:
+		end_game_button.text = "Restart match"
+		end_game_button.visible = _units_node.replay_terminal and can_replay
 	if replay_button:
 		replay_button.disabled = (not _replay_available) or (not has_history) or _replay_in_progress or not can_replay
 	if replay_turn_picker:
@@ -224,6 +227,9 @@ func _on_scenarios_pressed() -> void:
 
 func _on_end_game_pressed() -> void:
 	if MultiplayerState.is_multiplayer:
+		if MultiplayerState.is_host and _units_node.replay_terminal and _units_node.can_replay_turn():
+			var state := MultiplayerState.pending_battle_state
+			GameServer.receive_host_packet({type = "restart", game_id = state.game_id, instance_id = state.instance_id})
 		return
 	if _units_node.offline_match == null:
 		LlmPostGame.capture_from_battle(_units_node)
