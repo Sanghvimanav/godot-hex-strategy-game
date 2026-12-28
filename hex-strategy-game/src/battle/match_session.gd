@@ -81,6 +81,13 @@ func _decision(result: TurnResult) -> Dictionary:
 	var groups: Array = result.final_state.groups
 	if result.capture.is_empty() and _elimination and groups.size() == 2:
 		verdict = PureStateCommandHexRules.elimination_outcome(result.final_state, groups[0].name, groups[1].name)
+	elif result.capture.is_empty() and _elimination:
+		# Multiplayer scenarios may seat more than two sides.
+		var survivors := groups.filter(func(side):
+			return not side.get("ai", false) and side.units.any(func(unit): return unit.health > 0)
+		)
+		if survivors.size() <= 1:
+			verdict = {"winner": "" if survivors.is_empty() else survivors[0].name, "termination_reason": "elimination"}
 	if verdict.get("termination_reason", "") != "":
 		verdict.status = "terminal"
 		verdict.draw = verdict.winner == ""

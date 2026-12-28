@@ -6,6 +6,7 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 static func run_all(tests: Node) -> bool:
 	var ok := _test_restart_opening(tests)
+	ok = _test_last_survivor(tests) and ok
 	if ServerTurnExecutor.validate_action(_make_game_state(), {
 		unit_id = 2, action_key = "attack_passive", path = [], end_point = [-1, 1]
 	}, "zerg").valid:
@@ -495,6 +496,15 @@ static func _test_remote_submission(tests: Node) -> bool:
 		_poll_until(host, client, func(): return messages.size() >= 4)
 		ok = ok and messages.map(func(m): return m.type) == ["readiness", "game_state", "submission_accepted", "submission_rejected"] \
 			and messages[1].state.turn == 2 and messages[2].turn == 1 and messages[1].state.ready_groups.is_empty()
+		for pair in [[messages, "zerg"], [host_messages, "terran"]]:
+			var packets: Array = pair[0].filter(func(m): return m.has("turn_result"))
+			var payload: Dictionary = JSON.parse_string(JSON.stringify(packets.back().turn_result))
+			var view := PlayerTurnView.from_dict(payload)
+			if view.get("observer_group") != pair[1] or view.resolved_turn != 1 or view.final_state.turn != 2 \
+					or view.final_state.groups[0].units[0].unit_id != state.groups[0].units[0].unit_id \
+					or view.has("orders") or view.outcome.status != "playing":
+				tests._fail("Each seat needs its own authoritative turn after JSON transport")
+				ok = false
 	GameServer.server_message_received.disconnect(capture)
 	client.multiplayer_peer = original
 	peer.close()
@@ -504,4 +514,47 @@ static func _test_remote_submission(tests: Node) -> bool:
 		tests._fail("Remote submit should freeze the draft before delivery, then wait. Got %s" % [messages.map(func(m): return m.type)])
 		return false
 	tests._pass("Remote board submits only once, even with delayed delivery")
+	return true
+
+
+static func _test_last_survivor(tests: Node) -> bool:
+	var scenario := Scenarios.get_scenario_by_id("eval_phase_fastmove_contact_zergling_vs_scout_hp1")
+	scenario.id = "server_last_survivor"
+	scenario.groups[1].units = []
+	scenario.groups.append({"name": "third", "units": []})
+	Scenarios.available_scenarios.append(scenario)
+	var server := preload("res://src/server/game_server.gd").new()
+	server.register_host_player()
+	var messages := []
+	server.host_message_received.connect(messages.append)
+	server.receive_host_packet({type = "create_game", scenario_id = scenario.id})
+	var state: Dictionary = messages.back().state
+	var order := {
+		type = "submit_actions", game_id = state.game_id, instance_id = state.instance_id,
+		turn = state.turn, group = "terran", player_id = 1,
+		actions = [{unit_id = state.groups[0].units[0].unit_id, action_key = "move_short", path = [[0, 1]], end_point = [0, 1]}]
+	}
+	server.receive_host_packet(order)
+	var result := PlayerTurnView.from_dict(messages.back().get("turn_result", {}))
+	var terminal: bool = messages.back().state.phase == "terminal"
+	server.receive_host_packet({type = "restart"})
+	state = messages.back().state
+	messages.clear()
+	order.instance_id = state.instance_id
+	# A non-wire extension invalidates the result after the Scout moved.
+	order.actions[0].extra = Vector2.ZERO
+	server.receive_host_packet(order)
+	order.actions[0].erase("extra")
+	server.receive_host_packet(order)
+	server.receive_host_packet({type = "launch_battle"})
+	server.free()
+	Scenarios.available_scenarios.pop_back()
+	if messages.map(func(m): return m.type) != [
+			"submission_accepted", "readiness", "resolution_failed", "submission_rejected", "launch_battle"
+		] or messages.back().state.turn != 1 or messages.back().state.groups != state.groups:
+		tests._fail("Failed resolution must preserve the last position and lock orders without publishing a result")
+		return false
+	if result.get("outcome", {}).get("winner") != "terran" or not terminal:
+		tests._fail("Server must close a three-seat match with one survivor")
+		return false
 	return true

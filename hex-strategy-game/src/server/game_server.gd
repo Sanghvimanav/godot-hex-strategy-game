@@ -100,14 +100,17 @@ func join_server(host: String = "127.0.0.1", port: int = PORT) -> Error:
 func _initialize_match(game: Dictionary, seats: Dictionary) -> void:
 	var scenario := Scenarios.get_scenario_by_id(game.scenario_id)
 	var opening := MatchOpening.new(scenario, game.game_id)
-	game.merge(opening.state(), true)
+	var position := opening.state()
+	for group in position.groups:
+		group.ai = false
+	game.session = MatchSession.new(position, game.game_id, opening.instance_id, scenario.get("max_turns", 0))
+	game.merge(position, true)
 	game.instance_id = opening.instance_id
 	game.scenario_id = scenario.id
 	game.phase = "planning"
 	game.player_actions = {}
 	game.accepted = {}
 	for group in game.groups:
-		group.ai = false
 		group.player_id = seats.get(group.name)
 
 
@@ -476,37 +479,45 @@ func _validate_orders(game: Dictionary, group: Dictionary, actions: Variant) -> 
 
 
 func _execute_if_ready(game: Dictionary) -> void:
-	if _all_human_groups_ready(game):
-		print("[TURN] all human groups ready; executing turn for game_id=%s turn=%d" % [game.game_id, game.turn])
-		game.phase = "executing"
-		var turn_result: Dictionary = ServerTurnExecutor.execute_turn(game, game.player_actions)
-		game.turn += 1
-		game.phase = "planning"
-		game.player_actions = {}
-		var winner: String = ServerTurnExecutor.check_win_condition(game)
+	if game.phase != "planning" or not _all_human_groups_ready(game):
+		return
+	game.phase = "executing"
+	var session: MatchSession = game.session
+	var result := session.submit(game.player_actions)
+	if result == null:
+		game.phase = "failed"
 		_broadcast_to_game(game, {
-			type = "game_state",
-			state = _serialize_game_state(game),
-			turn_result = turn_result
+			type = "resolution_failed", game_id = game.game_id, instance_id = game.instance_id,
+			turn = game.turn, message = session.error
 		})
-		if winner != "":
-			_broadcast_to_game(game, {
-				type = "game_over",
-				winner = winner,
-				message = "%s wins!" % winner
-			})
-		else:
-			var any_alive: bool = false
-			for g in game.groups:
-				if g.get("ai", false):
-					continue
-				for u in g.units:
-					if u.get("health", 0) > 0:
-						any_alive = true
-						break
-			if not any_alive:
-				_broadcast_to_game(game, {
-					type = "game_over",
-					winner = null,
-					message = "Draw!"
-				})
+		return
+
+	var seats := {}
+	for group in game.groups:
+		seats[group.name] = group.player_id
+	game.merge(session.state(), true)
+	game.phase = "terminal" if session.closed else "planning"
+	game.player_actions = {}
+	for group in game.groups:
+		group.player_id = seats[group.name]
+
+	# Prepare detached messages before calling the synchronous host handler.
+	var deliveries := {}
+	for group in game.groups:
+		if group.player_id == null:
+			continue
+		var view := PlayerTurnView.prepare(result, group.name)
+		var state := _serialize_game_state(game)
+		state.merge(view.final_state.duplicate(true), true)
+		for side in state.groups:
+			side.player_id = seats[side.name]
+			side.ai = false
+		deliveries[group.player_id] = {
+			type = "game_state", state = state, turn_result = PlayerTurnView.to_dict(view)
+		}
+	for player_id in deliveries:
+		if _player_id_to_peer_id.get(player_id) != HOST_PEER_ID:
+			_send_to_player(player_id, deliveries[player_id])
+	for player_id in deliveries:
+		if _player_id_to_peer_id.get(player_id) == HOST_PEER_ID:
+			_send_to_player(player_id, deliveries[player_id])
