@@ -32,7 +32,7 @@ Build a fair local opponent capable of discovering winning strategies through si
 
 ## Implementation decisions
 
-The table consolidates all 52 interview decisions. The question numbers identify their origin. The delivery plan sets the order of work.
+The table consolidates all 52 interview decisions. The question numbers identify their origin. The [delivery plan](v2-learning.md#learning-architecture) supersedes the original timing below for shared learning, reply prediction and training in V2.
 
 | Decisions | Accepted direction | First scope |
 |---|---|---|

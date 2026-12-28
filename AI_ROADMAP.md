@@ -2,13 +2,13 @@
 
 [Competitive AI specification](docs/ai/competitive-ai-spec.md) · [Implementation plan and ticket review](docs/ai/implementation-plan.md) · [Read-only research status command](docs/ai/research-status.md)
 
-## V1 Tactical and V2 Strategic
+## V1 Tactical and V2 Learning
 
 **V1 Tactical** focuses on combat, Command capture and defense, and elimination. The [six tactical formations](docs/ai/tactical-six.md) pair Marine, Scout and Excavator against Zergling, Hydralisk and Shardling. Each opening swaps factions for the return game and has no resource tiles or starting stores. These public cases can expose tactical failures. They cannot establish faction balance or qualify a Challenger.
 
 In the [first public tactical comparison](docs/ai/tactical-six-results.md), Sentinel won seven games, lost four by Command capture and reached the turn limit once. Zerg won both games on Pincer and Screen across the policy swap.
 
-**V2 Strategic** takes on AI resource management and unit spawning after V1. Plan when to gather, save or spend, which reinforcements to produce and whether they can arrive before a Command threat resolves. Test those choices in separate economy games and retain the V1 cases as regression checks. See the [V2 delivery sequence](docs/ai/implementation-plan.md#v2-resource-management-and-spawning).
+**V2 Learning** aims to beat the creator consistently even after repeated encounters. Keep three to five units per side from the six V1 types, with existing combat, visibility and Command rules. Vary maps, formations and army compositions. Exclude resources, buildings and production. Measure strength on unfamiliar games and recovery time after isolated balance changes. See [why learning comes first](docs/adr/0025-learn-before-expanding-tactical-play.md) and the [delivery plan](docs/ai/implementation-plan.md#v2-learning).
 
 ### Local opponent
 
@@ -26,7 +26,7 @@ Use the [implementation plan](docs/ai/implementation-plan.md) for delivery order
 
 ## Delivery decisions
 
-Work toward Tactical, Strategic, Learning, Adaptive and Discovery capabilities. Start with roughly 70% of engineering effort on playing strength and 30% on research infrastructure. The first playable milestone keeps the handwritten evaluator. Test improved reply coverage, coordinated orders, objective resolution and selective continuations. Integrate proven changes into interruptible local single-player and preserve the original opponent with explicit rules compatibility.
+Work toward Tactical, Learning, Generalization, Strategic and Discovery capabilities. Start with roughly 70% of engineering effort on playing strength and 30% on research infrastructure. The first playable milestone keeps the handwritten evaluator. Test improved reply coverage, coordinated orders, objective resolution and selective continuations. Integrate proven changes into interruptible local single-player and preserve the original opponent with explicit rules compatibility.
 
 Capture player-reported failures locally for development only. After reveal, expose recorded options, scores, uncertainty and outcomes in replays. Start with a small local dashboard built from experiment records. Review at milestones and reserve changes to scope, architecture outside the design, rules, standards, spending, promotion and releases for the owner. Track implementation in the linked GitHub backlog.
 
@@ -34,7 +34,9 @@ Capture player-reported failures locally for development only. After reveal, exp
 
 Begin bounded autonomous experimentation in V1.4. The Experiment agent may diagnose replay failures, test isolated changes to the handwritten Challenger, compare them against fixed opponents and retain promising research branches. Link each follow-up to measured evidence. Pause at the [approved limits](docs/adr/0018-bound-autonomous-research.md) or when a decision belongs to the owner. Spending, major architecture changes and promotion require owner approval.
 
-Prepare training data and measure simulation throughput during V2. Begin continuous self-play training in V3, with multiple training generations, controlled epoch comparisons, checkpoint selection and an opponent league. Keep evaluation games out of training. See the [milestone plan](docs/ai/implementation-plan.md#later-milestones).
+Use frozen Sentinel as the [V2 development baseline](docs/ai/v2-learning.md#strength-comparison) and retain Balanced as benchmark champion. V2 starts with search-guided self-play, measures simulation throughput and learning speed, compares checkpoints against fixed opponents and tests tactical generalization. Keep evaluation games out of training. V3 extends these tests to unfamiliar units and abilities. V4 adds economy, production and larger armies. V5 pursues autonomous discovery of strategies and counters.
+
+V2 aims to beat the creator consistently over at least 20 games. Stop routine strength training when the AI wins more than 75% of the full series outright. Keep the checkpoint frozen until a gameplay change causes measurable regression, the creator finds a reproducible exploit or the creator requests more training. Measure **zero-shot strength** separately from recovery through training. Aim to recover within two hours for balance tweaks and overnight for substantial changes on the creator’s Mac. See the [V2 targets](docs/ai/v2-learning.md#recovery-test) for test conditions and operating limits.
 
 ## Goal
 
@@ -70,13 +72,13 @@ These are design targets. The implementation and historical evidence follow belo
 
 ### Representing a position
 
-Start with one player-relative model shared across factions. Combine a hex-aware spatial encoder with attention over individual units, objectives and resources. Encode unit identity alongside movement, range, health, damage, ability effects and timing. The simulator decides legality and outcomes. Benchmark against the existing CNN and test graph alternatives before replacing it. Require measured gains before specializing by faction.
+Use [one player-relative model across factions](docs/adr/0026-learn-from-unit-capabilities.md). Combine a hex-aware spatial encoder with attention over individual units, objectives and resources. Represent units primarily through observable movement, range, health, energy, damage, ability effects, costs and timing. Supply visibility and Command rules. Test transfer with unit identity withheld and with identity as a supplementary input. The simulator decides legality and outcomes. Benchmark against the existing CNN and test graph alternatives before replacing it. Require measured gains before specializing by faction.
 
 Keep an explicit observation history for the match and start learned reasoning with a short sequence of recent turns. Use last sightings and movement constraints to construct plausible hidden positions, then test learned probabilities and representative samples. Memory and belief updates may use only information the player could have observed. Reset both at match start.
 
 ### Choosing simultaneous orders
 
-Use objectives to identify contested locations, propose coordinated groups and assemble orders. Revisit earlier choices when another unit's order creates a better combination. Build a payoff matrix by simulating plausible plans against common opposing replies from the same pre-turn information. Compare expected outcomes and dangerous counters before selecting a plan or mixed strategy. Complete any rows needed by a matrix solver. Preserve simultaneous commitments at deeper search nodes.
+Let learned proposals consider every legal action before pruning. Preserve exploration during training. Offer authored tactics as optional proposals that the planner can combine or discard. Use learned guidance to select promising plans for simulation during play. Measure the search cost needed to maintain strength as learning progresses. Revisit earlier choices when another unit's order creates a better combination. Build a payoff matrix by simulating plausible plans against common opposing replies from the same pre-turn information. Compare expected outcomes and dangerous counters before selecting a plan or mixed strategy. Complete any rows needed by a matrix solver. Preserve simultaneous commitments at deeper search nodes.
 
 ### Delivering a decision
 
