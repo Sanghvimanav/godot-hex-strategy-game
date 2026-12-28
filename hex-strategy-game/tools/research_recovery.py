@@ -150,7 +150,7 @@ class Recovery:
         self.controller = controller
 
     def preview(self, plans, *, live_workers=None):
-        return _preview(self.controller.read_snapshot(), plans, live_workers, self.clock())
+        return _preview(self.controller.read_snapshot(), plans, live_workers, self.clock(), self.controller.root)
 
     @contextmanager
     def replacement(self, plans, experiment_id, *, live_workers, approved_sha256, admission, worker):
@@ -158,7 +158,7 @@ class Recovery:
         from research_iteration import protect_validation
 
         def authorize(state):
-            view = _preview(state, plans, live_workers, admission.clock())
+            view = _preview(state, plans, live_workers, admission.clock(), self.controller.root)
             arm = next((a for a in view["arms"] if a["experiment_id"] == experiment_id), None)
             if not arm or not approved_sha256 or approved_sha256 != arm["approval_sha256"]:
                 raise ValueError("Fresh replacement approval required")
@@ -345,7 +345,7 @@ def _verify(path, digest):
         return "unreadable"
 
 
-def _preview(state, plans, live_workers, now):
+def _preview(state, plans, live_workers, now, root):
     from research_controller import _checksum, _validate_plan
     from research_execution import paired_jobs
 
@@ -400,7 +400,17 @@ def _preview(state, plans, live_workers, now):
         artifacts, _, _ = _inventory(state, current)
         traces = {digest for (source, digest), event in artifacts.items()
                   if source == attempt and event["data"]["class"] == "trace"}
-        arm["pending_artifacts"] = sorted(traces - {r["sha256"] for r in summary["results"].values()})
+        pending = traces - {r["sha256"] for r in summary["results"].values()}
+        # The file is flushed before journal registration. Recheck inside the
+        # replacement lock as even a previously approved snapshot may be stale.
+        folder = root / "artifacts" / attempt
+        if folder.parent.is_symlink() or folder.is_symlink():
+            raise ValueError("Unsafe artifact directory")
+        try:
+            pending.update(path.name for path in folder.iterdir() if (attempt, path.name) not in artifacts)
+        except FileNotFoundError:
+            pass
+        arm["pending_artifacts"] = sorted(pending)
         if arm["pending_artifacts"]:
             arm["uncertain"] = summary["pending"] if worker else games
         elif not row and not worker:

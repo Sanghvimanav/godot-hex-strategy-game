@@ -227,3 +227,20 @@ class Replacement(unittest.TestCase):
         arm, = self.restart().preview(self.plans, live_workers=set())["arms"]
         self.assertEqual(arm["missing"], self.games[1:])
         self.assertTrue(arm["approval_sha256"])
+
+    def test_unregistered_file_blocks_even_previously_approved_replacement(self):
+        self.interrupt(launches=1)
+        approval = self.preview()["approval_sha256"]
+        payload = b"synthetic trace"
+        import hashlib
+        digest = hashlib.sha256(payload).hexdigest()
+        folder = self.root / "artifacts" / self.first
+        folder.mkdir(parents=True)
+        (folder / digest).write_bytes(payload)
+        with self.assertRaises(ValueError):
+            with self.replace(approval):
+                self.fail("Unreviewed artifact")
+        arm = self.preview()
+        self.assertIsNone(arm["approval_sha256"])
+        self.assertEqual(arm["pending_artifacts"], [digest])
+        self.assertEqual(arm["uncertain"], self.games)

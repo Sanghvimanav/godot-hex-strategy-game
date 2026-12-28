@@ -101,6 +101,19 @@ A script error, failed exit, invalid receipt, interrupted import or incomplete
 step returns nonzero. An abrupt controller death may leave an open reservation.
 Reconcile it before any further action.
 
+If settlement succeeded but the record link is missing, preview marks the arm
+incomplete with `needs_finalization` and blocks the next step. Use the original
+roster arm ID from preview, including when a replacement settled the arm.
+
+```sh
+scripts/ai supervised "$plan" --root "$root" --finalize EXPERIMENT_ID
+```
+
+This local action rechecks paired receipts and settlement, writes or verifies
+the exact record and links it once. It never dispatches games, changes charges
+or changes controller mode. A conflicting file requires manual evidence review.
+If a crash preceded the automatic pause, restore pause before the next step.
+
 Use the [recovery procedure](research-recovery.md) after interruption.
 The preview already includes the recovery inventory. Only after confirming
 absence, settling and acknowledging the failure, add `--workers-absent` to

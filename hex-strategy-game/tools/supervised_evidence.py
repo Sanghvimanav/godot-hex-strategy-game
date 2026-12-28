@@ -96,7 +96,14 @@ def persist_record(controller, plans, experiment_id):
     exp = attempt.split(":")[0]
     games = inventory(controller, state, arm, state["experiments"][exp]["plan"])
     payload = completed_record(state, arm, games)
-    digest = arena.store(controller, exp, attempt, payload, "important")
+    try:
+        digest = arena.store(controller, exp, attempt, payload, "important")
+    except FileExistsError:
+        # A previous writer may have stopped before registration or linkage.
+        digest = arena.digest(arena.encode(payload))
+        if arena.read(controller, attempt, digest) != payload:
+            raise ValueError("Inconsistent supervised Experiment record")
+        Recovery(controller).register(exp, attempt, digest, "important")
     controller.link_evidence(exp, attempt, "arena:" + digest, "Settled supervised development results")
 
 
@@ -105,9 +112,13 @@ def verify_record(controller, state, arm, games):
     item = state["experiments"][attempt.split(":")[0]]
     expected = completed_record(state, arm, games)
     digest = arena.digest(arena.encode(expected))
-    if "arena:" + digest not in item["evidence"] or arena.read(controller, attempt, digest) != expected:
+    links = [ref for ref in item["evidence"] if ref.startswith("arena:")]
+    if not links:
+        return False
+    if links != ["arena:" + digest] or arena.read(controller, attempt, digest) != expected:
         raise ValueError("Missing or inconsistent supervised Experiment record")
     arm["record_sha256"] = digest
+    return True
 
 
 def verify_track(row, side, timing, track):

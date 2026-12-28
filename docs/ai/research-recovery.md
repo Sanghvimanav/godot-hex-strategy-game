@@ -96,11 +96,13 @@ unstarted IDs. Completed means reconciled compact receipts. Verify the original
 artifacts separately before accepting results. Unstarted arms need their ordinary
 supervised decision. Reconcile uncertain workers and late receipts first.
 
-If a trace was registered before interruption but its receipt is absent, the
+If a trace was written before interruption but its receipt is absent, the
 preview lists its digest under `pending_artifacts` and keeps outstanding IDs
-uncertain. Verify the artifact against the frozen plan, reconcile its receipt
+uncertain. Both preview and replacement admission check for files written
+before registration. Verify the artifact against the frozen plan, register
+its digest if needed, reconcile its receipt
 and review the remaining IDs again before acknowledging failure. Replacement
-approval stays unavailable while a registered trace lacks a receipt.
+approval stays unavailable while a trace lacks registration or a receipt.
 
 ## Authorize one linked replacement
 

@@ -109,10 +109,11 @@ def preview(controller, spec, plans, live_workers=None):
                            and e["attempt"] == arm["attempt_id"]), None)
             arm["complete"] = bool(finish and not finish["failed"] and len(games) == arm["expected"]
                                    and finish["games"] == sum(g["attempt"] == arm["attempt_id"] for g in games))
+            if arm["complete"] and spec["schema"] == 2:
+                arm["complete"] = verify_record(controller, state, arm, games)
+                arm["needs_finalization"] = not arm["complete"]
             if arm["complete"]:
-                if spec["schema"] == 2:
-                    verify_record(controller, state, arm, games)
-                else:
+                if spec["schema"] == 1:
                     for left, right in zip(games[::2], games[1::2]):
                         arena_comparison.verify_pair(left, right)
                 arm["accepted"] = "unresolved" not in arm["outcomes"].values()
@@ -222,6 +223,7 @@ def main(args, *, probe=None):
     parser.add_argument("plan", type=Path)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--report", action="store_true", help="Require a complete verified roster")
+    parser.add_argument("--finalize", help="Link one settled Experiment record without launching games")
     parser.add_argument("--step")
     parser.add_argument("--approve")
     parser.add_argument("--workers-absent", action="store_true", help="Attest all prior workers have exited")
@@ -233,7 +235,16 @@ def main(args, *, probe=None):
         plans = resolve(spec)
         live = set() if options.workers_absent else None
         report = preview(controller, spec, plans, live)
-        if options.step or options.approve or options.replacement:
+        if options.finalize is not None:
+            arm = next((a for a in report["arms"] if a["experiment_id"] == options.finalize), None)
+            if (spec["schema"] != 2 or not arm or "needs_finalization" not in arm
+                    or options.report or options.step or options.approve or options.replacement or options.workers_absent):
+                raise ValueError("Expected one settled supervised arm")
+            if arm["needs_finalization"]:
+                arena.private_root(controller)
+                persist_record(controller, plans, options.finalize)
+                report = preview(controller, spec, plans)
+        elif options.step or options.approve or options.replacement:
             if (options.report or spec["schema"] != 2 or not report["journal"] or not options.step
                     or options.step != report["next"] or options.approve != report["scope"]):
                 raise ValueError("Expected current v2 step approval")

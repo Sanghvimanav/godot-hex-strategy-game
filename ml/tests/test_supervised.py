@@ -268,3 +268,40 @@ sys.exit(supervised.main(sys.argv[3:], probe=lambda: Conditions(True, sys.argv[2
         path.write_text(json.dumps(history))
         self.assertIn("history", self.step()["error"])
         self.assertFalse(self.controller.status()["experiments"])
+
+    def test_resume_record_after_settlement_without_dispatch(self):
+        import hashlib
+        self.prepare("race", self.synthetic("complete"))
+        arm = self.step(success=True)["arms"][0]
+        exp = arm["experiment_id"]
+        path = self.root / "artifacts" / arm["attempt_id"] / arm["record_sha256"]
+        payload = path.read_bytes()
+        journal = self.controller.history
+        events = self.controller.read_snapshot()["events"]
+        self.engine.unlink()
+        for interruption in ("after_finish", "after_write", "after_registration"):
+            with self.subTest(interruption=interruption):
+                prefix = events[:-1] if interruption == "after_registration" else events[:-2]
+                checksum = hashlib.sha256(json.dumps(prefix, sort_keys=True).encode()).hexdigest()
+                journal.write_text(json.dumps(dict(version=1, events=prefix, sha256=checksum)))
+                if interruption == "after_finish":
+                    path.unlink()
+                before = journal.read_bytes()
+                preview = self.cli()
+                self.assertIsNone(preview["next"])
+                self.assertFalse(preview["arms"][0]["complete"])
+                self.assertTrue(preview["arms"][0]["needs_finalization"])
+                self.assertEqual(journal.read_bytes(), before)
+                if interruption == "after_write":
+                    path.write_bytes(b"corrupt")
+                    self.cli("--finalize", exp, success=False)
+                    self.assertEqual(journal.read_bytes(), before)
+                    path.write_bytes(payload)
+                result = self.cli("--finalize", exp)
+                self.assertEqual(result["arms"][0]["charges"], arm["charges"])
+                self.assertEqual(result["arms"][0]["record_sha256"], arm["record_sha256"])
+                self.assertEqual(result["next"], "exp-race-balanced-original-v2")
+                self.assertEqual(path.read_bytes(), payload)
+                linked = journal.read_bytes()
+                self.cli("--finalize", exp)
+                self.assertEqual(journal.read_bytes(), linked)
