@@ -20,6 +20,7 @@ var _submission_error := ""
 signal turn_committed(result: TurnResult)
 signal turn_presented
 
+var playback := TurnPlayback.new()
 var opening: MatchOpening
 var match_session: MatchSession
 var groups: Array = []
@@ -118,7 +119,8 @@ func _on_execute_turn_requested() -> void:
 func _refresh_groups() -> void:
 	groups.clear()
 	for child in get_children():
-		groups.append(child)
+		if child is Node2D:
+			groups.append(child)
 
 
 ## Populate _ai_last_known_enemies from scenario starting positions so every group
@@ -273,25 +275,27 @@ func _render_state(state: Dictionary, seats: Array) -> void:
 			group_node.remove_child(c)
 			c.queue_free()
 		for u_spec in g.get("units", []):
-			var def_path: String = str(u_spec.get("def_path", ""))
-			if def_path.is_empty():
-				continue
-			var cell_arr: Array = u_spec.get("cell", [0, 0])
-			var cell: Vector2i = Vector2i(int(cell_arr[0]), int(cell_arr[1])) if cell_arr.size() >= 2 else Vector2i.ZERO
-			var def: UnitDefinition = load(def_path) as UnitDefinition
-			if def == null:
-				continue
-			var unit: Unit = UNIT_SCENE.instantiate() as Unit
-			unit.def = def
-			unit.starting_cell = cell
-			unit.initial_stats = u_spec.duplicate(true)
-			unit.set_meta("unit_id", int(u_spec.get("unit_id", 0)))
-			_apply_effects_from_state(unit, u_spec.get("effects", []))
-			group_node.add_child(unit)
+			add_display_unit(group_name, u_spec)
 	_refresh_groups()
 
-## Update unit positions and stats from server state (after turn execution). Remove dead units. Then start next planning.
-func apply_server_state(state: Dictionary) -> void:
+func add_display_unit(group_name: String, spec: Dictionary) -> Unit:
+	if spec.get("def_path", "").is_empty():
+		return null
+	var definition := load(spec.def_path) as UnitDefinition
+	if not definition:
+		return null
+	var unit := UNIT_SCENE.instantiate() as Unit
+	unit.def = definition
+	unit.starting_cell = Vector2i(spec.cell[0], spec.cell[1])
+	unit.initial_stats = spec.duplicate(true)
+	unit.set_meta("unit_id", int(spec.get("unit_id", 0)))
+	_apply_effects_from_state(unit, spec.get("effects", []))
+	get_node(group_name).add_child(unit)
+	return unit
+
+
+## Render a checkpoint without advancing the match or touching the draft.
+func apply_display_state(state: Dictionary) -> void:
 	var groups_ser: Array = state.get("groups", [])
 	for g in groups_ser:
 		var group_name: String = str(g.get("name", ""))
@@ -320,7 +324,9 @@ func apply_server_state(state: Dictionary) -> void:
 					found = true
 					break
 				child.global_position = Navigation.cell_to_world(Vector2(cell.x, cell.y), true)
-				child.health = health
+				if child.health != health:
+					child.health = health
+				child.visible = true
 				child.energy = energy
 				if child.energy_bar and child.max_energy > 0:
 					child.energy_bar.update_value(energy)
@@ -328,17 +334,7 @@ func apply_server_state(state: Dictionary) -> void:
 				found = true
 				break
 			if not found:
-				var def_path: String = str(u_spec.get("def_path", ""))
-				if not def_path.is_empty():
-					var def: UnitDefinition = load(def_path) as UnitDefinition
-					if def != null:
-						var unit: Unit = UNIT_SCENE.instantiate() as Unit
-						unit.def = def
-						unit.starting_cell = cell
-						unit.initial_stats = u_spec.duplicate(true)
-						unit.set_meta("unit_id", unit_id)
-						_apply_effects_from_state(unit, effects_data)
-						group_node.add_child(unit)
+				add_display_unit(group_name, u_spec)
 		# Remove units no longer in server state (dead)
 		var to_remove: Array[Node] = []
 		for child in group_node.get_children():
@@ -350,20 +346,25 @@ func apply_server_state(state: Dictionary) -> void:
 			if uid not in live_ids:
 				to_remove.append(child)
 		for node in to_remove:
+			group_node.remove_child(node)
 			node.queue_free()
 	var hex_map_for_resources = get_parent().get_node_or_null("hex_map")
 	if hex_map_for_resources and hex_map_for_resources.has_method("apply_tile_resource_state"):
 		var tile_resources = state.get("tile_resources", {})
 		if tile_resources is Dictionary and not tile_resources.is_empty():
 			hex_map_for_resources.apply_tile_resource_state(tile_resources)
-	turn_number = int(state.get("turn", 1))
-	if match_session == null or not match_session.closed:
-		EventBus.turn_changed.emit(turn_number)
-	_clear_all_planned_actions()
 	# Refresh fog from current unit positions (per-player vision in multiplayer).
 	var hex_map_node = get_parent().get_node_or_null("hex_map")
 	if hex_map_node and hex_map_node.has_method("refresh_fog"):
 		hex_map_node.refresh_fog()
+
+
+func apply_server_state(state: Dictionary) -> void:
+	apply_display_state(state)
+	turn_number = int(state.get("turn", 1))
+	if match_session == null or not match_session.closed:
+		EventBus.turn_changed.emit(turn_number)
+	_clear_all_planned_actions()
 	if match_session == null or not match_session.closed:
 		_begin_planning(state.get("ready_groups", []))
 
@@ -1616,12 +1617,35 @@ func _execute_planned_actions() -> void:
 		if ui:
 			ui.show_offline_result({"winner": "", "termination_reason": "resolution_failed"})
 		return
+	var view := PlayerTurnView.prepare(result, _resolve_replay_observer_group_name())
 	turn_committed.emit(result)
-	await play_resolved_turn(result.legacy_recording, result.final_state)
+	_clear_all_planned_actions()
+	await playback.play(self, view)
+	# Temporary bridge for the old replay reader.
+	var recording := result.legacy_recording.duplicate(true)
+	recording.before_state = {}
+	for group in view.starting_state.groups:
+		for unit in group.units:
+			var snapshot: Dictionary = unit.duplicate(true)
+			snapshot.group_name = group.name
+			snapshot.cell = Vector2(unit.cell[0], unit.cell[1])
+			snapshot.unit_name = load(unit.def_path).name
+			recording.before_state[unit.unit_id] = snapshot
+	_store_replay_recording_for_turn(result.resolved_turn, recording)
 	if offline_match != null:
 		offline_match.present(result)
 	turn_presented.emit()
-	apply_server_state(match_session.state())
+	# Local planners still bind orders to all living actors, including those
+	# behind fog. No opponent actors are needed after a terminal verdict.
+	if not match_session.closed:
+		for group in match_session.state().groups:
+			get_node(group.name).set_meta("resource_inventory", group.get("resources", {}))
+			for spec in group.units:
+				if _find_unit_by_stable_id(spec.unit_id) == null:
+					add_display_unit(group.name, spec).hide()
+		turn_number = match_session.turn_number()
+		EventBus.turn_changed.emit(turn_number)
+		_begin_planning()
 
 
 func _record_turn_before_execution() -> void:
