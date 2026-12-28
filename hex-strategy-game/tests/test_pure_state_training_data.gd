@@ -1,6 +1,7 @@
 extends RefCounted
 
 const PureStateTrainingData = preload("res://src/simulation/pure_state_training_data.gd")
+const TrainingExport = preload("res://tools/training_export.gd")
 const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 
@@ -144,6 +145,20 @@ static func _test_terminal_draw_emits_zero_targets(tests: Node) -> bool:
 		if float(example.get("outcome", 1.0)) != 0.0 or not bool(example.get("terminal", false)):
 			tests._fail("draw targets should be terminal zero values: %s" % example)
 			return false
+	var reference := []
+	for order in ["attack", "wait"]:
+		var world := state.duplicate(true)
+		world["submitted_actions"] = {"zerg": [{"order": order}]}
+		var sample := PureStateTrainingData.generate_game_examples(
+			world, "terran", "zerg", "hidden-order", 2, 8, 1, 1
+		)
+		if not TrainingExport.project(sample, world, "fixture") or sample.examples.size() != 2:
+			tests._fail("expected replayable paired observations")
+			return false
+		if not reference.is_empty() and sample.examples != reference:
+			tests._fail("hidden orders changed the exported player input")
+			return false
+		reference = sample.examples
 	tests._pass("true terminal draws receive 0 value targets")
 	return true
 
@@ -176,6 +191,9 @@ static func _test_turn_limit_emits_no_supervised_targets(tests: Node) -> bool:
 		return false
 	if PureStateTrainingData.to_jsonl(examples) != "":
 		tests._fail("empty unlabeled dataset should serialize to empty JSONL")
+		return false
+	if not TrainingExport.project(result, state, "fixture") or not result.examples.is_empty():
+		tests._fail("a replayable cap must not supply value labels")
 		return false
 	tests._pass("turn-limit games remain unlabeled instead of becoming false draws")
 	return true

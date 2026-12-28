@@ -3,7 +3,7 @@ extends Node
 ##
 ## Run directly:
 ## godot --headless --path . res://tools/self_play_dataset.tscn -- \
-##   --preset=starter --out=user://self_play_dataset --rules-version=<git-sha>
+##   --preset=diverse --training-plan=<private-json> --rules-version=<git-sha> --dry-run
 ##
 ## Prefer tools/run_self_play_dataset.sh, which injects the current git SHA.
 
@@ -12,6 +12,7 @@ const PureStateSelfPlaySuite = preload("res://src/simulation/pure_state_self_pla
 const PureStateSelfPlayDiversity = preload("res://src/simulation/pure_state_self_play_diversity.gd")
 const DeterministicShard = preload("res://tools/deterministic_shard.gd")
 
+const TrainingExport = preload("res://tools/training_export.gd")
 const DATASET_MANIFEST_SCHEMA_VERSION := 1
 
 
@@ -21,9 +22,13 @@ func _ready() -> void:
 
 func _run_dataset() -> void:
 	var args := _parse_cmdline_kv()
-	var preset := str(args.get("preset", "starter"))
+	var preset := str(args.get("preset", ""))
 	var out_dir := str(args.get("out", "user://self_play_dataset"))
 	var rules_version := str(args.get("rules-version", "unknown"))
+	if args.has("max-games") and (not str(args["max-games"]).is_valid_int() or int(args["max-games"]) <= 0):
+		push_error("--max-games must be a positive integer")
+		get_tree().quit(1)
+		return
 	var max_games := int(args.get("max-games", "0"))
 	var shard_index := int(args.get("shard-index", "0"))
 	var shard_count := int(args.get("shard-count", "1"))
@@ -32,6 +37,11 @@ func _run_dataset() -> void:
 		get_tree().quit(1)
 		return
 
+	var diagnostic := preset == "smoke"
+	if not diagnostic and (preset != "diverse" or not args.has("training-plan")):
+		push_error("Use --preset=diverse with --training-plan for training or --preset=smoke for diagnostics. See docs/ai/training-export.md")
+		get_tree().quit(1)
+		return
 	var jobs: Array = PureStateSelfPlayDiversity.expand_jobs(
 		PureStateSelfPlaySuite.get_preset(preset),
 		preset
@@ -43,8 +53,20 @@ func _run_dataset() -> void:
 		])
 		get_tree().quit(1)
 		return
+	if not diagnostic:
+		jobs = jobs.filter(func(job): return job.get("variation_seed", 0) > 0)
 	if max_games > 0 and max_games < jobs.size():
 		jobs = jobs.slice(0, max_games)
+	var receipt := {"diagnostic": true}
+	if not diagnostic:
+		receipt = TrainingExport.preflight(args, jobs, "variation_seed")
+		if receipt.is_empty() or receipt.get("rules_version") != rules_version:
+			push_error("Training plan required with matching rules version")
+			get_tree().quit(1)
+			return
+	if args.has("dry-run"):
+		get_tree().quit(0)
+		return
 	var preset_jobs_considered := jobs.size()
 	jobs = DeterministicShard.filter_jobs(jobs, "game_id", shard_index, shard_count)
 	print("[self-play] shard=%d/%d selected=%d/%d by game_id" % [
@@ -80,6 +102,7 @@ func _run_dataset() -> void:
 		var policy_profile := str(policy_exploration.get("profile", "greedy"))
 		var policy_seed := int(policy_exploration.get("seed", 0))
 		var source_metadata := {
+			"training_export": receipt,
 			"rules_version": rules_version,
 			"self_play_suite_version": PureStateSelfPlaySuite.SUITE_VERSION,
 			"self_play_diversity_version": PureStateSelfPlayDiversity.VERSION,
@@ -107,8 +130,8 @@ func _run_dataset() -> void:
 			policy_exploration
 		)
 
-		var valid := bool(result.get("valid", false))
-		var labeled := bool(result.get("labeled", false))
+		var valid := TrainingExport.project(result, job.state, rules_version)
+		var labeled := valid and bool(result.get("labeled", false))
 		var status := str(result.get("status", ""))
 		var winner := str(result.get("winner", ""))
 		var termination_reason := str(result.get("termination_reason", ""))
@@ -169,7 +192,10 @@ func _run_dataset() -> void:
 			example_count,
 		])
 
+	var rows := PureStateTrainingData.to_jsonl(all_examples)
 	var manifest := {
+		"training_export": receipt,
+		"value_sha256": rows.sha256_text(),
 		"manifest_schema_version": DATASET_MANIFEST_SCHEMA_VERSION,
 		"training_example_schema_version": PureStateTrainingData.SCHEMA_VERSION,
 		"trace_schema_version": PureStateTrainingData.TRACE_SCHEMA_VERSION,
@@ -186,7 +212,8 @@ func _run_dataset() -> void:
 		"games_labeled": labeled_games,
 		"games_unlabeled": unlabeled_games,
 		"games_failed": failed_games,
-		"example_count": all_examples.size(),
+		"example_count": 0 if diagnostic else all_examples.size(),
+		"value_file": "diagnostic.jsonl" if diagnostic else "examples.jsonl",
 		"trace_count": all_traces.size(),
 		"trace_file": "traces.jsonl",
 		"outcomes": outcomes,
@@ -196,7 +223,9 @@ func _run_dataset() -> void:
 	var examples_path := out_dir.path_join("examples.jsonl")
 	var traces_path := out_dir.path_join("traces.jsonl")
 	var manifest_path := out_dir.path_join("manifest.json")
-	var write_ok := _write_text(examples_path, PureStateTrainingData.to_jsonl(all_examples))
+	var write_ok := _write_text(examples_path, "" if diagnostic else rows)
+	if diagnostic:
+		write_ok = _write_text(out_dir.path_join("diagnostic.jsonl"), rows) and write_ok
 	write_ok = _write_text(traces_path, PureStateTrainingData.to_jsonl(all_traces)) and write_ok
 	write_ok = _write_json(manifest_path, manifest) and write_ok
 	print("[self-play] wrote %s" % ProjectSettings.globalize_path(examples_path))

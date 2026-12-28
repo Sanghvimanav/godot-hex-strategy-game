@@ -7,6 +7,7 @@ merge/audit simulation outputs before installing the ML environment.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 from typing import Any, Iterable
@@ -120,6 +121,7 @@ def merge_self_play(root: Path, output: Path) -> dict[str, Any]:
         (
             "manifest_schema_version",
             "training_example_schema_version",
+            "training_export",
             "trace_schema_version",
             "self_play_suite_version",
             "preset",
@@ -137,6 +139,12 @@ def merge_self_play(root: Path, output: Path) -> dict[str, Any]:
 
     for directory, manifest in shards:
         shard_index = int(manifest["shard_index"])
+        if "training_export" in manifest:
+            if manifest["training_export"].get("diagnostic"):
+                raise ValueError("diagnostic shards cannot train")
+            actual = hashlib.sha256((directory / "examples.jsonl").read_bytes()).hexdigest()
+            if actual != manifest.get("value_sha256"):
+                raise ValueError(f"value digest mismatch in {directory}")
         shard_games = list(manifest.get("games", []))
         for game in shard_games:
             game_id = str(game.get("game_id", ""))
@@ -196,6 +204,8 @@ def merge_self_play(root: Path, output: Path) -> dict[str, Any]:
 
     _write_jsonl(output / "examples.jsonl", examples)
     _write_jsonl(output / "traces.jsonl", traces)
+    if "training_export" in first:
+        first["value_sha256"] = hashlib.sha256((output / "examples.jsonl").read_bytes()).hexdigest()
     _write_json(output / "manifest.json", first)
     return first
 

@@ -10,6 +10,7 @@ const PureStateTrainingData = preload("res://src/simulation/pure_state_training_
 const PureStateNeuralEvaluator = preload("res://src/simulation/pure_state_neural_evaluator.gd")
 const DeterministicShard = preload("res://tools/deterministic_shard.gd")
 
+const TrainingExport = preload("res://tools/training_export.gd")
 const MANIFEST_SCHEMA_VERSION := 1
 
 
@@ -19,13 +20,18 @@ func _ready() -> void:
 
 func _run() -> void:
 	var args: Dictionary = _parse_cmdline_kv()
-	var preset: String = str(args.get("preset", "fast"))
+	var preset: String = str(args.get("preset", ""))
 	var profile: String = str(args.get("profile", "balanced"))
 	var checkpoint: String = str(args.get("checkpoint", ""))
 	var out_dir: String = str(args.get("out", "user://neural_policy_dataset"))
 	var shard_index: int = int(args.get("shard-index", 0))
 	var shard_count: int = int(args.get("shard-count", 1))
-	var seed_base: int = int(args.get("seed-base", PureStateArenaSuite.DEFAULT_SEED_BASE))
+	var seed_text := str(args.get("seed-base", ""))
+	if preset != "smoke" or not seed_text.is_valid_int() or int(seed_text) <= 0 or int(seed_text) > 2147475728:
+		push_error("Use --preset=smoke with explicit positive training seed --seed-base. Fast/full are frozen.")
+		get_tree().quit(1)
+		return
+	var seed_base := int(seed_text)
 	if checkpoint.is_empty():
 		push_error("--checkpoint is required")
 		get_tree().quit(1)
@@ -40,6 +46,16 @@ func _run() -> void:
 		push_error("Unknown or empty arena preset '%s'" % preset)
 		get_tree().quit(1)
 		return
+	var handwritten_settings: Dictionary = PureStateArenaSuite.agent_settings(profile, "handwritten")
+	var neural_settings: Dictionary = PureStateArenaSuite.agent_settings(profile, "neural")
+	if handwritten_settings.is_empty() or neural_settings.is_empty():
+		push_error("Unknown Arena profile '%s'" % profile)
+		get_tree().quit(1)
+		return
+	var receipt := TrainingExport.preflight(args, jobs, "scenario_seed", checkpoint)
+	if receipt.is_empty() or args.has("dry-run"):
+		get_tree().quit(1 if receipt.is_empty() else 0)
+		return
 	jobs = DeterministicShard.filter_grouped_jobs_round_robin(
 		jobs,
 		"pair_id",
@@ -47,12 +63,6 @@ func _run() -> void:
 		shard_count
 	)
 
-	var handwritten_settings: Dictionary = PureStateArenaSuite.agent_settings(profile, "handwritten")
-	var neural_settings: Dictionary = PureStateArenaSuite.agent_settings(profile, "neural")
-	if handwritten_settings.is_empty() or neural_settings.is_empty():
-		push_error("Unknown Arena profile '%s'" % profile)
-		get_tree().quit(1)
-		return
 	var evaluator_settings: Dictionary = {}
 	var evaluator_variant: Variant = neural_settings.get("evaluator_settings", {})
 	if evaluator_variant is Dictionary:
@@ -94,6 +104,7 @@ func _run() -> void:
 		)
 
 		var source := {
+			"training_export": receipt,
 			"base_scenario_id": str(job.get("base_scenario_id", "")),
 			"scenario_seed": int(job.get("scenario_seed", 0)),
 			"rotation_steps": int(job.get("rotation_steps", 0)),
@@ -114,8 +125,8 @@ func _run() -> void:
 			str(job.get("game_id", "")),
 			source
 		)
-		var valid: bool = bool(built.get("valid", false))
-		var labeled: bool = bool(built.get("labeled", false))
+		var valid := TrainingExport.project(built, job.state, receipt.rules_version)
+		var labeled: bool = valid and bool(built.get("labeled", false))
 		if not valid:
 			failed_games += 1
 		elif labeled:
@@ -144,6 +155,7 @@ func _run() -> void:
 			unlabeled_games += 1
 
 		traces.append({
+			"replay": built.trace.get("replay", {}),
 			"game_id": str(job.get("game_id", "")),
 			"pair_id": str(job.get("pair_id", "")),
 			"neural_group": neural_group,
@@ -156,14 +168,17 @@ func _run() -> void:
 			"pair_id": str(job.get("pair_id", "")),
 			"base_scenario_id": str(job.get("base_scenario_id", "")),
 			"neural_group": neural_group,
-			"valid": bool(result.get("valid", false)),
+			"valid": valid,
 			"status": str(result.get("status", "")),
 			"winner": str(result.get("winner", "")),
 			"turns_played": int(result.get("turns_played", 0)),
 			"example_count": int(built.get("example_count", 0)),
 		})
 
+	var rows := _to_jsonl(examples)
 	var manifest := {
+		"value_sha256": rows.sha256_text(),
+		"training_export": receipt,
 		"manifest_schema_version": MANIFEST_SCHEMA_VERSION,
 		"preset": preset,
 		"profile": profile,
@@ -179,7 +194,7 @@ func _run() -> void:
 		"data_policy": "neural_vs_handwritten",
 		"games": games,
 	}
-	var ok: bool = _write_text(abs_out.path_join("examples.jsonl"), _to_jsonl(examples))
+	var ok: bool = _write_text(abs_out.path_join("examples.jsonl"), rows)
 	ok = _write_text(abs_out.path_join("traces.jsonl"), _to_jsonl(traces)) and ok
 	ok = _write_text(abs_out.path_join("manifest.json"), JSON.stringify(manifest, "  ") + "\n") and ok
 	print("[neural-policy] shard=%d/%d games=%d labeled=%d unlabeled=%d failed=%d examples=%d outcomes=%s" % [

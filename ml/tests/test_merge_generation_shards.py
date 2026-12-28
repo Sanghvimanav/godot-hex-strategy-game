@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -75,7 +76,18 @@ class MergeGenerationShardsTests(unittest.TestCase):
                     "".join(json.dumps(row) + "\n" for row in traces), encoding="utf-8"
                 )
 
+            for directory in root.iterdir():
+                path = directory / "manifest.json"
+                manifest = json.loads(path.read_text())
+                manifest["training_export"] = {"source_id": "synthetic"}
+                manifest["value_sha256"] = hashlib.sha256((directory / "examples.jsonl").read_bytes()).hexdigest()
+                path.write_text(json.dumps(manifest))
             merged = merge_self_play(root, output)
+            self.assertEqual(merged["value_sha256"], hashlib.sha256((output / "examples.jsonl").read_bytes()).hexdigest())
+            with (directory / "examples.jsonl").open("a") as stream:
+                stream.write(" ")
+            with self.assertRaisesRegex(ValueError, "digest"):
+                merge_self_play(root, output)
             self.assertEqual(merged["generation_shards"], 4)
             self.assertEqual(merged["games_requested"], len(game_ids))
             self.assertEqual(merged["example_count"], len(game_ids))
