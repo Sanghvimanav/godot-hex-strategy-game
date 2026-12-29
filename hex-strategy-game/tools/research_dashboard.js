@@ -74,7 +74,7 @@ function overview(){
     panel('Loss review',overall ?
       note(weak.ranking.length ? `${title(weak.ranking[0].hypothesis)} leads with ${weak.ranking[0].frequency} affected matchups.` : 'No ranked hypotheses.')+
       '<a href="#weaknesses">Review regressions →</a>' : weaknessEmpty())+
-    panel('Independent human results',note('No independent human evidence. Arena results cannot establish human parity.'))+
+    creators()+
     '</div></div>'+historyTable(done);
 }
 
@@ -91,8 +91,35 @@ function historyTable(items){
       r.stats.elo_difference==null?'—':Math.round(r.stats.elo_difference),interval(r.stats)])));
 }
 
+function creators(){
+  const series=(data.learning?.runs??[]).filter(r=>r.creator);
+  return panel('Creator series',series.length ?
+    table(['Generation','Checkpoint','AI wins / all games'],series.map(r=>[
+      r.generation,r.checkpoint.slice(0,12),r.creator.ai_wins+' / '+r.creator.total_games]))+
+    note('Outright wins only. Draws and unresolved games count toward the total.') :
+    note('No creator results recorded. Bot comparisons cannot establish human parity.'));
+}
+
+function learning(){
+  const runs=data.learning?.runs;
+  if(!runs?.length) return '';
+  const best=data.learning.best_validated;
+  const digest=value=>value?`<details><summary>${value.slice(0,12)}</summary><code>${value}</code></details>`:'—';
+  return panel('Training generations',note('Highest validated Sentinel score among active checkpoints · '+
+    (best?`<code>${best}</code>`:'Unknown'))+
+    table(['Generation','Experiment','Phase','Status','Games','Worker seconds','USD','Usable rows','Rows / hour'],
+      runs.map(r=>[r.generation,r.id,title(r.phase),title(r.status),r.games,r.seconds,r.incremental_usd,r.rows??'—',
+        r.rows!=null && r.seconds?Math.round(r.rows*3600/r.seconds):'—']))+
+    note('Settled usage includes interruptions. Open reservations appear in <a href="#resources">Resources</a>.'))+
+    panel('Bot comparisons',table(['Generation','Checkpoint','Integrity','Retention','vs Sentinel','Gain / hour','Replay SHA-256'],
+      runs.map(r=>[r.generation,digest(r.checkpoint),r.verified?'Verified':'Unverified',title(r.retention),
+        pct(r.score),delta(r.gain_pp_per_hour),digest(r.replay_sha256)]))+
+      note('Gain compares matched control scores in percentage points per worker-hour. A dash means unknown.'))+
+    creators();
+}
+
 function experiments(){
-  return panel('Experiment register',work(rows))+historyTable(done);
+  return learning()+panel('Experiment register',work(rows))+historyTable(done);
 }
 
 function variant(board,id){

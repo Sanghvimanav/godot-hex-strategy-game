@@ -155,24 +155,29 @@ class Admission:
 
     def finish(self, attempt, *, seconds, games, failed=False, settle_overrun=False):
         with self.controller.locked_status() as state:
-            ledger = _Ledger(state["events"], self.clock())
-            row = ledger.rows.get(attempt)
-            if not row or "failed" in row:
-                raise ValueError("invalid_completion")
-            if _valid_usage(row, seconds, games, failed, settle_overrun):
-                if seconds > row["seconds"]:
-                    state.pause("worker_overrun")
-                    state.append("finish", "charged actual overrun", attempt=attempt,
-                                 seconds=seconds, games=games, failed=True, overrun=True)
-                    return
-                state.append("finish", "worker accounting", attempt=attempt,
-                             seconds=seconds, games=games, failed=failed)
-                if failed and ledger.failures >= 2:
-                    state.pause("repeated_infrastructure_failures")
+            if self._finish_locked(state, attempt, seconds, games, failed, settle_overrun):
                 return
-            state.pause("invalid_usage")
         # Raise outside the transaction so the safety pause commits.
         raise ValueError("invalid_usage")
+
+    def _finish_locked(self, state, attempt, seconds, games, failed, settle_overrun, **details):
+        ledger = _Ledger(state["events"], self.clock())
+        row = ledger.rows.get(attempt)
+        if not row or "failed" in row:
+            raise ValueError("invalid_completion")
+        if _valid_usage(row, seconds, games, failed, settle_overrun):
+            if seconds > row["seconds"]:
+                state.pause("worker_overrun")
+                state.append("finish", "charged actual overrun", attempt=attempt,
+                             seconds=seconds, games=games, failed=True, overrun=True)
+                return True
+            state.append("finish", "worker accounting", attempt=attempt,
+                         seconds=seconds, games=games, failed=failed, **details)
+            if failed and ledger.failures >= 2:
+                state.pause("repeated_infrastructure_failures")
+            return True
+        state.pause("invalid_usage")
+        return False
 
     def check(self, request):
         return self._admit(request, reserve=False)
@@ -196,6 +201,10 @@ class Admission:
                 state.append("usage", "worker game count", attempt=attempt, games=games)
             if reason := self._blocked(state, ledger, sample, attempt):
                 return reason
+            if "training" in row:
+                from research_learning import training_blocker
+                if reason := training_blocker(self.controller.root, state, row["training"], ledger):
+                    return reason
             # A late receipt or returning predecessor invalidates this assignment.
             ancestor = attempt
             for event in reversed(state["events"]):
@@ -257,7 +266,7 @@ class Admission:
         with self.controller.locked_status() as state:
             return self._admit_locked(state, request, sample, reserve=reserve)
 
-    def _admit_locked(self, state, request, sample, *, reserve):
+    def _admit_locked(self, state, request, sample, *, reserve, **details):
         """Keep scoped replacement authorization and reservation atomic."""
         ledger = _Ledger(state["events"], self.clock())
         if state.get("simulation") and not state.get("schedule"):
@@ -279,9 +288,12 @@ class Admission:
         if not reason and any(e["action"] == "recovery" and e["experiment_id"] == request.experiment
                               and e["data"]["kind"] == "acknowledged_failure" for e in state["events"]):
             return "failed_attempt_closed"
+        if not reason and "training" in details:
+            from research_learning import training_blocker
+            reason = training_blocker(self.controller.root, state, details["training"], ledger, request)
         if not reason and reserve:
             state.append("reserve", "simulated local worker", day=ledger.day,
-                         since=ledger.now.isoformat(), **asdict(request))
+                         since=ledger.now.isoformat(), **asdict(request), **details)
         return reason
 
 

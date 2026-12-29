@@ -15,6 +15,7 @@ from research_evidence import load_controller, load_screen, verify_conduct
 from research_execution import OUTCOME, private_root
 from research_league import DOCS, leaderboard, summary
 from research_resources import budget_summary
+from research_learning import learning_summary
 import weakness_report
 from research_status import overview
 
@@ -132,7 +133,8 @@ class Dashboard:
                 controller = Snapshot(self.root)
                 index, events = controller.indexed_events()
                 data.update(mode=controller.status()["mode"], index=index,
-                            resources=budget_summary(events, now))
+                            resources=budget_summary(events, now),
+                            learning=learning_summary(self.root, events))
                 items = controller.status()["experiments"]
                 closed = {arm for event in events if event["action"] == "iteration"
                           for arm in event["decision"].get("closed_arms", [])}
