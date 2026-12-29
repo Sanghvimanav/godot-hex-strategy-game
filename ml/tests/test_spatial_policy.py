@@ -51,3 +51,30 @@ class TrainingTest(unittest.TestCase):
         for change in (dict(seed=42), dict(limit=1), dict(resume=dict(self.first, sha256="0"*64))):
             with self.assertRaises(ValueError):
                 fit(self.corpus, self.folder, epochs=2, **(dict(seed=41, resume=self.first) | change))
+
+    def test_edge_padding_does_not_wrap_and_visible_capabilities_affect_scores(self):
+        # An isolated corner with one legal order. A -1 gather into the actual
+        # last hex would pick up a distant unit beyond both convolution layers.
+        actor = dict(unit_id=1, cell=[-6, 0], health=2, energy=1)
+        rest = dict(unit_id=1, action_key="rest", path=[], end_point=actor["cell"])
+        ability = dict(key="rest", type="slow ability", recharge=1)
+        own = dict(name="terran", units=[actor])
+        enemy = dict(name="zerg", units=[])
+        state = dict(observer_group="terran", groups=[own, enemy], hex_radius=6, last_seen={},
+                     command_hexes=dict(terran=[-6, 0], zerg=[6, 0]))
+        caps = {"1": dict(sight_range=0, actions={"rest": ability})}
+        inputs = dict(capabilities=caps, legal_actions=[rest])
+        mask = {(-6, 0), (-5, 0), (6, 0)}
+
+        def predict():
+            return reference(self.first, state, inputs, 1, mask=mask)
+
+        alone = predict()
+        self.assertEqual(alone["actions"], [rest])
+        enemy["units"].append(dict(unit_id=2, cell=[6, 0], health=3))
+        caps["2"] = dict(sight_range=1, actions={})
+        self.assertEqual(alone, predict())
+        ability["recharge"] = 2
+        self.assertNotEqual(alone["score"], predict()["score"])
+        with self.assertRaises(ValueError):
+            reference(dict(self.first, format="unknown"), state, inputs, 1)
