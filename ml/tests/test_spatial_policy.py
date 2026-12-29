@@ -19,6 +19,7 @@ class TrainingTest(unittest.TestCase):
         log = cls.enterClassContext((cls.folder / "verify.log").open("w"))
         cls.corpus = synthetic_corpus(cls.folder, os.environ["GODOT"], log)
         cls.first = fit(cls.corpus, cls.folder, epochs=1, seed=41)
+        cls.hybrid = fit(cls.corpus, cls.folder / "hybrid", epochs=1, seed=41, attention=True)
 
     def test_replayed_holdout_scores_every_legal_order_twice_then_the_final_team(self):
         model = json.loads(Path(self.first["path"]).read_bytes())
@@ -127,7 +128,6 @@ class TrainingTest(unittest.TestCase):
                 rehearse(self.folder / "invalid", os.environ["GODOT"], descriptor)
 
     def test_distant_interception_and_separated_teammate_use_only_observed_entities(self):
-        hybrid = fit(self.corpus, self.folder / "hybrid", epochs=1, seed=41, attention=True)
         guard = dict(unit_id=1, cell=[-4, 0], health=2)
         scout = dict(unit_id=2, cell=[4, 0], health=1)
         runner = dict(unit_id=3, cell=[3, 0], health=2)
@@ -143,8 +143,8 @@ class TrainingTest(unittest.TestCase):
                   for i, q in ((1, -3), (1, -5), (2, 3), (2, 5))]
         inputs = dict(capabilities=caps, legal_actions=orders)
 
-        def predict(checkpoint=hybrid):
-            return reference(checkpoint, state, inputs, 2)
+        def predict(checkpoint=None):
+            return reference(checkpoint or self.hybrid, state, inputs, 2)
 
         cnn, team = predict(self.first), predict()
         self.assertEqual({a["unit_id"] for a in team["actions"]}, {1, 2})
@@ -163,3 +163,15 @@ class TrainingTest(unittest.TestCase):
         self.assertEqual(len(alone["actions"]), 1)
         state["last_seen"]["3"] = dict(unit=runner, turn=1)
         self.assertEqual(alone, predict())
+
+    def test_hybrid_matches_training_and_replays_both_seats(self):
+        from proposal_comparison import rehearse, verify_pair
+        from proposal_parity import check
+        godot = os.environ["GODOT"]
+        report = check(godot, self.hybrid)
+        for side in ("terran", "zerg"):
+            self.assertEqual(report[side]["sha256"], self.hybrid["sha256"])
+        folder = self.folder / "hybrid-replay"
+        plan, attempt = rehearse(folder, godot, self.hybrid)
+        self.assertEqual(plan["checkpoint"], self.hybrid)
+        self.assertEqual(verify_pair(plan, folder, godot, 30), attempt)
