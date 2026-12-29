@@ -1,8 +1,36 @@
 # E04-C · Does longer training improve held-out performance and play?
 
-**On 1,000 decisions, SGD at 1,000 updates improved both held-out measures for all five initializations.** Against the same fits at 200 updates, mean loss fell from 2.268 to 1.365 nats and mean top-1 hits rose from 30.2 to 61.8 of 99. Each seed gained 29–34 hits and reduced loss by 0.790–1.004 nats. This schedule won the [frozen selection](#selection-before-fresh-games). We froze all five checkpoint pairs for fresh games. **Playing strength remains pending.**
+**Retain the 200-update control for play.** The longer fit scored 56.25% in 40 fresh games. The 95% interval across opening pairs ran from 45.0% to 67.5%, so a playing advantage remains uncertain. No defaults or promotion decisions changed.
+
+**On 1,000 decisions, SGD at 1,000 updates improved both held-out measures for all five initializations.** Against the same fits at 200 updates, mean loss fell from 2.268 to 1.365 nats and mean top-1 hits rose from 30.2 to 61.8 of 99. Each seed gained 29–34 hits and reduced loss by 0.790–1.004 nats. This schedule won the [frozen selection](#selection-before-fresh-games).
 
 **AdamW reached competence sooner.** With 1,000 decisions, every AdamW fit met both thresholds at the first observation, 200 updates. Mean loss at 500 updates came within 0.005 nats of SGD at 1,000, with 5.4 fewer hits on average. The selection rule rewards consistent improvement over each optimizer’s own control. AdamW already had a substantially stronger control.
+
+## Fresh development games
+
+We froze all five 1,000-update SGD checkpoints and their matching 200-update controls before play. Each pair came from one continuous fit on 1,000 decisions. The [comparison harness](../../hex-strategy-game/tools/proposal_comparison.py) used identical Sentinel Expert search settings, a five-second budget per decision and the same proposal slot for both seats. The models swapped factions on each of 20 fresh openings, four per initialization. We reserved these games for development and excluded them from training and promotion.
+
+| Longer checkpoint’s faction | Wins | Losses | Draws | Turn limits | Score |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Terran | 4 | 12 | 4 | 0 | 30.00% |
+| Zerg | 16 | 3 | 1 | 0 | 82.50% |
+| Both | 20 | 15 | 5 | 0 | 56.25% |
+
+The longer fit won six opening pairs on points, tied eleven and lost three. Thirty games ended by Command capture, five by elimination and five in simultaneous Command captures. All games resolved within the 60-turn limit, so scoring turn limits as losses gave the same score and interval. The [predeclared rule](#selection-before-fresh-games) required the lower bound to exceed 50%. Resampling whole opening pairs preserves the two results from each start. The interval describes uncertainty over these openings with the five fitted models held fixed.
+
+Each round cell gives the longer checkpoint’s result as **Terran then Zerg** on one distinct opening. W means win, L loss and D draw. Each initialization faced different openings, so the differences between rows may also reflect the starts.
+
+| Initialization | Round 1 | Round 2 | Round 3 | Round 4 | W–L–D | Score |
+| ---: | :---: | :---: | :---: | :---: | :---: | ---: |
+| 225 | LW | LW | WW | DW | 5–2–1 | 68.75% |
+| 226 | LD | LW | WL | LW | 3–4–1 | 43.75% |
+| 227 | LW | LW | DL | WW | 4–3–1 | 56.25% |
+| 228 | WW | LW | LW | LW | 5–3–0 | 62.50% |
+| 229 | DW | LL | DW | LW | 3–3–2 | 50.00% |
+
+The clearest remaining question is why the longer fit lost 12 games as Terran despite much better Terran imitation. Zerg won both games on ten openings. That makes faction swaps essential and limits what we can infer about either model from a single seat. Review the Terran losses before attributing this split to the schedule or to faction balance.
+
+At game revision `93e5ae9`, all 20 pairs passed replay verification. We checked model identities on every turn. On turn one of each game, both Godot proposals matched the Python reference actions, with maximum absolute score error below 5 × 10⁻¹⁴ across 80 checks. The games cost 963 worker seconds and 80 game charges including 40 replays. **Total cost including training was 6,773 worker seconds and USD 0 incremental spend.** All comparisons finished within their allocations.
 
 ## Learning curves
 
