@@ -175,3 +175,25 @@ class TrainingTest(unittest.TestCase):
         plan, attempt = rehearse(folder, godot, self.hybrid)
         self.assertEqual(plan["checkpoint"], self.hybrid)
         self.assertEqual(verify_pair(plan, folder, godot, 30), attempt)
+
+    def test_matched_attention_report_tracks_changed_teams_and_compute(self):
+        from spatial_policy import compare_attention
+        report = compare_attention(self.corpus, self.first, self.hybrid)
+        self.assertEqual(report["controls"]["corpus_sha256"], self.corpus.sha256)
+        self.assertEqual(report["cnn"]["sha256"], self.first["sha256"])
+        self.assertEqual(report["hybrid"]["sha256"], self.hybrid["sha256"])
+        self.assertTrue(25000 <= report["hybrid"]["parameters"] <= 50000)
+        self.assertGreater(report["hybrid"]["native_macs"], report["cnn"]["native_macs"])
+        expected = []
+        for row in self.corpus.rows("holdout"):
+            orders = [reference(d, row["state"], row["inputs"], row["turn"])["actions"]
+                      for d in (self.first, self.hybrid)]
+            if orders[0] != orders[1]:
+                expected.append(row["row_id"])
+        self.assertEqual(report["changed_ids"], expected)
+        self.assertEqual(report["decisions"], 2)
+        other = fit(self.corpus, self.folder / "different", epochs=1, seed=42)
+        with self.assertRaises(ValueError):
+            compare_attention(self.corpus, other, self.hybrid)
+        with self.assertRaises(ValueError):
+            fit(self.corpus, self.folder, epochs=2, seed=41, resume=self.hybrid)
