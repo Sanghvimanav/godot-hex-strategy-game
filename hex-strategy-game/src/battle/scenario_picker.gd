@@ -273,6 +273,7 @@ func _rebuild_buttons() -> void:
 	for s in by_category.get("main", []):
 		if _should_show_scenario_in_menu(s):
 			_add_scenario_button(main_list, s)
+	preload("res://src/battle/tactical_picker.gd").add_link(main_list)
 	if drill_list:
 		for s in by_category.get("drill", []):
 			if _should_show_scenario_in_menu(s):

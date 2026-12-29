@@ -145,6 +145,36 @@ static func build(
 	var arena_metadata: Dictionary = (pure_state.get("arena_metadata", {}) as Dictionary).duplicate(true)
 	var family := str(arena_metadata.get("base_scenario_id", "arena"))
 	var max_turns := int(PureStateArenaSuite.FAMILY_MAX_TURNS.get(family, 10)) + PureStateArenaSuite.ARENA_TURN_ALLOWANCE
+	return _adapt(pure_state, scenario_seed, human_group, agent_profile, map_profile, preset,
+		ai_variant, neural_checkpoint_path, budget_ms, arena_metadata, family, max_turns)
+
+
+const Tactical = preload("res://tools/tactical_six.gd")
+const Proposal = preload("res://src/battle/ai/proposal_model.gd")
+
+
+static func tactical(number: int, human_group: String, checkpoint: Dictionary) -> Dictionary:
+	if number < 1 or number > Tactical.FAMILIES.size() or human_group not in ["terran", "zerg"]:
+		return {}
+	if not checkpoint.is_empty() and Proposal.load_checkpoint(checkpoint).is_empty():
+		return {}
+	var state := Tactical.opening(number)
+	if state.is_empty():
+		return {}
+	var scenario := _adapt(state, number, human_group, SENTINEL, Tactical.IDENTITY.map_profile,
+		"public", AI_VARIANT_HANDWRITTEN, "", EXPERT_MS, Tactical.IDENTITY, Tactical.FAMILIES[number - 1], 60)
+	var config: Dictionary = scenario.arena_playtest
+	config.suite_version = Tactical.IDENTITY.arena_suite_version
+	config.budget_ms = EXPERT_MS
+	config.proposal_checkpoint = checkpoint.duplicate()
+	scenario.id += "_tactical"
+	return scenario
+
+
+static func _adapt(pure_state: Dictionary, scenario_seed: int, human_group: String,
+		agent_profile: String, map_profile: String, preset: String, ai_variant: String,
+		neural_checkpoint_path: String, budget_ms: int, arena_metadata: Dictionary,
+		family: String, max_turns: int) -> Dictionary:
 	var live_groups: Array = []
 	for group_variant in pure_state.get("groups", []):
 		if not (group_variant is Dictionary):

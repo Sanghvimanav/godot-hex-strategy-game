@@ -1,5 +1,6 @@
 extends Node
 ## Isolated local evaluator. The public rehearsal always uses a different identity and cap.
+const Targets = preload("res://tools/tactical_targets.gd")
 const Tactical = preload("res://tools/tactical_six.gd")
 const Dev = preload("res://tools/full_game_dev.gd")
 const Planner = preload("res://src/battle/ai/interruptible_planner.gd")
@@ -8,6 +9,9 @@ const Rules = preload("res://src/simulation/pure_state_command_hex_rules.gd")
 const SIDES := ["terran", "zerg"]
 const IDENTITY := {"benchmark": "decisive_full_game", "map_profile": "economy_transfer_v1", "arena_suite_version": 1}
 const COMMAND_IDENTITY := {"benchmark": "decisive_full_game", "map_profile": "economy_command_v1", "arena_suite_version": 2}
+const GENERATED := {"benchmark": "learning_tactical_command", "map_profile": "tactical_generated_v1", "arena_suite_version": 1}
+const COMPARISON := "proposal_comparison_v1"
+const SELF_PLAY := "tactical_self_play_v1"
 const FAMILIES := ["central", "flanks", "expansion"]
 const CAP := 60
 var definitions := []
@@ -43,7 +47,10 @@ func _save(path: String, result: Dictionary) -> bool:
 
 
 func evaluate(request: Dictionary, output_path := "") -> Dictionary:
-	var tactical: bool = request.get("map_profile") == Tactical.IDENTITY.map_profile
+	var self_play: bool = request.get("map_profile") == SELF_PLAY
+	var comparison: bool = request.get("map_profile") == COMPARISON
+	var generated: bool = comparison or self_play or request.get("map_profile") == GENERATED.map_profile
+	var tactical: bool = generated or request.get("map_profile") == Tactical.IDENTITY.map_profile
 	var command := request.has("map_profile")
 	if command:
 		if not tactical and request.map_profile != COMMAND_IDENTITY.map_profile:
@@ -56,21 +63,42 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 			"settings": Arena.search_settings(profile, "handwritten")}
 	var result := {"suite": (COMMAND_IDENTITY if command else IDENTITY).duplicate(), "roster": roster, "cap": CAP}
 	if tactical:
-		result.suite = Tactical.IDENTITY.duplicate()
+		result.suite = (GENERATED if generated else Tactical.IDENTITY).duplicate()
+	if self_play:
+		result.suite.map_profile = SELF_PLAY
+		roster.erase("balanced")
+	if comparison:
+		if not request.get("checkpoint") is Dictionary:
+			return {}
+		result.suite.map_profile = COMPARISON
+		roster.erase("balanced")
+		roster.learned = roster[Arena.SENTINEL].duplicate(true)
+		roster.learned.settings.proposal_checkpoint = request.checkpoint
+		request.erase("checkpoint")
 	if request == {"mode": "identity"}:
 		return result
 	if request.get("mode") not in ["play", "replay", "rehearse", "recheck"]:
 		return {}
 	var replay: bool = request.mode in ["replay", "recheck"]
 	var public_fixture: bool = request.mode in ["rehearse", "recheck"]
+	var deployment: Dictionary = {}
+	if generated:
+		if not request.get("deployment") is Dictionary:
+			return {}
+		deployment = request.deployment
+		request.erase("deployment")
 	if request.size() != (3 if replay else 2) or not Dev._bounded(request.get("seed"), 2147483647):
 		return {}
 	var number := int(request.seed)
 	if tactical:
-		if number > Tactical.FAMILIES.size():
+		if not generated and number > Tactical.FAMILIES.size():
 			return {}
 		if public_fixture:
-			result.suite.map_profile = "tactical_six_fixture"
+			result.suite.map_profile = "tactical_generated_fixture" if generated else "tactical_six_fixture"
+			if self_play:
+				result.suite.map_profile = "tactical_self_play_fixture"
+			if comparison:
+				result.suite.map_profile = "proposal_comparison_fixture"
 			result.cap = 1
 	elif public_fixture:
 		if number not in [102, 104]:
@@ -79,10 +107,18 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 		result.cap = 1 if number == 102 else 3
 	if replay and (not request.get("record") is Dictionary or not request.record.get("games") is Array or request.record.games.size() != 2):
 		return {}
-	result.initial = Tactical.opening(number) if tactical else opening(number, command)
+	if generated:
+		if not deployment.get("cells") is Array or deployment.cells.size() != 3:
+			return {}
+		result.initial = Tactical.from_cells(deployment.cells)
+		result.pool = deployment.pool
+		result.family = deployment.family
+		result.geometry_sha256 = deployment.geometry_sha256
+	else:
+		result.initial = Tactical.opening(number) if tactical else opening(number, command)
+		result.family = Tactical.FAMILIES[number - 1] if tactical else FAMILIES[number % 3]
 	if result.initial.is_empty():
 		return {}
-	result.family = Tactical.FAMILIES[number - 1] if tactical else FAMILIES[number % 3]
 	result.seed = number
 	result.games = []
 	for index in 2:
@@ -154,9 +190,17 @@ func play_game(pair: Dictionary, challenger: int, saved: Dictionary) -> Dictiona
 		var orders := {}
 		var row := {"turn": turn, "state_before": world, "decision_times_ms": {}, "work": {},
 			"command_hex_capture_completed": {"terran": false, "zerg": false}, "views": {}, "feedback": {}}
+		var training: bool = pair.suite.map_profile in [SELF_PLAY, "tactical_self_play_fixture"]
+		var comparison: bool = pair.roster.has("learned")
+		if training or comparison:
+			row.inputs = {}
+			row.proposals = {}
 		for index in 2:
 			var side: String = SIDES[index]
-			var settings: Dictionary = pair.roster[Arena.SENTINEL if index == challenger else "balanced"].settings
+			var sentinel: bool = index == challenger or not pair.roster.has("balanced")
+			var settings: Dictionary = pair.roster[Arena.SENTINEL if sentinel else "balanced"].settings
+			if comparison and index == challenger:
+				settings = pair.roster.learned.settings
 			var choice: Dictionary
 			if saved.is_empty():
 				var start := Time.get_ticks_usec()
@@ -199,8 +243,18 @@ func play_game(pair: Dictionary, challenger: int, saved: Dictionary) -> Dictiona
 			row.views[side] = view
 			row[side + "_actions"] = legal
 			row[side + "_search_simulations"] = int(row.work[side].simulations)
+			if comparison and row.work[side].completed_stage == 0:
+				return {}
+			if (training or comparison) and not Targets.capture(row, side, SIDES[1-index], choice,
+					{} if saved.is_empty() else saved.history[turn-1]):
+				return {}
 			choices.append(choice)
+		var simulation_start := Time.get_ticks_usec()
 		var resolved := PureStateSimulator.simulate_turn(world, orders)
+		if pair.has("geometry_sha256"):
+			row.simulation_usec = Time.get_ticks_usec() - simulation_start if saved.is_empty() else saved.history[turn-1].get("simulation_usec")
+			if not Dev._bounded(row.simulation_usec, 2147483647):
+				return {}
 		var outcome: Dictionary
 		if not commands.is_empty():
 			if resolved.next_state.get("command_hexes") != commands or resolved.capture.is_empty():

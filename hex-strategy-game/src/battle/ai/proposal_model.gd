@@ -1,0 +1,99 @@
+extends RefCounted
+## Native CPU inference for the shared tactical_orders_v1 conditional order model.
+
+
+static func load_checkpoint(descriptor: Dictionary) -> Dictionary:
+	if not descriptor.get("path") is String or not descriptor.get("sha256") is String:
+		return {}
+	var file := FileAccess.open(descriptor.path, FileAccess.READ)
+	if not file or file.get_length() > 1048576:
+		return {}
+	var raw := file.get_buffer(file.get_length())
+	var hash := HashingContext.new()
+	hash.start(HashingContext.HASH_SHA256)
+	hash.update(raw)
+	if hash.finish().hex_encode() != descriptor.sha256:
+		return {}
+	var model = JSON.parse_string(raw.get_string_from_utf8())
+	if not model is Dictionary or model.get("format") != "tactical_orders_v1":
+		return {}
+	if not model.get("plan_sha256") is String or model.plan_sha256.length() != 64 \
+			or not model.plan_sha256.is_valid_hex_number(false) or not model.get("source_id") is String \
+			or not model.get("datasets") is Dictionary or not model.datasets.has(model.source_id) \
+			or not model.get("ancestry") is Array or not model.has("parent"):
+		return {}
+	for field in ["epoch", "rows"]:
+		if not model.get(field) is float or model[field] < 1 or model[field] != floorf(model[field]):
+			return {}
+	if not model.get("weights") is Array or model.weights.size() != 19:
+		return {}
+	for weight in model.weights:
+		if not weight is float or not is_finite(weight) or absf(weight) > 1000:
+			return {}
+	return model
+
+
+static func propose(view: Dictionary, inputs: Dictionary, model: Dictionary) -> Dictionary:
+	var choices := {}
+	for action in inputs.legal_actions:
+		if not choices.has(action.unit_id):
+			choices[action.unit_id] = []
+		choices[action.unit_id].append(action)
+	var team := {}
+	# Pick a complete team, then revisit every unit with teammates in place.
+	for sweep in 2:
+		for uid in choices:
+			var best := -INF
+			for option in choices[uid]:
+				var score := _score(view, inputs, model.weights, option, team)
+				if score > best:
+					team[uid] = option
+					best = score
+	var total := 0.0
+	for order in team.values():
+		total += _score(view, inputs, model.weights, order, team)
+	return {"actions": team.values(), "legal_count": inputs.legal_actions.size(), "score": total}
+
+
+static func _distance(a: Array, b: Array) -> int:
+	return HexGrid.hex_distance(a[0], a[1], b[0], b[1])
+
+
+static func _score(view: Dictionary, inputs: Dictionary, weights: Array, order: Dictionary, team: Dictionary) -> float:
+	var side: String = view.observer_group
+	var own_index := int(view.groups[0].name != side)
+	var enemy: Dictionary = view.groups[1 - own_index]
+	var unit: Dictionary = TurnExecutionCore.find_unit_by_id(view, order.unit_id).unit
+	var capabilities: Dictionary = inputs.capabilities[str(int(order.unit_id))]
+	var action: Dictionary = capabilities.actions[order.action_key]
+	var target: Array = order.end_point
+	var move := int(not order.path.is_empty())
+	var home: Array = view.command_hexes[side]
+	var goal: Array = view.command_hexes[enemy.name]
+	var nearest := 12
+	for visible in enemy.units:
+		nearest = mini(nearest, _distance(target, visible.cell))
+	var same := 0
+	var adjacent := 0
+	var overlap := 0
+	for uid in team:
+		if uid == order.unit_id:
+			continue
+		var distance := _distance(target, team[uid].end_point)
+		same += int(distance == 0)
+		adjacent += int(distance == 1)
+		overlap += int(move == 1 and not team[uid].path.is_empty() and distance == 0)
+	var features := [
+		move, int(action.type.begins_with("fast")), action.get("max_range", 0),
+		action.get("damage", 0), action.get("energy_consumption", 0),
+		action.get("stun_duration", 0), action.get("recharge", 0),
+		move * unit.health / 4.0, move * unit.energy / 4.0, move * capabilities.sight_range / 4.0,
+		move * (_distance(unit.cell, goal) - _distance(target, goal)),
+		move * (_distance(unit.cell, home) - _distance(target, home)),
+		int(target == goal), int(target == home), int(nearest == 0), int(nearest == 1),
+		same, adjacent, overlap,
+	]
+	var score := 0.0
+	for index in features.size():
+		score += features[index] * weights[index]
+	return score

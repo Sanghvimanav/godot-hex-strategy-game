@@ -6,7 +6,7 @@ import time
 
 from economy_transfer import CAP, SIDES, _evidence, _invoke
 from full_game_dev import digest
-from sentinel_screen import roster
+from sentinel_screen import ARMS, roster
 
 IDENTITY = dict(benchmark="public_tactical_command", map_profile="tactical_six_v1", arena_suite_version=1)
 FIXTURE = dict(IDENTITY, map_profile="tactical_six_fixture")
@@ -29,7 +29,10 @@ def _formation(seed):
 
 
 def _initial(seed):
-    cells = DEPLOYMENTS[seed]
+    return initial_from_cells(DEPLOYMENTS[seed])
+
+
+def initial_from_cells(cells):
     units = []
     for i, (name, health, energy) in enumerate([
             ("marine", 4, 0), ("scout", 2, 0), ("excavator", 2, 3),
@@ -44,6 +47,17 @@ def _initial(seed):
 
 
 class TacticalSuite:
+    profiles = ARMS
+    identity = IDENTITY
+    fixture_identity = FIXTURE
+
+    def _case(self, seed):
+        return dict(seed=seed, family=_formation(seed), initial=_initial(seed))
+
+    def _request(self, seed):
+        _formation(seed)
+        return dict(seed=seed, map_profile=self.identity["map_profile"])
+
     def rehearse(self, folder, godot, seed):
         with (folder / "process.log").open("x") as log:
             return self._pair(folder, godot, "fixture", seed, 45, log, fixture=True)
@@ -54,23 +68,27 @@ class TacticalSuite:
     def replay_saved(self, folder, godot, revision, remaining_seconds, log, *, fixture=False):
         deadline = time.monotonic() + remaining_seconds
         pair = json.loads((folder / ("rehearse.json" if fixture else "play.json")).read_bytes())
+        if not isinstance(pair, dict) or "seed" not in pair:
+            raise ValueError("missing tactical opening seed")
         with tempfile.TemporaryDirectory() as temp:
             return self._verify(Path(temp), godot, deadline, log, pair, pair["seed"], revision, fixture)
 
     def _pair(self, folder, godot, revision, seed, seconds, log, *, fixture):
         deadline = time.monotonic() + seconds
-        _formation(seed)
         pair = _invoke(folder, godot, deadline, log, "rehearse" if fixture else "play",
-                       seed=seed, map_profile=IDENTITY["map_profile"])
+                       **self._request(seed))
         return self._verify(folder, godot, deadline, log, pair, seed, revision, fixture)
 
+    def _roster(self):
+        return {p: roster()["terran"][p] for p in self.profiles}
+
     def _verify(self, folder, godot, deadline, log, pair, seed, revision, fixture):
-        expected = dict(suite=FIXTURE if fixture else IDENTITY, cap=1 if fixture else CAP,
-                        seed=seed, family=_formation(seed), initial=_initial(seed), roster=roster()["terran"])
+        expected = dict(suite=self.fixture_identity if fixture else self.identity, cap=1 if fixture else CAP,
+                        **self._case(seed), roster=self._roster())
         if digest({k: v for k, v in pair.items() if k != "games"}) != digest(expected):
             raise ValueError("unexpected tactical formation, rules or policies")
         result = _invoke(folder, godot, deadline, log, "recheck" if fixture else "replay",
-                         seed=seed, map_profile=IDENTITY["map_profile"], record=pair)
+                         **self._request(seed), record=pair)
         if result != {"verified": True}:
             raise ValueError("tactical replay failed")
-        return _evidence(pair, revision)
+        return _evidence(pair, revision, self.profiles)

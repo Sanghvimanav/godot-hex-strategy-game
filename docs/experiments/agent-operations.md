@@ -10,7 +10,7 @@ The agent may change Challenger and training code when evidence justifies it. It
 
 ## Research cadence and budget
 
-The design allows a nightly check for a justified question and follow-ups driven by completed evidence. A check may find nothing to run. Pause when the question is answered, a product decision is needed, or remaining capacity cannot cover the work. This cadence is separate from recovery scans.
+The design allows a nightly check for a justified question and follow-ups driven by completed evidence. A check may find nothing to run. For [V2 creator testing](../ai/v2-learning.md#creator-test), stop routine strength training after more than 75% outright AI wins in the completed series. Resume within an activated scope only for a measured regression after a gameplay change, a reproducible exploit found by the creator or an explicit creator request. Pause when the question is answered, a product decision is needed, or remaining capacity cannot cover the work. This cadence is separate from recovery scans.
 
 Use local and included compute first. The planned ceiling is **USD 25 per month** in incremental research costs across simulation, training, evaluation and artifact retention. Record cost per simulated game, improvement per experiment and the measured bottleneck before proposing an increase. Only the user may change the ceiling. This design does not provision resources, authorize charges or activate a schedule.
 
@@ -18,7 +18,7 @@ Use local and included compute first. The planned ceiling is **USD 25 per month*
 
 The active spending allowance is **USD 0 incremental**. The monthly planning ceiling grants no spending authority. Limit research to six hours of local compute and 10,000 simulated games per day, two concurrent Experiments and 60 minutes per Experiment. Stop at the first applicable limit. Review throughput after the first week of operation.
 
-Within the approved architecture, the agent may change candidate generation, opponent predictions, position scoring, tactical coordination, search, retreat and defense on isolated branches. The owner controls major architecture changes, rules, balance, evaluation standards, spending, promotion and release. Continuous self-play training starts in V3.
+Within the approved architecture, the agent may change candidate generation, opponent predictions, position scoring, tactical coordination, search, retreat and defense on isolated branches. The owner controls major architecture changes, rules, balance, evaluation standards, spending, promotion and release. The [V2 training design](../ai/v2-learning.md#research-operations) requires separate activation.
 
 ### Selecting the next Experiment
 
@@ -32,7 +32,7 @@ After three unsuccessful related Experiments, reassess the diagnosis. After five
 
 Track [Challenger stages](../../CONTEXT.md#challenger-stages) separately from Experiment record status. Advance through validation automatically. Open a consolidated PR for validated improvements with benchmark comparisons, regression results and evidence links. Require explicit owner approval before merging changes affecting the playable opponent. Preserve the dedicated promotion review under [ADR 0005](../adr/0005-open-dedicated-review-for-promotion-evidence.md).
 
-Maintain a local dashboard with strength over time, work queued, running and completed, strongest experimental opponent, faction, map and opponent breakdowns, gains, regressions, replay examples, compute consumption and human milestone evidence. Add training curves and checkpoint comparisons in V3. Summarize progress daily. Notify the owner immediately on qualification, a consequential decision or an unexpected blocking failure.
+Maintain a local dashboard with strength over time, work queued, running and completed, strongest experimental opponent, faction, map and opponent breakdowns, gains, regressions, replay examples, compute consumption and human milestone evidence. Add training curves and checkpoint comparisons in V2. Summarize progress daily. Notify the owner immediately on qualification, a consequential decision or an unexpected blocking failure.
 
 ## Local execution plan
 
@@ -44,7 +44,7 @@ Respond to completions and check for work every 30 minutes. Skip redundant analy
 
 Keep compact records and decisions in Git. Keep raw development traces, replays, logs and intermediate checkpoints locally for 30 days by default. Protect important evidence and retained checkpoints separately. Rebuild the SQLite index from durable records and queue history.
 
-The read-only dashboard covers overview, live Arena and replay, Experiments, opponent league, weaknesses and resources. Track the original AI, Balanced, strongest research variant, aggressive, retreat and objective specialists, and historical versions. Show Elo-style ratings with uncertainty alongside direct scores and faction results. Keep human evidence separate and preserve the existing promotion gate. Add learning curves and checkpoint comparisons in V3.
+The read-only dashboard covers overview, live Arena and replay, Experiments, opponent league, weaknesses and resources. Track the original AI, Balanced, strongest research variant, aggressive, retreat and objective specialists, and historical versions. Show Elo-style ratings with uncertainty alongside direct scores and faction results. Keep human evidence separate and preserve the existing promotion gate. Add learning curves and checkpoint comparisons in V2.
 
 ## Completion trigger and recovery
 

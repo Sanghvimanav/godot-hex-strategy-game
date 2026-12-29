@@ -68,6 +68,8 @@ func _run() -> void:
 		return _fail("Arena preview failed")
 	if not await _rollback():
 		return _fail("Could not restore Balanced from the pickers")
+	if not await _tactical():
+		return _fail("Tactical checkpoint selection failed")
 	if network_requested:
 		return _fail("Attempted LLM planning")
 	print("PASS preview")
@@ -281,4 +283,118 @@ func _launch_arena(seat: String, expected_profile: String) -> bool:
 			var battle := tree.current_scene
 			return battle.has_node("ArenaPlaytestController") and battle.units.offline_match == null \
 				and battle.units.multiplayer_my_group == seat
+	return false
+
+
+func _tactical() -> bool:
+	var weights := []
+	weights.resize(19)
+	weights.fill(0.0)
+	var path := "user://fixture.json"
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(JSON.stringify({"format": "tactical_orders_v1", "epoch": 2, "rows": 1,
+		"weights": weights, "source_id": "fixture", "datasets": {"fixture": {}},
+		"ancestry": [], "parent": null, "plan_sha256": "a".repeat(64)}))
+	file.close()
+	var digest := FileAccess.get_sha256(path)
+	file = FileAccess.open("user://retained.json", FileAccess.WRITE)
+	file.store_string(JSON.stringify([{"path": path, "sha256": digest},
+		{"path": path, "sha256": "b".repeat(64)}, {"path": "user://missing", "sha256": digest}]))
+	file.close()
+	var tree := get_tree()
+	tree.change_scene_to_file("res://src/battle/scenario_picker.tscn")
+	await tree.scene_changed
+	var link := tree.current_scene.find_child("Tactical", true, false) as Button
+	if not link:
+		return false
+	link.pressed.emit()
+	await tree.scene_changed
+	var picker := tree.current_scene
+	var options := picker.find_children("*", "OptionButton", true, false)
+	var profile: OptionButton = options[2]
+	var reports := picker.find_children("*", "FileDialog", true, false)
+	if reports.is_empty():
+		return false
+	reports[0].file_selected.emit("user://retained.json")
+	if options[0].item_count != 6 or profile.item_count != 2 or not "Sentinel" in profile.text:
+		return false
+	_select(profile, 1)
+	if not digest.left(12) in profile.text:
+		return false
+	for button in picker.find_children("*", "Button", true, false):
+		if button.text == "Start Arena Match":
+			button.pressed.emit()
+			Scenarios.available_scenarios.back().arena_playtest.max_turns = 2
+			await tree.scene_changed
+			var config: Dictionary = Scenarios.get_selected_scenario().arena_playtest
+			if config.initial_state != preload("res://tools/tactical_six.gd").opening(1) \
+					or config.proposal_checkpoint.sha256 != digest or config.budget_ms != 5000:
+				return false
+			return await _play_tactical(tree.current_scene, config.initial_state, digest)
+	return false
+
+
+func _play_tactical(battle: Node, world: Dictionary, digest: String) -> bool:
+	var units: UnitsContainer = battle.units
+	if not units.offline_match:
+		return false
+	var turns := []
+	units.offline_match.turn_resolved.connect(func(_turn, _state, actions, decision, _outcome):
+		turns.append([actions.duplicate(true), decision.duplicate(true)])
+	)
+	for turn in [1, 2]:
+		for step in range(10):
+			var unit := units.current_unit
+			if not unit:
+				break
+			EventBus.action_key_selected.emit(unit.def.get_move_action_keys_resolved().back())
+		if turn == 2:
+			var deadline := Time.get_ticks_msec() + 5500
+			while not units.offline_match.planning_finished() and Time.get_ticks_msec() < deadline:
+				await get_tree().process_frame
+		EventBus.execute_turn_requested.emit()
+		for frame in 400:
+			await get_tree().process_frame
+			if turns.size() == turn:
+				break
+		if turns.size() != turn:
+			return false
+		var choice: Dictionary = turns.back()[1]
+		if turn == 1 and (not choice.early_submit or choice.actions.size() != 3):
+			return false
+		if turn == 2 and choice.diagnostics.get("learned_proposal", {}).get("sha256") != digest:
+			return false
+		if turn == 1 and battle.find_child("DecisionReview", true, false):
+			return false
+	var review := battle.find_child("DecisionReview", true, false) as RichTextLabel
+	var selector := battle.find_child("ReviewTurn", true, false) as OptionButton
+	if not review or not selector or selector.item_count != 2:
+		return false
+	_select(selector, 1)
+	for phrase in [digest, "Alternative", "Predicted counter", "Your orders", "Outcome"]:
+		if phrase not in review.text:
+			return false
+	for folder in DirAccess.get_directories_at("user://arena_playtests"):
+		var trace = JSON.parse_string(FileAccess.get_file_as_string("user://arena_playtests/" + folder + "/trace.json"))
+		if trace.source.map_profile == "tactical_six_v1":
+			var replay := PureStateGameRollout.replay_turns(world, "terran", "zerg",
+				trace.turns.map(func(row): return row.submitted_actions))
+			if not _stale_rematch_blocked(battle):
+				return false
+			return replay.valid and trace.source.training_allowed == false and trace.source.evaluation_allowed == false \
+				and trace.source.policy_identity.proposal_sha256 == digest \
+				and trace.turns[0].early_submit and trace.turns[1].ai_variant == "proposal" and trace.turns[1].ai_diagnostics.learned_proposal.sha256 == digest \
+				and JSON.parse_string(JSON.stringify(replay.final_state)) == trace.final_state
+	return false
+
+
+
+func _stale_rematch_blocked(battle: Node) -> bool:
+	var file := FileAccess.open("user://fixture.json", FileAccess.WRITE)
+	file.store_string("{}")
+	file.close()
+	for button in battle.find_children("*", "Button", true, false):
+		if button.text == "Rematch":
+			button.pressed.emit()
+			return button.disabled and battle.is_inside_tree()
 	return false

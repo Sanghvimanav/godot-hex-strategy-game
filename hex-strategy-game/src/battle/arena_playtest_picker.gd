@@ -116,6 +116,7 @@ func _build_ui() -> void:
 	back.custom_minimum_size = Vector2(130, 44)
 	button_row.add_child(back)
 	back.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://src/main_menu.tscn"))
+	preload("res://src/battle/tactical_picker.gd").add_link(button_row)
 	var start := Button.new()
 	start.text = "Start Arena Match"
 	start.custom_minimum_size = Vector2(220, 44)
@@ -241,6 +242,10 @@ func _on_start_pressed() -> void:
 	if scenario.is_empty():
 		_detail_label.text = "Could not build that Arena scenario."
 		return
+	launch(get_tree(), scenario, human_group)
+
+
+static func launch(tree: SceneTree, scenario: Dictionary, human_group: String) -> void:
 	# Keep the existing Scenarios singleton as the handoff into battle.gd rather
 	# than adding another global game-mode registry.
 	for index in range(Scenarios.available_scenarios.size() - 1, -1, -1):
@@ -250,4 +255,4 @@ func _on_start_pressed() -> void:
 	Scenarios.available_scenarios.append(scenario)
 	Scenarios.select_scenario(str(scenario.get("id", "")))
 	Scenarios.set_player_group(human_group)
-	get_tree().change_scene_to_file("res://src/battle/battle.tscn")
+	tree.change_scene_to_file("res://src/battle/battle.tscn")

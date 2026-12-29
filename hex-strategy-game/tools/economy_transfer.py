@@ -157,7 +157,7 @@ class TransferSuite:
         return _evidence(pair, revision)
 
 
-def _evidence(pair, revision):
+def _evidence(pair, revision, profiles=ARMS):
     manifest = dict(pair["suite"], code_revision=revision, rules_version=revision, games=[])
     traces = []
     seed = pair["seed"]
@@ -176,7 +176,7 @@ def _evidence(pair, revision):
                     start_sha256=digest(pair["initial"]), turns_played=len(history), max_turns=pair["cap"],
                     winner_group=winner, status=entry["status"], final_alive_counts=history[-1]["alive_after"],
                     termination_reason=entry["termination_reason"])
-        for role, faction, profile in zip(ROLES, (other, side), ARMS):
+        for role, faction, profile in zip(ROLES, (other, side), profiles):
             manifest[role + "_settings"] = pair["roster"][profile]["settings"]
             manifest[role + "_profile"] = profile
             sims = sum(turn[faction + "_search_simulations"] for turn in history)

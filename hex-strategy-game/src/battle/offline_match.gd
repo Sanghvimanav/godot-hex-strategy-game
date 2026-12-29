@@ -108,11 +108,11 @@ func _apply_orders(actions: Array) -> bool:
 
 
 func resolve(state: Dictionary, actions: Dictionary, recording: Dictionary) -> void:
+	_planner.deliver_feedback(_decision, {"recording": recording})
 	# Arena owns command-hex adjudication, turn limits and its result overlay.
 	if _arena_state.is_valid():
 		turn_resolved.emit(_committed_turn, state.duplicate(true), actions, _decision, outcome)
 		return
-	_planner.deliver_feedback(_decision, {"recording": recording})
 	outcome = PureStateCommandHexRules.elimination_outcome(state, _human, _ai)
 	turn_resolved.emit(_committed_turn, state.duplicate(true), actions, _decision, outcome)
 	if not outcome.is_empty():
