@@ -1,5 +1,8 @@
 extends RefCounted
-## Native CPU inference for the shared tactical_orders_v1 conditional order model.
+## Native CPU inference with one legal team decoder across checkpoint formats.
+const Inputs = preload("res://src/battle/ai/proposal_inputs.gd")
+const LINEAR := "tactical_orders_v1"
+const SYNTHETIC := "synthetic_move_v1"
 
 
 static func load_checkpoint(descriptor: Dictionary) -> Dictionary:
@@ -15,8 +18,16 @@ static func load_checkpoint(descriptor: Dictionary) -> Dictionary:
 	if hash.finish().hex_encode() != descriptor.sha256:
 		return {}
 	var model = JSON.parse_string(raw.get_string_from_utf8())
-	if not model is Dictionary or model.get("format") != "tactical_orders_v1":
+	if not model is Dictionary or model.get("format") not in [LINEAR, SYNTHETIC]:
 		return {}
+	# The original Epoch 3 export predates explicit input versioning.
+	if model.format == LINEAR and not model.has("input_schema"):
+		model.input_schema = Inputs.SCHEMA
+	if model.get("input_schema") != Inputs.SCHEMA:
+		return {}
+	for field in ["format", "input_schema", "epoch", "rows", "parent"]:
+		if descriptor.has(field) and descriptor[field] != model.get(field):
+			return {}
 	if not model.get("plan_sha256") is String or model.plan_sha256.length() != 64 \
 			or not model.plan_sha256.is_valid_hex_number(false) or not model.get("source_id") is String \
 			or not model.get("datasets") is Dictionary or not model.datasets.has(model.source_id) \
@@ -25,12 +36,26 @@ static func load_checkpoint(descriptor: Dictionary) -> Dictionary:
 	for field in ["epoch", "rows"]:
 		if not model.get(field) is float or model[field] < 1 or model[field] != floorf(model[field]):
 			return {}
+	if model.format == SYNTHETIC:
+		return model if _valid_weight(model.get("move_bonus")) else {}
 	if not model.get("weights") is Array or model.weights.size() != 19:
 		return {}
 	for weight in model.weights:
-		if not weight is float or not is_finite(weight) or absf(weight) > 1000:
+		if not _valid_weight(weight):
 			return {}
 	return model
+
+
+static func resolve_checkpoint(descriptor: Dictionary) -> Dictionary:
+	var model := load_checkpoint(descriptor)
+	if model.is_empty():
+		return {}
+	return {"path": descriptor.path, "sha256": descriptor.sha256,
+		"format": model.format, "input_schema": model.input_schema}
+
+
+static func _valid_weight(weight: Variant) -> bool:
+	return weight is float and is_finite(weight) and absf(weight) <= 1000
 
 
 static func propose(view: Dictionary, inputs: Dictionary, model: Dictionary) -> Dictionary:
@@ -45,21 +70,25 @@ static func propose(view: Dictionary, inputs: Dictionary, model: Dictionary) -> 
 		for uid in choices:
 			var best := -INF
 			for option in choices[uid]:
-				var score := _score(view, inputs, model.weights, option, team)
+				var score := _score(view, inputs, model, option, team)
 				if score > best:
 					team[uid] = option
 					best = score
 	var total := 0.0
 	for order in team.values():
-		total += _score(view, inputs, model.weights, order, team)
-	return {"actions": team.values(), "legal_count": inputs.legal_actions.size(), "score": total}
+		total += _score(view, inputs, model, order, team)
+	return {"format": model.format, "input_schema": model.input_schema,
+		"actions": team.values(), "legal_count": inputs.legal_actions.size(), "score": total}
 
 
 static func _distance(a: Array, b: Array) -> int:
 	return HexGrid.hex_distance(a[0], a[1], b[0], b[1])
 
 
-static func _score(view: Dictionary, inputs: Dictionary, weights: Array, order: Dictionary, team: Dictionary) -> float:
+static func _score(view: Dictionary, inputs: Dictionary, model: Dictionary, order: Dictionary, team: Dictionary) -> float:
+	if model.format == SYNTHETIC:
+		return model.move_bonus if not order.path.is_empty() else 0.0
+	var weights: Array = model.weights
 	var side: String = view.observer_group
 	var own_index := int(view.groups[0].name != side)
 	var enemy: Dictionary = view.groups[1 - own_index]
