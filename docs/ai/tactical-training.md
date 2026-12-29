@@ -167,6 +167,30 @@ load a retained JSON file. Pass the generated opening JSON, new result path,
 checkpoint path and retained digest in that order after `--` to
 `res://tests/proposal_arena.tscn`. This synthetic check does not measure strength.
 
+## First local training generation
+
+At `ccb439a`, Sentinel played both sides of 16 games on eight training
+openings. The run produced **356 supervised seat decisions but only 178
+distinct examples**. Each return game repeated the same observations,
+capability and legal-action inputs, and selected team orders. Counting each
+distinct combination once halves the sample. The learner used all 356
+rows, giving every example the same weight twice.
+
+Training from scratch cost 502 worker seconds and USD 0 in incremental
+charges, including generation, export and replay verification. Mean
+conditional cross entropy on those same rows fell from 2.29390 after epoch
+one to 2.18675 after epoch two and 2.10478 after epoch three. The plan
+specified epoch three for comparison in advance. The first two checkpoints
+remain archived for resume and comparison. Training loss alone cannot
+establish a gain in playing strength.
+
+The [Experiment record](v2-pilot/records/exp-v2-training-ccb439a.json)
+and [evidence manifest](v2-pilot/evidence/exp-v2-training-ccb439a.json)
+preserve the run settings, measurements and checkpoint digests. The
+planned record, accounting receipt and all 29 evidence files matched
+their hashes at consolidation. Raw games, training examples and weights
+remain outside the repository.
+
 ## Local play and review (#209)
 
 Choose **Single player → Tactical 3v3** or **Arena Playtest → Tactical 3v3**.
