@@ -68,8 +68,13 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 		result.suite.map_profile = SELF_PLAY
 		roster.erase("balanced")
 	if comparison:
+		const Value = preload("res://src/battle/ai/position_value.gd")
+		if request.has("reply"):
+			if not request.reply is Dictionary or Value.load_reply(request.reply).is_empty():
+				return {}
+			if request.mode == "identity":
+				return request.reply
 		if request.has("value"):
-			const Value = preload("res://src/battle/ai/position_value.gd")
 			if not request.value is Dictionary:
 				return {}
 			var value_model := Value.load_checkpoint(request.value)
@@ -77,7 +82,7 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 				return {}
 			if request.mode == "identity":
 				return request.value
-			if (request.get("ablation") == "C") != (value_model.format == Value.Neural.FORMAT):
+			if (request.get("ablation") in ["C", "D"]) != (value_model.format == Value.Neural.FORMAT):
 				return {}
 		if not request.get("checkpoint") is Dictionary:
 			return {}
@@ -100,8 +105,13 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 			roster[Arena.SENTINEL].settings.proposal_checkpoint = control
 			request.erase("control")
 		var baseline = roster[Arena.SENTINEL].settings.get("proposal_checkpoint")
+		if request.has("reply") != (request.get("ablation") == "D"):
+			return {}
+		if request.has("reply"):
+			roster.learned.settings.reply_checkpoint = request.reply
+			request.erase("reply")
 		if request.has("ablation"):
-			if request.ablation not in ["A", "B", "C"] or request.has("value") != (request.ablation != "A"):
+			if request.ablation not in ["A", "B", "C", "D"] or request.has("value") != (request.ablation != "A"):
 				return {}
 			if not baseline is Dictionary or baseline.sha256 == checkpoint.sha256:
 				return {}

@@ -1,14 +1,27 @@
 extends RefCounted
 ## L01. Score only a seat observation or its hypothetical successor.
+const Reply = preload("res://src/battle/ai/c0_reply.gd")
 const Neural = preload("res://src/battle/ai/c0_value.gd")
 const FORMAT := "tactical_position_value_v1"
 
 
+static func load_reply(descriptor: Dictionary) -> Dictionary:
+	var model := _read(descriptor, 1048576)
+	return model if Reply.valid(model) else {}
+
+
 static func load_checkpoint(descriptor: Dictionary) -> Dictionary:
+	var model := _read(descriptor, 65536)
+	if model.get("format") == Neural.FORMAT:
+		return model if Neural.valid(model) else {}
+	return model if valid(model) else {}
+
+
+static func _read(descriptor: Dictionary, limit: int) -> Dictionary:
 	if not descriptor.get("path") is String or not descriptor.get("sha256") is String:
 		return {}
 	var file := FileAccess.open(descriptor.path, FileAccess.READ)
-	if not file or file.get_length() > 65536:
+	if not file or file.get_length() > limit:
 		return {}
 	var raw := file.get_buffer(file.get_length())
 	var hash := HashingContext.new()
@@ -17,9 +30,7 @@ static func load_checkpoint(descriptor: Dictionary) -> Dictionary:
 	if hash.finish().hex_encode() != descriptor.sha256:
 		return {}
 	var model = JSON.parse_string(raw.get_string_from_utf8())
-	if model is Dictionary and model.get("format") == Neural.FORMAT:
-		return model if Neural.valid(model) else {}
-	return model if model is Dictionary and valid(model) else {}
+	return model if model is Dictionary else {}
 
 
 static func valid(model: Dictionary) -> bool:

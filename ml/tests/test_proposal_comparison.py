@@ -340,6 +340,29 @@ class ComparisonTest(unittest.TestCase):
                 comparison.rehearse(self.root / arm, self.godot, candidate, control=baseline,
                                     ablation=arm, value=value)
 
+    def test_reply_model_replays_at_the_original_root_width(self):
+        import proposal_comparison as comparison
+        control, value = self._neural_models()
+        reply = self._save_model("reply.json", dict(format="c0_reply_v1", hidden=[[0.]*11]*16,
+                                                    output=[[0.]*17]*70))
+        plan, attempt = comparison.rehearse(self.folder, self.godot, self.checkpoint, control=control,
+                                           ablation="D", value=value, reply=reply)
+        self.assertEqual(comparison.verify_pair(plan, self.folder, self.godot, 30), attempt)
+        pair = json.loads((self.folder / "rehearse.json").read_bytes())
+        for game in pair["games"]:
+            turn, = game["history"]
+            trace = turn["reply"]
+            self.assertEqual(trace["sha256"], reply["sha256"])
+            self.assertEqual(len(trace["selected"]), trace["width"])
+            for team in ("challenger_group", "champion_group"):
+                opts = turn["work"][game[team]]["effective_settings"]
+                self.assertLessEqual(trace["width"], opts["opponent_max_plans"])
+                self.assertEqual(opts.get("reply_checkpoint"), reply if team == "challenger_group" else None)
+        for arm, descriptor in [("C", reply), ("D", None), ("D", value)]:
+            with self.assertRaisesRegex(ValueError, "reply"):
+                comparison.rehearse(self.root / arm, self.godot, self.checkpoint,
+                                    control=control, ablation=arm, value=value, reply=descriptor)
+
     def test_value_requires_same_policy_and_valid_local_checkpoint_before_play(self):
         import proposal_comparison as comparison
         value = self._value()
