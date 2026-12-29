@@ -87,8 +87,12 @@ func _load_report(path: String) -> void:
 			var model := Arena.Proposal.load_checkpoint(row)
 			if model.is_empty():
 				continue
-			opponent.add_item("Epoch %d · %s" % [model.epoch, row.sha256.left(12)])
-			opponent.set_item_metadata(opponent.item_count - 1, {"path": row.path, "sha256": row.sha256})
+			var label := "Epoch %d · %s" % [model.epoch, row.sha256.left(12)]
+			if model.format != Arena.Proposal.LINEAR:
+				label += " · " + model.format
+			opponent.add_item(label)
+			opponent.set_item_metadata(opponent.item_count - 1, {"path": row.path, "sha256": row.sha256,
+				"format": model.format, "input_schema": model.input_schema})
 			count += 1
 	detail.text = "Added %d verified checkpoints. Choose an opponent above." % count if count else "No compatible checkpoints found. Check report paths and digests."
 

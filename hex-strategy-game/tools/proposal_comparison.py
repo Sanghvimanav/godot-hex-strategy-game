@@ -2,9 +2,11 @@
 import hashlib
 import json
 import math
+import tempfile
 import time
 from pathlib import Path
 
+from economy_transfer import _invoke
 from full_game_dev import digest
 from handwritten_arena import PROJECT
 from tactical_attempt import file_hash, read_attempt, run_attempt
@@ -39,14 +41,29 @@ def preflight(godot, seeds, seconds_cap, checkpoint):
     if {20001, 20201, 20202}.intersection(seeds):
         raise ValueError("exposed validation seed")
     reserve([], seeds)
-    path = Path(checkpoint["path"])
-    if (not path.is_absolute() or not path.is_file() or path.stat().st_size > 1048576
-            or path.resolve().is_relative_to(PROJECT.parent) or file_hash(path) != checkpoint["sha256"]):
-        raise ValueError("expected retained checkpoint and matching digest")
+    checkpoint = _resolve_checkpoint(godot, checkpoint)
     suite = _Comparison(checkpoint)
     plan = calibration.preflight(godot, seeds, seconds_cap)
     return dict(plan, purpose="proposal_comparison", checkpoint=checkpoint, roster=suite._roster(),
                 suite=suite.identity, timing="wall seconds including matched control searches and replay")
+
+
+def _resolve_checkpoint(godot, checkpoint):
+    if not isinstance(checkpoint, dict) or not isinstance(checkpoint.get("path"), str):
+        raise ValueError("missing retained checkpoint")
+    path = Path(checkpoint["path"])
+    if (not path.is_absolute() or not path.is_file() or path.stat().st_size > 1048576
+            or path.resolve().is_relative_to(PROJECT.parent) or file_hash(path) != checkpoint.get("sha256")):
+        raise ValueError("expected retained checkpoint and matching digest")
+    # Validate with the same CPU loader as the picker before admitting any game.
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp)
+        with (folder / "identity.log.txt").open("x") as log:
+            try:
+                return _invoke(folder, godot, time.monotonic() + 10, log, "identity",
+                               map_profile=_Comparison.identity["map_profile"], checkpoint=checkpoint)
+            except ValueError as error:
+                raise ValueError("incompatible proposal checkpoint") from error
 
 
 def _check(plan, godot):
@@ -61,6 +78,7 @@ def run_pair(plan, seed, folder, godot, remaining_seconds, *, authorized=False):
 
 
 def rehearse(folder, godot, checkpoint):
+    checkpoint = _resolve_checkpoint(godot, checkpoint)
     suite = _Comparison(checkpoint)
     plan = dict(purpose="fixture", checkpoint=checkpoint, code_revision="fixture", seeds=[20001],
                 suite=suite.fixture_identity, roster=suite._roster(), max_turns=1, seconds_cap=45)

@@ -57,6 +57,8 @@ static func build_artifacts(
 			source.delivery = "arena_interruptible"
 			if not arena_config.proposal_checkpoint.is_empty():
 				source.policy_identity.proposal_sha256 = arena_config.proposal_checkpoint.sha256
+				source.policy_identity.proposal_format = arena_config.proposal_checkpoint.format
+				source.policy_identity.proposal_input_schema = arena_config.proposal_checkpoint.input_schema
 				source.ai_variant = "proposal"
 		source.training_allowed = false
 		source.evaluation_allowed = false
