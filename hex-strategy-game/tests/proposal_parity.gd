@@ -28,7 +28,12 @@ func _main() -> int:
 				"simulations": work.simulations, "stage": work.completed_stage,
 				"root": work.root_simulations, "stop": work.refinement_stop, "poll": work.deadline_poll,
 				"completed_usec": work.completed_usec, "elapsed_usec": row.decision_times_ms[side] * 1000}}
-		results[side].inference_usec = row.proposal_timing_usec.inference
+		# All three formats support a separate, untraced decode on the same inputs.
+		var started := Time.get_ticks_usec()
+		var decoded := Arena.Proposal.propose(row.views[side], row.inputs[side], model)
+		results[side].inference_usec = Time.get_ticks_usec() - started
+		if decoded != native:
+			return 1
 		if model.format in [Arena.Proposal.Tactical.FORMAT, Arena.Proposal.Spatial.FORMAT]:
 			var world: Dictionary = pair.initial.duplicate(true)
 			var other: String = game.champion_group
