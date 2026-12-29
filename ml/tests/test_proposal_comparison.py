@@ -23,6 +23,87 @@ class ComparisonTest(unittest.TestCase):
             epoch=1, rows=4, parent=None, ancestry=[])))
         self.checkpoint = dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
+    def _move_model(self):
+        path = Path(self.checkpoint["path"])
+        model = json.loads(path.read_bytes())
+        model.pop("weights")
+        model.update(format="synthetic_move_v1", move_bonus=2, input_schema="proposal_inputs_v1")
+        path.write_text(json.dumps(model))
+        return dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                    format=model["format"], input_schema=model["input_schema"])
+
+    def test_synthetic_scorer_preserves_linear_movement_orders_and_search_work(self):
+        from tactical_six import initial_from_cells
+        path = Path(self.checkpoint["path"])
+        model = json.loads(path.read_bytes())
+        model["weights"][0] = 2
+        path.write_text(json.dumps(model))
+        source = self.root / "opening.json"
+        source.write_text(json.dumps(dict(initial=initial_from_cells([(1, 0), (3, 0), (5, 0)]))))
+        project = Path(__file__).resolve().parents[2] / "hex-strategy-game"
+
+        def play(name):
+            result = self.root / (name + ".json")
+            subprocess.run([self.godot, "--headless", "--log-file", self.root / "fixture.log",
+                            "--path", project, "res://tests/proposal_arena.tscn", "--", source, result,
+                            path, hashlib.sha256(path.read_bytes()).hexdigest()], check=True, timeout=30)
+            return json.loads(result.read_bytes())
+
+        control = play("linear")
+        retained = self._move_model()
+        synthetic = play("move")
+        for side in ["terran", "zerg"]:
+            proposal = synthetic[side]["proposal"]
+            self.assertEqual(proposal["score"], 6)
+            for key in ("sha256", "format", "input_schema"):
+                self.assertEqual(proposal[key], retained[key])
+            self.assertEqual(control[side]["proposal"]["format"], "tactical_orders_v1")
+            for key in ("actions", "legal_count", "replaced"):
+                self.assertEqual(proposal[key], control[side]["proposal"][key])
+            for key in ("submitted", "candidates", "simulations"):
+                self.assertEqual(synthetic[side][key], control[side][key])
+
+    def test_comparison_rejects_stale_missing_and_incompatible_models_before_play(self):
+        import proposal_comparison as comparison
+        checkpoint = self._move_model()
+        path = Path(checkpoint["path"])
+        for invalid in (self.checkpoint, dict(checkpoint, path=str(self.root / "missing")),
+                        dict(checkpoint, format="tactical_orders_v1"),
+                        dict(checkpoint, input_schema="unknown")):
+            with self.assertRaisesRegex(ValueError, "checkpoint"):
+                comparison.preflight(self.godot, [20301], 30, invalid)
+        model = json.loads(path.read_bytes())
+        for change in (dict(input_schema="unknown"), dict(format="unknown"), dict(move_bonus="2")):
+            path.write_text(json.dumps(dict(model, **change)))
+            descriptor = dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+            with self.assertRaisesRegex(ValueError, "checkpoint"):
+                comparison.preflight(self.godot, [20301], 30, descriptor)
+
+    def test_replay_binds_effective_format_and_schema_from_minimal_descriptor(self):
+        import proposal_comparison as comparison
+        retained = self._move_model()
+        request = {key: retained[key] for key in ("path", "sha256")}
+        plan, attempt = comparison.rehearse(self.folder, self.godot, request)
+        self.assertEqual(plan["checkpoint"], retained)
+        path = self.folder / "rehearse.json"
+        pair = json.loads(path.read_bytes())
+        for game in pair["games"]:
+            turn, = game["history"]
+            settings = turn["work"][game["challenger_group"]]["effective_settings"]
+            self.assertEqual(settings["proposal_checkpoint"], retained)
+            self.assertNotIn("proposal_checkpoint", turn["work"][game["champion_group"]]["effective_settings"])
+            self.assertEqual(turn["learned"]["format"], "synthetic_move_v1")
+            self.assertEqual(turn["learned"]["input_schema"], "proposal_inputs_v1")
+        self.assertEqual(comparison.verify_pair(plan, self.folder, self.godot, 30), attempt)
+        pair["games"][0]["history"][0]["learned"]["format"] = "tactical_orders_v1"
+        path.write_text(json.dumps(pair))
+        receipt = self.folder / "attempt.json"
+        forged = json.loads(receipt.read_bytes())
+        forged["source_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        receipt.write_text(json.dumps(forged))
+        with self.assertRaisesRegex(ValueError, "recheck"):
+            comparison.verify_pair(plan, self.folder, self.godot, 30)
+
     def test_same_observation_control_and_live_orders_replay_for_both_factions(self):
         import proposal_comparison as comparison
         plan, attempt = comparison.rehearse(self.folder, self.godot, self.checkpoint)
@@ -35,7 +116,8 @@ class ComparisonTest(unittest.TestCase):
             self.assertIn(turn["control"]["actions"], turn["control"]["candidates"])
             for faction, work in turn["work"].items():
                 self.assertEqual(work["effective_settings"].get("proposal_checkpoint"),
-                                 self.checkpoint if faction == side else None)
+                                 dict(self.checkpoint, format="tactical_orders_v1", input_schema="proposal_inputs_v1")
+                                 if faction == side else None)
                 self.assertLessEqual(turn["decision_times_ms"][faction], 5000)
         self.assertEqual(comparison.verify_pair(plan, self.folder, self.godot, 30), attempt)
 
