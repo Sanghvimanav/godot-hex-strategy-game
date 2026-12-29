@@ -28,3 +28,28 @@ class Demonstrations(unittest.TestCase):
         self.assertEqual(len(result["rows"]), 1)
         self.assertEqual(team(next(iter(result["rows"].values()))), [order])
         encode.assert_called_with({}, dict(legal_actions=[order]), 1)
+
+
+class ConditionalLoss(unittest.TestCase):
+    def test_actor_weight_and_rotation_keep_reference_labels(self):
+        import spatial_policy as sp
+        from phase1_fit import prepare, measure
+
+        units = [dict(unit_id=i, cell=[i, 0], health=3, energy=1) for i in (0, 1)]
+        state = dict(observer_group="terran", hex_radius=2, last_seen={},
+                     groups=[dict(name="terran", units=units), dict(name="zerg", units=[])],
+                     command_hexes=dict(terran=[2, 0], zerg=[-2, 0]))
+        actions = [dict(unit_id=i, action_key="shot", end_point=[0, y], path=[])
+                   for i in (0, 1) for y in (-1, 1)]
+        cap = dict(sight_range=2, actions={"shot": dict(key="shot", type="ability", max_range=2)})
+        inputs = dict(capabilities={"0": cap, "1": cap}, legal_actions=actions)
+        selected = [actions[1], actions[2]]
+        row = dict(state=state, inputs=inputs, turn=1,
+                   labels=dict(proposal=dict(plans=[dict(actions=selected)], selected_rank=0)))
+        net = sp._model(225, True)
+        loss, _, count = measure(net, [prepare(row, 0)])
+        self.assertEqual(count, 2)
+        self.assertAlmostEqual(loss.item() * count, sp._loss(net, row).item())
+        for k in range(6):
+            board, tasks = prepare(row, k)
+            self.assertEqual([board.order(opts[label]) for opts, _, label in tasks], selected)

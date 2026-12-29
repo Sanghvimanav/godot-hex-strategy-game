@@ -1,5 +1,7 @@
 # Evidence audit and preflight for #111
 
+> **Phase 1 update.** The [owner-designated demonstrations](v2-learning.md#phase-1-experiments) supersede the historical training exclusion below for this generation. The old benchmark remains reproducible. Its results cannot assess models trained on these openings.
+
 The eleven GitHub issues were open at review. All revisions below are ancestors of
 `4550cd3` in Sanghvimanav/godot-hex-strategy-game. Check with
 `git log --oneline e5b0dea..4550cd3`. Reachability establishes local implementation
