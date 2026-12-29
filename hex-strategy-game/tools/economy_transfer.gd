@@ -94,8 +94,16 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 				return {}
 			roster[Arena.SENTINEL].settings.proposal_checkpoint = control
 			request.erase("control")
+		var baseline = roster[Arena.SENTINEL].settings.get("proposal_checkpoint")
+		if request.has("ablation"):
+			if request.ablation not in ["A", "B"] or request.has("value") != (request.ablation == "B"):
+				return {}
+			if not baseline is Dictionary or baseline.sha256 == checkpoint.sha256:
+				return {}
+			roster.learned.ablation = request.ablation
+			request.erase("ablation")
 		if request.has("value"):
-			if roster[Arena.SENTINEL].settings.get("proposal_checkpoint") != checkpoint:
+			if not roster.learned.has("ablation") and baseline != checkpoint:
 				return {}
 			roster.learned.settings.value_checkpoint = request.value
 			request.erase("value")
@@ -271,7 +279,8 @@ func play_game(pair: Dictionary, challenger: int, saved: Dictionary) -> Dictiona
 			row[side + "_search_simulations"] = int(row.work[side].simulations)
 			# A failed follow-up leaves a legal root available to live play.
 			# Value comparisons require the published refinement on both seats.
-			if comparison and pair.roster.learned.settings.has("value_checkpoint") and row.work[side].completed_stage < 2:
+			if comparison and row.work[side].completed_stage < 2 and (
+					pair.roster.learned.has("ablation") or pair.roster.learned.settings.has("value_checkpoint")):
 				return {}
 			if comparison and row.work[side].completed_stage == 0:
 				return {}
