@@ -33,7 +33,7 @@ def _cells(board):
         effects = unit.get("effects", [])
         stats = [unit.get(k, 0) for k in ("health", "max_health", "energy", "max_energy")]
         stats.extend([entity.sight_range, int(unit.get("is_active", True)),
-                      sum(e["duration"] for e in effects if e["kind"] == "stun"),
+                      sum(e["duration"] for e in effects if e["kind"] == "Stun"),
                       sum(e.get("params", {}).get("heal_per_turn", 0) for e in effects)])
         totals = [0] * 14
         for action in entity.abilities.values():
