@@ -31,7 +31,7 @@ class _Corpus:
 
 
 def build_corpus(pairs, plan_path, godot, log, *, reservation, splits, checkpoint=None,
-                 remaining_seconds=30):
+                 remaining_seconds=30, expected_sha256=None):
     """Splits partition only reserved training openings. Keep holdout internal."""
     pairs = list(pairs)
     seeds = {pair["training_export"]["seed"] for pair, _ in pairs}
@@ -65,4 +65,7 @@ def build_corpus(pairs, plan_path, godot, log, *, reservation, splits, checkpoin
             history.append(dict(state=row["state"], inputs=row["inputs"], turn=turn))
     manifest = dict(audit.report, format="tactical_corpus_v1", splits=ids, groups=groups,
                     deduplication="first by seed and replay order per state, inputs and selected team")
-    return _Corpus(manifest, examples)
+    corpus = _Corpus(manifest, examples)
+    if expected_sha256 is not None and corpus.sha256 != expected_sha256:
+        raise ValueError("frozen corpus or split digest mismatch")
+    return corpus

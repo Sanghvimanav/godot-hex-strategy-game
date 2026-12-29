@@ -57,7 +57,7 @@ class CorpusTest(unittest.TestCase):
 
     def test_replay_rebuild_preserves_complete_targets_and_one_copy_per_decision(self):
         corpus = self.corpus
-        other = self.build(self.pairs[::-1])
+        other = self.build(self.pairs[::-1], expected_sha256=corpus.sha256)
         self.assertEqual(corpus.sha256, other.sha256)
         self.assertEqual(corpus.manifest["distinct"], 4)
         self.assertEqual(corpus.manifest["supervised"], 8)
