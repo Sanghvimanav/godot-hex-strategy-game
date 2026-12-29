@@ -18,6 +18,19 @@ func _main() -> int:
 	for index in 2:
 		var side: String = SIDES[index]
 		var view := GameplayAI.new().observe(world, "fixture", 1, side, settings)
+		if args.size() > 4 and args[4] == "invalid_value":
+			# Right digest, wrong model type.
+			settings.value_checkpoint = settings.proposal_checkpoint
+			var planner := Planner.new()
+			planner.start(world, "fixture", 1, side, SIDES[1-index], settings, Arena.EXPERT_MS)
+			while not planner.is_finished():
+				OS.delay_usec(200)
+			var live := planner.commit("fixture", 1)
+			orders[side] = live.actions
+			var measured := GameplayAI.choose_actions(view, side, SIDES[1-index], settings)
+			result[side] = {"fallback": live.fallback, "legal": Dev._legal_orders(view, side, live.actions) != null,
+				"valid_for_measurement": measured.valid}
+			continue
 		var decision := GameplayAI.choose_actions(view, side, SIDES[1-index], settings)
 		if not decision.valid or not decision.diagnostics.has("learned_proposal"):
 			return 1

@@ -12,6 +12,7 @@ from full_game_dev import digest
 from handwritten_arena import PROJECT
 from tactical_attempt import file_hash, read_attempt, run_attempt
 import tactical_calibration as calibration
+import phase2_comparison
 from sentinel_screen import roster
 from tactical_openings import TacticalPairs, reserve
 from tactical_reservations import reserve_openings
@@ -227,7 +228,10 @@ def report(plan, folders):
             failures[seed] = attempt["failure"]
         else:
             for game, side in zip(pair["games"], calibration.SIDES, strict=True):
-                games.append(_game(seed, game, side, timings, head_to_head))
+                row = _game(seed, game, side, timings, head_to_head)
+                if "value" in plan:
+                    row["command"] = phase2_comparison.commands(game["history"])
+                games.append(row)
     counts = {key: sum(g[key] for g in games) for key in metrics}
     if plan["purpose"] == "fixture" or failures or pending or elapsed > plan["seconds_cap"]:
         verdict, why = "inconclusive", "Fixture, incomplete sample or exceeded allocation."
@@ -247,6 +251,8 @@ def report(plan, folders):
                 row["resolved_only_score"] = row.pop("score")
         return result
 
+    if "value" in plan:
+        counts.update(value_sha256=plan["value"]["sha256"], paired=phase2_comparison.paired(games))
     return dict(plan_sha256=digest(plan), checkpoint_sha256=plan["checkpoint"]["sha256"],
                 game_charges=len(games)+2*len(failures), games=len(games), failures=failures,
                 elapsed_seconds=elapsed, pending=sorted(pending), training_rows=0, incremental_usd=0,

@@ -269,6 +269,10 @@ func play_game(pair: Dictionary, challenger: int, saved: Dictionary) -> Dictiona
 			row.views[side] = view
 			row[side + "_actions"] = legal
 			row[side + "_search_simulations"] = int(row.work[side].simulations)
+			# A failed follow-up leaves a legal root available to live play.
+			# Value comparisons require the published refinement on both seats.
+			if comparison and pair.roster.learned.settings.has("value_checkpoint") and row.work[side].completed_stage < 2:
+				return {}
 			if comparison and row.work[side].completed_stage == 0:
 				return {}
 			if (training or comparison) and not Targets.capture(row, side, SIDES[1-index], choice,
