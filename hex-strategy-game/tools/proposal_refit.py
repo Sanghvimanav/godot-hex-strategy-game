@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import time
 
+from proposal_budget import Deadline
 from full_game_dev import digest
 from handwritten_arena import clean_revision
 from proposal_model import FORMAT, examples_for, features, fit_epochs
@@ -24,11 +25,7 @@ def fit(corpus, output_dir, *, seed, epochs=3, resume=None, limit=None, repeat=F
     """Return retained descriptors. Timings cover this invocation, outside deterministic bytes."""
     started = time.monotonic()
 
-    def remaining():
-        if not 0 < remaining_seconds - (time.monotonic() - started) < math.inf:
-            raise TimeoutError("refit budget exhausted")
-
-    remaining()
+    remaining = Deadline(remaining_seconds).remaining
     if type(seed) is not int or type(epochs) is not int:
         raise ValueError("expected integer seed and epoch count")
     if format_id == FORMAT and (encode is not features or tuple(feature_order) != FEATURE_ORDER or settings):
@@ -87,11 +84,12 @@ def fit(corpus, output_dir, *, seed, epochs=3, resume=None, limit=None, repeat=F
     return reports
 
 
-def replay(godot, folder, descriptor):
+def replay(godot, folder, descriptor, *, budget=None):
     from proposal_comparison import rehearse, verify_pair
 
-    plan, attempt = rehearse(folder, godot, descriptor)
-    verify_pair(plan, folder, godot, 45)
+    budget = budget or Deadline(45)
+    plan, attempt = rehearse(folder, godot, descriptor, budget=budget)
+    verify_pair(plan, folder, godot, budget.remaining())
     raw = (folder / "rehearse.json").read_bytes()
     if hashlib.sha256(raw).hexdigest() != attempt["source_sha256"]:
         raise ValueError("changed rehearsal")
@@ -104,10 +102,11 @@ def replay(godot, folder, descriptor):
             score=turn["learned"]["score"], proposal=turn["learned"]["actions"],
             submitted=turn[side + "_actions"],
             candidates=[p["actions"] for p in turn["proposals"][side]["plans"]])
+    budget.remaining()
     return result
 
 
-def compare(godot, folder, control, reference):
+def compare(godot, folder, control, reference, *, parity=None, rehearsal_seconds=45):
     """Private one-turn diagnostic on the exposed fixture only. Pin both file digests."""
     from proposal_model import _read
 
@@ -117,8 +116,16 @@ def compare(godot, folder, control, reference):
     if (original["epoch"] != 3 or current.get("feature_order") != list(FEATURE_ORDER)
             or current.get("code_revision") != revision or current["parent"] is not None):
         raise ValueError("expected independent control A and a pinned Epoch 3 reference")
-    left = replay(godot, Path(folder) / "control-replay", control)
-    right = replay(godot, Path(folder) / "reference-replay", reference)
+
+    def inspect(name, directory, descriptor):
+        budget = Deadline(rehearsal_seconds)
+        if parity is not None:
+            from proposal_parity import check
+            parity[name] = check(godot, descriptor, budget=budget)
+        return replay(godot, Path(folder) / directory, descriptor, budget=budget)
+
+    left = inspect("A", "control-replay", control)
+    right = inspect("stand_in", "reference-replay", reference)
     if clean_revision() != revision:
         raise ValueError("replay code changed")
 

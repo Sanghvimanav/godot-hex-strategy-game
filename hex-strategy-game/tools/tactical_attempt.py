@@ -20,7 +20,7 @@ def run_attempt(plan, seed, folder, godot, seconds, *, fixture, suite, check, ex
     attempt = dict(seed=seed, plan_sha256=digest(plan), failure=None)
     try:
         if fixture:
-            suite.rehearse(folder, godot, seed)
+            suite.rehearse(folder, godot, seed, remaining_seconds=start+seconds-time.monotonic())
         else:
             check(plan, godot)
             with (folder / "process.log").open("x") as log:

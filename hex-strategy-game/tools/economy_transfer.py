@@ -25,8 +25,10 @@ def _invoke(folder, godot, deadline, log, mode, **fields):
         json.dump(dict(mode=mode, **fields), stream, allow_nan=False)
     command = [godot, "--headless", "--log-file", str(folder / (mode + ".log")),
                "--path", str(PROJECT), "res://tools/economy_transfer.tscn", "--", str(request), str(output)]
-    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            timeout=deadline - time.monotonic())
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("worker budget exhausted")
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=remaining)
     log.write(result.stdout)
     if result.returncode or "SCRIPT ERROR:" in result.stdout or not output.is_file():
         raise ValueError(f"invalid economy transfer {mode}")

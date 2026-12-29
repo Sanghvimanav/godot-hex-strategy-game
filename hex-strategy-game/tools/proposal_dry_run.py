@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from proposal_budget import Deadline
 from experiment_records import validate_record
 from handwritten_arena import clean_revision
 from proposal_refit import FEATURE_ORDER
@@ -93,14 +94,17 @@ def rehearse_r01(record, godot, folder, corpus):
     with path.open("xb") as stream:
         stream.write(raw)
     reference = dict(path=str(path), sha256=hashlib.sha256(raw).hexdigest())
-    options = dict(seed=frozen["fit_seed"], epochs=frozen["epochs"])
+    options = dict(seed=frozen["fit_seed"], epochs=frozen["epochs"],
+                   remaining_seconds=frozen["limits"]["fit_seconds"])
     control, repeated = (fit(corpus, path.parent / name, repeat=repeat, **options)[-1]
                          for name, repeat in (("A", False), ("repeated", True)))
-    parity = {arm: check(godot, model) for arm, model in
-              (("A", control), ("repeated", repeated), ("stand_in", reference))}
-    historical = compare(godot, folder, control, reference)
+    seconds = frozen["limits"]["rehearsal_seconds"]
+    parity = {}
+    historical = compare(godot, folder, control, reference, parity=parity, rehearsal_seconds=seconds)
     left = {side: seat["control"] for side, seat in historical["seats"].items()}
-    right = replay(godot, path.parent / "repeated-replay", repeated)
+    budget = Deadline(seconds)
+    parity["repeated"] = check(godot, repeated, budget=budget)
+    right = replay(godot, path.parent / "repeated-replay", repeated, budget=budget)
     validate(record, r01_plan())
     return dict(audit=counts, corpus_sha256=corpus.sha256, A=control, repeated=repeated, parity=parity,
                 historical=historical, matched=differences(left, right))

@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from proposal_budget import Deadline
 from sentinel_screen import roster
 
 from handwritten_arena import PROJECT
@@ -20,6 +21,7 @@ def plans():
 
 def puzzle_report(godot, checkpoint):
     """Run both seats of the public puzzle battery with fixed Sentinel settings."""
+    budget = Deadline(45)
     settings = roster()["terran"]["vanguard_sentinel"]["settings"]
     if checkpoint:
         settings["proposal_checkpoint"] = checkpoint
@@ -29,7 +31,7 @@ def puzzle_report(godot, checkpoint):
         source.write_text(json.dumps(settings))
         subprocess.run([godot, "--headless", "--log-file", folder / "puzzles.log",
                         "--path", PROJECT, "res://tools/tactical_puzzles.tscn", "--", source, target],
-                       check=True, timeout=45)
+                       check=True, timeout=budget.remaining())
         suite = json.loads(target.read_bytes())
     if suite["pool"] != "diagnostic" or len(suite["by_skill"]) != 10:
         raise ValueError("expected ten diagnostic puzzles")
@@ -39,10 +41,12 @@ def puzzle_report(godot, checkpoint):
         for result in results.values():
             if result["proposal"].get("sha256") != (checkpoint and checkpoint["sha256"]):
                 raise ValueError("unexpected puzzle checkpoint")
+    budget.remaining()
     return suite["by_skill"]
 
 
 def _finish(godot, folder, name, slot):
+    budget = Deadline(45)
     source = Path(slot["replay"]["path"])
     raw = source.read_bytes()
     if hashlib.sha256(raw).hexdigest() != slot["replay"]["sha256"]:
@@ -52,13 +56,14 @@ def _finish(godot, folder, name, slot):
     target = folder / f"finish-{name}.json"
     subprocess.run([godot, "--headless", "--log-file", folder / f"finish-{name}.log",
                     "--path", PROJECT, "res://tests/proposal_finish.tscn", "--", source, target],
-                   check=True, timeout=45)
+                   check=True, timeout=budget.remaining())
     raw = target.read_bytes()
     pair = json.loads(raw)
     checkpoint = pair["roster"]["learned"]["settings"]["proposal_checkpoint"]
     if checkpoint["sha256"] != slot["checkpoint_sha256"] or any(
             game["history"][0]["learned"]["sha256"] != checkpoint["sha256"] for game in pair["games"]):
         raise ValueError("unmatched terminal checkpoint")
+    budget.remaining()
     return dict(path=str(target), sha256=hashlib.sha256(raw).hexdigest()), checkpoint
 
 

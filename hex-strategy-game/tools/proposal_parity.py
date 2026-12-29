@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from proposal_budget import Deadline
 from handwritten_arena import PROJECT
 from proposal_model import FORMAT, linear_score, propose
 import tactical_policy
@@ -15,8 +16,10 @@ ABS_TOL = 1e-6
 REL_TOL = 1e-6
 
 
-def capture(godot, checkpoint):
+def capture(godot, checkpoint, *, budget=None):
     """Use the same exposed fixture as proposal_comparison.rehearse."""
+    budget = budget or Deadline(45)
+    budget.remaining()
     _read_model(checkpoint)
     request = TacticalPairs()._request(20001)
     request.update(mode="rehearse", map_profile="proposal_comparison_v1", checkpoint=checkpoint)
@@ -26,8 +29,10 @@ def capture(godot, checkpoint):
         source.write_text(json.dumps(request))
         subprocess.run([godot, "--headless", "--log-file", folder / "fixture.log",
                         "--path", PROJECT, "res://tests/proposal_parity.tscn", "--", source, result],
-                       check=True, timeout=60)
-        return json.loads(result.read_bytes())
+                       check=True, timeout=budget.remaining())
+        seats = json.loads(result.read_bytes())
+        budget.remaining()
+        return seats
 
 
 def _move(view, inputs, model, order, team):
@@ -139,11 +144,14 @@ def verify(checkpoint, seats, *, scorers=SCORERS):
     return report
 
 
-def check(godot, checkpoint, *, scorers=SCORERS):
+def check(godot, checkpoint, *, scorers=SCORERS, budget=None):
     """Pass an extended SCORERS mapping for other native checkpoint formats.
 
     Each scorer(view, inputs, model, order, team) returns (flat numeric features,
     score). Both sweeps and final scores use the training decoder. The native
     trace is collected off the clock, separately from actual published orders.
     """
-    return verify(checkpoint, capture(godot, checkpoint), scorers=scorers)
+    budget = budget or Deadline(45)
+    result = verify(checkpoint, capture(godot, checkpoint, budget=budget), scorers=scorers)
+    budget.remaining()
+    return result

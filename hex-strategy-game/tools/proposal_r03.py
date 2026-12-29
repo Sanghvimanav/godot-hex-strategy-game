@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import time
 
+from proposal_budget import Deadline
 from full_game_dev import digest
 from proposal_dry_run import planned, validate, validate_corpus
 from proposal_r02 import EXPECTED_SWITCH, paired_probes
@@ -87,8 +88,8 @@ def rehearse_r03(record, godot, folder, corpus):
     checkpoints = fit_arms(frozen, folder, corpus, costs=costs)
     arms = {}
     for name, checkpoint in checkpoints.items():
-        start = time.monotonic()
-        seats = capture(godot, checkpoint)
+        budget = Deadline(frozen["limits"]["rehearsal_seconds"])
+        seats = capture(godot, checkpoint, budget=budget)
         parity = verify(checkpoint, seats)
         for side, result in parity.items():
             seat = seats[side]
@@ -96,9 +97,8 @@ def rehearse_r03(record, godot, folder, corpus):
             if name == "C0" and (seat["private_proposal"] != result["arena"]["proposal"]
                                  or seat["private_orders"] != result["arena"]["submitted"]):
                 raise ValueError("private orders changed C0")
-        arms[name] = dict(fit_seconds=costs[name], parity=parity, probes=paired_probes(godot, checkpoint))
-        if time.monotonic() - start > frozen["limits"]["rehearsal_seconds"]:
-            raise TimeoutError("R03 rehearsal exceeded budget")
+        arms[name] = dict(fit_seconds=costs[name], parity=parity,
+                          probes=paired_probes(godot, checkpoint, budget=budget))
 
     def team(actions):
         return sorted(actions, key=lambda action: action["unit_id"])

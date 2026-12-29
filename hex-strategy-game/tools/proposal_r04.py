@@ -1,9 +1,9 @@
 """Synthetic matched proposal-slot ablation. Never schedule measured games."""
 import hashlib
 import json
-import time
 from pathlib import Path
 
+from proposal_budget import Deadline
 from full_game_dev import digest
 from proposal_comparison import rehearse, verify_pair
 from proposal_dry_run import planned, validate
@@ -48,10 +48,10 @@ def _decision(turn, side):
                 unchanged=unchanged, fallback=turn["work"][side]["completed_stage"] == 0)
 
 
-def _replay(godot, folder, checkpoint, frozen):
-    parity = check(godot, checkpoint)
-    plan, attempt = rehearse(folder, godot, checkpoint)
-    verify_pair(plan, folder, godot, frozen["limits"]["rehearsal_seconds"])
+def _replay(godot, folder, checkpoint, frozen, budget):
+    parity = check(godot, checkpoint, budget=budget)
+    plan, attempt = rehearse(folder, godot, checkpoint, budget=budget)
+    verify_pair(plan, folder, godot, budget.remaining())
     path = folder / "rehearse.json"
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != attempt["source_sha256"] or attempt["seed"] != frozen["fixture"]["seed"]:
@@ -111,14 +111,13 @@ def rehearse_r04(record, godot, folder, corpus):
     disabled = paired_probes(godot, None)
     models = {}
     for name in frozen["controls"]["models"]:
-        start = time.monotonic()
-        model = _replay(godot, Path(folder) / f"slot-{name}", checkpoints[name], frozen)
+        budget = Deadline(frozen["limits"]["rehearsal_seconds"])
+        model = _replay(godot, Path(folder) / f"slot-{name}", checkpoints[name], frozen, budget)
         if models and any(row["inputs_sha256"] != models["A"]["seats"][side]["inputs_sha256"]
                           for side, row in model["seats"].items()):
             raise ValueError("unmatched replay observations or legal orders")
-        model["diagnostics"] = _diagnostics(paired_probes(godot, checkpoints[name]), disabled)
-        if time.monotonic() - start > frozen["limits"]["rehearsal_seconds"]:
-            raise TimeoutError(f"{name} slot rehearsal exceeded budget")
+        model["diagnostics"] = _diagnostics(paired_probes(godot, checkpoints[name], budget=budget), disabled)
+        budget.remaining()
         models[name] = model
     validate(record, r04_plan())
     return dict(experiment_id=record["experiment_id"], record_sha256=digest(record),
