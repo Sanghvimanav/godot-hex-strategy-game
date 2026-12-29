@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+from typing import NamedTuple
 
 import torch
 from torch import nn
@@ -116,19 +117,38 @@ def _model(seed, attention):
         return _Policy(attention).to(dtype=DTYPE)
 
 
+class ActorTarget(NamedTuple):
+    options: list[int]
+    others: list[int]
+    label: int
+
+
+def team(row):
+    proposal = row["labels"]["proposal"]
+    return proposal["plans"][proposal["selected_rank"]]["actions"]
+
+
+def actor_targets(row):
+    selected = team(row)
+    legal = row["inputs"]["legal_actions"]
+    targets = {a["unit_id"]: legal.index(a) for a in selected}
+    if len(targets) != len(selected) or set(targets) != {a["unit_id"] for a in legal}:
+        raise ValueError("incomplete or illegal training target")
+    tasks = []
+    for uid, target in targets.items():
+        options = [i for i, a in enumerate(legal) if a["unit_id"] == uid]
+        others = [i for actor, i in targets.items() if actor != uid]
+        tasks.append(ActorTarget(options, others, options.index(target)))
+    return tasks
+
+
 def _loss(net, row):
     board = encode(row["state"], row["inputs"], row["turn"])
     embeddings = net.embed(board)
-    proposal = row["labels"]["proposal"]
-    selected = proposal["plans"][proposal["selected_rank"]]["actions"]
-    legal = row["inputs"]["legal_actions"]
-    targets = {a["unit_id"]: legal.index(a) for a in selected}
     losses = []
-    for uid, target in targets.items():
-        choices = [i for i, a in enumerate(legal) if a["unit_id"] == uid]
-        others = [i for actor, i in targets.items() if actor != uid]
-        _, scores = net.scores(embeddings, choices, others)
-        losses.append(-scores.log_softmax(0)[choices.index(target)])
+    for task in actor_targets(row):
+        _, scores = net.scores(embeddings, task.options, task.others)
+        losses.append(-scores.log_softmax(0)[task.label])
     return torch.stack(losses).sum()
 
 
@@ -164,16 +184,10 @@ def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None, attention=
     supervised = []
     actors = 0
     for row in rows:
-        proposal = row["labels"]["proposal"]
-        selected = proposal["plans"][proposal["selected_rank"]]["actions"]
-        legal = row["inputs"]["legal_actions"]
-        if (len(selected) != len({a["unit_id"] for a in legal})
-                or {a["unit_id"] for a in selected} != {a["unit_id"] for a in legal}
-                or any(a not in legal for a in selected)):
-            raise ValueError("incomplete or illegal training target")
-        if selected:
+        tasks = actor_targets(row)
+        if tasks:
             supervised.append(row)
-            actors += len(selected)
+            actors += len(tasks)
     if not actors:
         raise ValueError("no supervised actor decisions")
     net = _model(seed, attention)

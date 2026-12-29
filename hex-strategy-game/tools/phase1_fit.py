@@ -7,25 +7,12 @@ import torch
 
 import spatial_policy as sp
 from phase1_demos import family_index
-
-
-def team(row):
-    proposal = row["labels"]["proposal"]
-    return proposal["plans"][proposal["selected_rank"]]["actions"]
+from spatial_policy import team
 
 
 def prepare(row, rotation):
     board = sp.encode(row["state"], row["inputs"], row["turn"], rotation=rotation)
-    legal = row["inputs"]["legal_actions"]
-    targets = {a["unit_id"]: legal.index(a) for a in team(row)}
-    if len(targets) != len(team(row)) or set(targets) != {a["unit_id"] for a in legal}:
-        raise ValueError("Incomplete actor targets")
-    tasks = []
-    for uid, index in targets.items():
-        options = [i for i, a in enumerate(legal) if a["unit_id"] == uid]
-        others = [i for u, i in targets.items() if uid != u]
-        tasks.append((options, others, options.index(index)))
-    return board, tasks
+    return board, sp.actor_targets(row)
 
 
 def measure(model, batch):
@@ -34,10 +21,10 @@ def measure(model, batch):
         if not tasks:
             continue
         features = model.embed(board)
-        for options, others, label in tasks:
-            scores = model.scores(features, options, others)[1]
-            losses.append(-scores.log_softmax(0)[label])
-            hits.append(scores.detach().argmax() == label)
+        for task in tasks:
+            scores = model.scores(features, task.options, task.others)[1]
+            losses.append(-scores.log_softmax(0)[task.label])
+            hits.append(scores.detach().argmax() == task.label)
     return torch.stack(losses).mean(), int(torch.stack(hits).sum()), len(losses)
 
 

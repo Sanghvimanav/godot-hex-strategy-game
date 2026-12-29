@@ -62,6 +62,7 @@ class ConditionalLoss(unittest.TestCase):
         self.assertAlmostEqual(loss.item() * count, sp._loss(net, row).item())
         for k in range(6):
             board, tasks = prepare(row, k)
+            self.assertEqual([task.others for task in tasks], [[2], [1]])
             self.assertEqual([board.order(opts[label]) for opts, _, label in tasks], selected)
 
     def test_scaling_logs_each_faction_and_worker_time(self):

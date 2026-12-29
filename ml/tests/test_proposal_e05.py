@@ -57,5 +57,11 @@ class ProposalE05Test(unittest.TestCase):
                 beam = row["insertion"]
                 self.assertEqual(len(beam["before"]), 4)
                 self.assertEqual(len(beam["after"]), 4)
+                # Pruning frees work for a fifth path after insertion. Ranking
+                # cannot serve as the list used to identify a displaced plan.
+                side = game_record["challenger_group"]
+                ranked = [p["actions"] for p in row["proposals"][side]["plans"]]
+                self.assertEqual(len(ranked), 5)
+                self.assertEqual(sum(team not in beam["after"] for team in ranked), 1)
                 self.assertEqual(beam["before"] == beam["after"],
                                  slot == "disabled" or not row["learned"]["replaced"])
