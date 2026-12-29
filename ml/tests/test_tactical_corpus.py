@@ -70,3 +70,11 @@ class CorpusTest(unittest.TestCase):
                 self.assertEqual(row["labels"], raw["labels"])
                 self.assertEqual(len(row["labels"]["actions"]), 3)
                 self.assertEqual(row["history"], [])
+
+    def test_every_pair_requires_reserved_training_membership_and_one_split(self):
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            self.build(self.pairs, reservation=reserve(dict(self.pools, training=self.pools["training"][:1])))
+        for splits in ({10201: "train"}, {10201: "train", 10203: "v22"},
+                       {10201: "train", 10203: "holdout", 10204: "train"}):
+            with self.assertRaisesRegex(ValueError, "split"):
+                self.build(self.pairs, splits=splits)
