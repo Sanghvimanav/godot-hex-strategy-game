@@ -64,6 +64,7 @@ def r01_plan():
 
 def rehearse_r01(record, godot, folder, corpus):
     """Check the pipeline on synthetic_corpus only. Keep outputs in a temporary folder."""
+    from tactical_openings import opening
     from proposal_parity import check
     from proposal_refit import compare, differences, fit, replay
 
@@ -73,8 +74,8 @@ def rehearse_r01(record, godot, folder, corpus):
               for split, ids in manifest["splits"].items()}
     if (manifest["supervised"] != 8 or manifest["distinct"] != 4 or manifest["conflicts"]
             or counts != {"train": [2, 2], "holdout": [2, 2]}
-            or any(row["source"]["seed"] != frozen[split]
-                   for split in counts for row in corpus.rows(split))):
+            or manifest["groups"] != {opening(frozen[s])["geometry_sha256"]: s for s in counts}
+            or any(source["rules_version"] != frozen["rules_version"] for source in manifest["sources"])):
         raise ValueError("expected audited synthetic splits and multiplicities")
 
     # An immutable, deliberately different Epoch 3 stand-in. Never load pilot data.
