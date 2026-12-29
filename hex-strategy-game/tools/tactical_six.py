@@ -6,7 +6,7 @@ import time
 
 from economy_transfer import CAP, SIDES, _evidence, _invoke
 from full_game_dev import digest
-from sentinel_screen import roster
+from sentinel_screen import ARMS, roster
 
 IDENTITY = dict(benchmark="public_tactical_command", map_profile="tactical_six_v1", arena_suite_version=1)
 FIXTURE = dict(IDENTITY, map_profile="tactical_six_fixture")
@@ -47,6 +47,7 @@ def initial_from_cells(cells):
 
 
 class TacticalSuite:
+    profiles = ARMS
     identity = IDENTITY
     fixture_identity = FIXTURE
 
@@ -80,11 +81,11 @@ class TacticalSuite:
 
     def _verify(self, folder, godot, deadline, log, pair, seed, revision, fixture):
         expected = dict(suite=self.fixture_identity if fixture else self.identity, cap=1 if fixture else CAP,
-                        **self._case(seed), roster=roster()["terran"])
+                        **self._case(seed), roster={p: roster()["terran"][p] for p in self.profiles})
         if digest({k: v for k, v in pair.items() if k != "games"}) != digest(expected):
             raise ValueError("unexpected tactical formation, rules or policies")
         result = _invoke(folder, godot, deadline, log, "recheck" if fixture else "replay",
                          **self._request(seed), record=pair)
         if result != {"verified": True}:
             raise ValueError("tactical replay failed")
-        return _evidence(pair, revision)
+        return _evidence(pair, revision, self.profiles)
