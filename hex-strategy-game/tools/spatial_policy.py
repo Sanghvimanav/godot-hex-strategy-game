@@ -107,7 +107,7 @@ def _load(descriptor):
     if hashlib.sha256(raw).hexdigest() != descriptor["sha256"]:
         raise ValueError("checkpoint digest mismatch")
     model = json.loads(raw)
-    for key in ("format", "input_schema", "epoch", "rows", "parent"):
+    for key in ("format", "input_schema", "epoch", "rows", "parent", "corpus_sha256", "train_ids_sha256"):
         if key in descriptor and descriptor[key] != model[key]:
             raise ValueError("checkpoint identity mismatch")
     if model["format"] != FORMAT or model["input_schema"] != "proposal_inputs_v1":

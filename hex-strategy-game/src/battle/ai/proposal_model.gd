@@ -38,6 +38,11 @@ static func load_checkpoint(descriptor: Dictionary) -> Dictionary:
 		if not model.get(field) is float or model[field] < 1 or model[field] != floorf(model[field]):
 			return {}
 	if model.format == Spatial.FORMAT:
+		for field in ["corpus_sha256", "train_ids_sha256"]:
+			var identity = model.get(field)
+			if not identity is String or identity.length() != 64 or not identity.is_valid_hex_number(false) \
+					or descriptor.get(field, identity) != identity:
+				return {}
 		return model if Spatial.prepare(model) else {}
 	if model.format == SYNTHETIC:
 		return model if _valid_weight(model.get("move_bonus")) else {}
