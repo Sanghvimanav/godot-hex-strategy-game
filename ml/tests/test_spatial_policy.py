@@ -70,6 +70,9 @@ class TrainingTest(unittest.TestCase):
             return reference(self.first, state, inputs, 1, mask=mask)
 
         alone = predict()
+        actor["effects"] = [dict(kind="Stun", duration=2)]
+        self.assertNotEqual(alone["score"], predict()["score"])
+        del actor["effects"]
         self.assertEqual(alone["actions"], [rest])
         enemy["units"].append(dict(unit_id=2, cell=[6, 0], health=3))
         caps["2"] = dict(sight_range=1, actions={})
