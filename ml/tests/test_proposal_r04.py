@@ -19,6 +19,7 @@ class SlotPlanTest(unittest.TestCase):
         self.assertEqual(frozen["controls"]["slots"], ["enabled", "disabled"])
         self.assertEqual(frozen["controls"]["models"], ["A", "B", "C0"])
         self.assertEqual(frozen["limits"]["measured_games"], 0)
+        self.assertEqual(frozen["controls"]["diagnostics"]["unfinished"], "unresolved")
         frozen["limits"]["measured_games"] = 2
         with self.assertRaisesRegex(ValueError, "plan"):
             rehearse_r04(record, None, None, None)
@@ -51,4 +52,17 @@ class SlotReplayTest(unittest.TestCase):
                 self.assertGreater(row["disabled"]["simulations"], 0)
             self.assertTrue(Path(model["replay"]["path"]).is_file())
             self.assertIsNone(model["full_game_score"])
+            probes = model["diagnostics"]
+            self.assertEqual(probes["decisions"], 10)
+            self.assertEqual(probes["changed"] + probes["unchanged"], 10)
+            self.assertEqual(sum(probes["effects"].values()), probes["changed"])
+            self.assertEqual(set(probes["effects"]), {"beneficial", "harmful", "neutral", "unresolved"})
+            self.assertEqual(len(probes["pairs"]), 5)
+            for fact, pair in probes["pairs"].items():
+                for position in ("before", "after"):
+                    row = pair[position]
+                    if row["enabled"] == row["disabled"]:
+                        self.assertEqual(row["effect"], "unchanged")
+                    elif not all(outcome["termination_reason"] for outcome in row["outcomes"]):
+                        self.assertEqual(row["effect"], "unresolved")
         self.assertEqual(record["measurements"], [])
