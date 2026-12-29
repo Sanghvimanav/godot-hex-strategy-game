@@ -1,5 +1,6 @@
 """Resolve offline learning plans without opening data or starting workers."""
 import argparse
+from copy import deepcopy
 import json
 from pathlib import Path
 import re
@@ -71,7 +72,7 @@ def resolve(request, *, version=None, overrides=None, registry=REGISTRY):
     source.update(control_steps="play_control", version=mode)
     body = dict(version=version, recipe_sha256=digest(recipe), settings=settings,
                 control_steps=control, request=request, overrides=overrides, source=source)
-    return dict(body, content_sha256=digest(body))
+    return deepcopy(dict(body, content_sha256=digest(body)))
 
 
 def _verify(plan):
