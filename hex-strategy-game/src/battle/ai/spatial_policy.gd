@@ -26,14 +26,17 @@ static func _vector(values: Variant, size: int) -> bool:
 
 
 static func prepare(model: Dictionary) -> bool:
-	if model.get("attention") != false or model.get("dtype") != "float64" \
+	if not model.get("attention") is bool or model.get("dtype") != "float64" \
 			or model.get("hex_layers") != 2 or model.get("hex_width") != WIDTH \
 			or not model.get("weights") is Dictionary:
 		return false
 	var weights: Dictionary = model.weights
 	var parameters := 0
-	for name in LAYERS:
-		var shape: Array = LAYERS[name]
+	var layers := LAYERS.duplicate()
+	if model.attention:
+		layers["qkv"] = [WIDTH + 28, 3 * WIDTH]
+	for name in layers:
+		var shape: Array = layers[name]
 		var matrix = weights.get(name + ".weight")
 		if not matrix is Array or matrix.size() != shape[1]:
 			return false
@@ -42,11 +45,11 @@ static func prepare(model: Dictionary) -> bool:
 				return false
 			matrix[i] = PackedFloat64Array(matrix[i])
 		parameters += shape[0] * shape[1]
-		if name != "head.2":
+		if name not in ["head.2", "qkv"]:
 			if not _vector(weights.get(name + ".bias"), shape[1]):
 				return false
 			parameters += shape[1]
-	return weights.size() == 2 * LAYERS.size() - 1 and parameters == model.get("parameters")
+	return weights.size() == 2 * LAYERS.size() - 1 + int(model.attention) and parameters == model.get("parameters")
 
 
 func _dense(name: String, x: PackedFloat64Array) -> PackedFloat64Array:
@@ -162,6 +165,57 @@ static func _pool(cells: Dictionary, points: Array) -> PackedFloat64Array:
 	return values
 
 
+func _token(cells: Dictionary, point: Vector2i, role: int, stats: PackedFloat64Array) -> PackedFloat64Array:
+	var x: PackedFloat64Array = cells[point].duplicate()
+	x.append_array(PackedFloat64Array([point.x, point.y, int(role == 0), int(role == 1),
+		int(role == 2), int(role == 3)]))
+	x.append_array(stats)
+	return _dense("qkv", x)
+
+
+func _attend(view: Dictionary, inputs: Dictionary, cells: Dictionary) -> Dictionary:
+	# Build only observed tokens. Keep co-located units and objectives distinct.
+	var tokens: Array[PackedFloat64Array] = []
+	var actors := {}
+	for group in view.groups:
+		var own: bool = group.name == view.observer_group
+		for unit in group.units:
+			if own:
+				actors[unit.unit_id] = tokens.size()
+			var capability: Dictionary = inputs.capabilities[str(int(unit.unit_id))]
+			tokens.append(_token(cells, _cell(unit.cell), 0 if own else 1, _condition(unit, capability)))
+	var empty := PackedFloat64Array()
+	empty.resize(22)
+	for side in view.command_hexes:
+		var role := 2 if side == view.observer_group else 3
+		tokens.append(_token(cells, _cell(view.command_hexes[side]), role, empty))
+
+	var context := {}
+	for uid in actors:
+		var query := tokens[actors[uid]]
+		var logits := PackedFloat64Array()
+		var peak := -INF
+		for token in tokens:
+			var dot := 0.0
+			for i in WIDTH:
+				dot += query[i] * token[WIDTH + i]
+			var logit := dot / sqrt(WIDTH)
+			logits.append(logit)
+			peak = maxf(peak, logit)
+		var total := 0.0
+		var values := PackedFloat64Array()
+		values.resize(WIDTH)
+		for j in tokens.size():
+			var weight := exp(logits[j] - peak)
+			total += weight
+			for i in WIDTH:
+				values[i] += weight * tokens[j][2 * WIDTH + i]
+		for i in WIDTH:
+			values[i] /= total
+		context[uid] = values
+	return context
+
+
 func embed(view: Dictionary, inputs: Dictionary, model: Dictionary) -> void:
 	_weights = model.weights
 	var start := Time.get_ticks_usec()
@@ -169,6 +223,7 @@ func embed(view: Dictionary, inputs: Dictionary, model: Dictionary) -> void:
 	var board := _board(view, inputs, sources)
 	encoding_usec = Time.get_ticks_usec() - start
 	var cells := _convolve(board)
+	var context := _attend(view, inputs, cells) if model.attention else {}
 	for order in inputs.legal_actions:
 		var source: Vector2i = sources[order.unit_id]
 		var target := _cell(order.end_point)
@@ -176,6 +231,10 @@ func embed(view: Dictionary, inputs: Dictionary, model: Dictionary) -> void:
 		var area := HexGrid.get_aoe_tiles(source, target, action.get("area_of_effect", {}))
 		area = area.filter(func(point): return cells.has(point))
 		var x: PackedFloat64Array = cells[source].duplicate()
+		if model.attention:
+			var residual: PackedFloat64Array = context[order.unit_id]
+			for i in WIDTH:
+				x[i] += residual[i]
 		x.append_array(cells[target])
 		x.append_array(_pool(cells, order.path.map(_cell)))
 		x.append_array(_pool(cells, area))

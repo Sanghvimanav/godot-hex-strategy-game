@@ -81,3 +81,28 @@ records checkpoint loading, encoding the legal inputs and board, inference
 search. The planner's completed time also includes publication overhead
 and any refinement. Replay checks the recorded bounds without requiring
 identical wall time.
+
+## C0 attention check (#240)
+
+The same test command exercises both `tactical_hex_v1` variants.
+`spatial_policy.fit` defaults to the retained CNN architecture (29,340
+parameters). Pass `attention=True` in a separate output folder for the
+30,780-parameter hybrid. Match the corpus, prefix length, epochs and seed.
+Both start with identical shared layers. The attention flag and extra
+weights are bound by the checkpoint digest. Resuming across variants fails.
+
+Each actor queries the observed units and both Command hexes with one
+12-wide scaled dot-product head. Each token includes its convolved cell,
+axial location, player-relative role and individual condition and mechanics
+(zero for Command). Hidden, absent and remembered units have no tokens.
+The weighted value augments the source embedding before option scoring.
+Both models use the same legal actions, imitation labels and team decoder.
+
+`spatial_policy.compare_attention(corpus, cnn, hybrid)` takes two retained
+descriptors and returns matched training settings, checkpoint digests,
+parameter counts, the internal holdout count and row IDs where proposed
+teams differ. It runs no search. Its `native_macs` totals count dense
+matrix and attention multiply-accumulates for those native decodes,
+excluding activations, pooling and other elementwise work. Use recorded
+phase timings for observed runtime. A changed team indicates influence
+only. The synthetic check neither selects a model nor authorizes a run.
