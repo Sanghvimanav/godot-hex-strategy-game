@@ -38,7 +38,10 @@ def _cells(board):
         totals = [0] * 14
         for action in entity.abilities.values():
             totals = [x + y for x, y in zip(totals, _ability(action), strict=True)]
-        cells[entity.cell][6:] = stats + totals
+        # Opposing units can share a cell. Keep both occupancy flags and
+        # sum condition and mechanics instead of selecting a last occupant.
+        for i, value in enumerate(stats + totals, start=6):
+            cells[entity.cell][i] += value
     return torch.tensor(cells, dtype=DTYPE)
 
 

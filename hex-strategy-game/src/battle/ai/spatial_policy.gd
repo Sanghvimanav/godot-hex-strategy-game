@@ -98,21 +98,22 @@ static func _board(view: Dictionary, inputs: Dictionary, sources: Dictionary) ->
 	var enemy := {}
 	var stats := {}
 	var side: String = view.observer_group
-	# Match training's own-then-enemy assignment for shared cells.
-	for allied in [true, false]:
-		for group in view.groups:
-			if (group.name == side) != allied:
-				continue
-			for unit in group.units:
-				var point := _cell(unit.cell)
-				var capability: Dictionary = inputs.capabilities[str(int(unit.unit_id))]
-				sources[unit.unit_id] = point
-				stats[point] = _condition(unit, capability)
-				if allied:
-					own[point] = true
-					HexGrid.add_sight(visible, point.x, point.y, capability.sight_range)
-				else:
-					enemy[point] = true
+	for group in view.groups:
+		for unit in group.units:
+			var point := _cell(unit.cell)
+			var capability: Dictionary = inputs.capabilities[str(int(unit.unit_id))]
+			sources[unit.unit_id] = point
+			var values := _condition(unit, capability)
+			if stats.has(point):
+				var previous: PackedFloat64Array = stats[point]
+				for i in values.size():
+					values[i] += previous[i]
+			stats[point] = values
+			if group.name == side:
+				own[point] = true
+				HexGrid.add_sight(visible, point.x, point.y, capability.sight_range)
+			else:
+				enemy[point] = true
 	var home := _cell(view.command_hexes[side])
 	var goal := _cell(view.command_hexes["zerg" if side == "terran" else "terran"])
 	var board := {}
