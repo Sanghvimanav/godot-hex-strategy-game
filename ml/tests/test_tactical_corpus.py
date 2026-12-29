@@ -20,7 +20,7 @@ def synthetic_sources(folder, godot, log):
         path = folder / str(seed)
         path.mkdir()
         paths.append(path)
-        plan = json.loads(synthetic_pair(path, godot, seed, search=True).read_bytes())
+        plan = json.loads(synthetic_pair(path, godot, seed, search=True, after_rest=seed == 10203).read_bytes())
         hashes.extend(plan["registry"]["datasets"][1]["trace_sha256"])
     plan["registry"]["datasets"][1].update(seeds=seeds, trace_sha256=hashes)
     target = folder / "generation.json"
@@ -69,7 +69,12 @@ class CorpusTest(unittest.TestCase):
                 self.assertEqual(row["state"], raw["state"])
                 self.assertEqual(row["labels"], raw["labels"])
                 self.assertEqual(len(row["labels"]["actions"]), 3)
-                self.assertEqual(row["history"], [])
+                expected = [dict(state=r["state"], inputs=r["inputs"], turn=1)
+                            for r in bundle["rows"] if r["source"]["game_id"] == raw["source"]["game_id"]
+                            and r["source"]["perspective_group"] == raw["source"]["perspective_group"]
+                            and r["source"]["turn"] < row["turn"]]
+                self.assertEqual(len(expected), int(split == "holdout"))
+                self.assertEqual(row["history"], expected)
 
     def test_every_pair_requires_reserved_training_membership_and_one_split(self):
         with self.assertRaisesRegex(ValueError, "reserved"):
