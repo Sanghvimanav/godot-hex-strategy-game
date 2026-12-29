@@ -32,9 +32,23 @@ _Avoid_: validation set, familiar regression suite
 The average points earned across **Resolved games**, with one point per win, half per draw and zero per loss. Report unresolved games separately.
 _Avoid_: win rate
 
+**AI win rate against the creator**:
+The share of all games in a completed creator test that the AI wins outright. Draws and unresolved games count toward the series total and earn no wins.
+_Avoid_: **Match score**
+
 **Training generation**:
 One cycle in which a **Challenger AI** collects fresh training games, learns from experience and produces checkpoints for comparison. An epoch is one pass through a training dataset within that cycle.
 _Avoid_: epoch, roadmap milestone
+
+**Tactical generalization**:
+The ability to play well on unfamiliar maps, formations and army compositions under unchanged rules without further training.
+
+**Zero-shot strength**:
+Playing strength under changed rules before any additional training. The opponent can use the new rules when planning its orders.
+
+**Recovery time**:
+The elapsed time after a balance change until the opponent reaches an agreed playing strength under the changed rules.
+_Avoid_: turn time, adaptation to a player
 
 **Training teacher**:
 An offline planner that can use additional computation and hidden state to evaluate play. Its privileged observations are unavailable to the **Competitive opponent**.
@@ -44,7 +58,7 @@ Competent means consistently beating beginners. Competitive means playing at par
 _Avoid_: difficulty settings, bot ratings
 
 **Human demonstration**:
-A human game or decision designated for training.
+A human game or decision the player explicitly designates for training.
 _Avoid_: all human playtests
 
 **Human diagnostic game**:
