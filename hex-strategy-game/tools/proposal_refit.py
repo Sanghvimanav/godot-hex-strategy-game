@@ -18,7 +18,7 @@ FEATURE_ORDER = (
 )
 
 
-def fit(corpus, output_dir, *, seed, epochs=3, resume=None, limit=None,
+def fit(corpus, output_dir, *, seed, epochs=3, resume=None, limit=None, repeat=False,
         format_id=FORMAT, feature_order=FEATURE_ORDER, encode=features,
         settings=None, remaining_seconds=30):
     """Return retained descriptors. Timings cover this invocation, outside deterministic bytes."""
@@ -35,6 +35,9 @@ def fit(corpus, output_dir, *, seed, epochs=3, resume=None, limit=None,
         raise ValueError("control A requires the original encoding")
     import torch
     rows = corpus.rows("train", limit=limit)
+    if repeat:
+        counts = corpus.manifest["multiplicities"]
+        rows = [row for row in rows for _ in range(counts[row["row_id"]])]
     if not rows:
         raise ValueError("no training decisions")
     source = corpus.manifest["sources"][0]
@@ -84,7 +87,7 @@ def fit(corpus, output_dir, *, seed, epochs=3, resume=None, limit=None,
     return reports
 
 
-def _replay(godot, folder, descriptor):
+def replay(godot, folder, descriptor):
     from proposal_comparison import rehearse, verify_pair
 
     plan, attempt = rehearse(folder, godot, descriptor)
@@ -114,11 +117,19 @@ def compare(godot, folder, control, reference):
     if (original["epoch"] != 3 or current.get("feature_order") != list(FEATURE_ORDER)
             or current.get("code_revision") != revision or current["parent"] is not None):
         raise ValueError("expected independent control A and a pinned Epoch 3 reference")
-    left = _replay(godot, Path(folder) / "control-replay", control)
-    right = _replay(godot, Path(folder) / "reference-replay", reference)
+    left = replay(godot, Path(folder) / "control-replay", control)
+    right = replay(godot, Path(folder) / "reference-replay", reference)
     if clean_revision() != revision:
         raise ValueError("replay code changed")
 
+    seats = differences(left, right)
+    return dict(seats=seats, replay_revision=revision, control_sha256=control["sha256"],
+                reference_sha256=reference["sha256"], data_effect=None,
+                attribution="Same decoder and planner revision. Historical training code and data "
+                            "are uncontrolled. Isolate repetition with a matched refit before attribution.")
+
+
+def differences(left, right):
     def orders(actions):
         return digest(sorted(actions, key=lambda action: action["unit_id"]))
 
@@ -131,7 +142,4 @@ def compare(godot, folder, control, reference):
                            proposal_changed=orders(a["proposal"]) != orders(b["proposal"]),
                            orders_changed=orders(a["submitted"]) != orders(b["submitted"]),
                            candidate_changes=set(map(orders, a["candidates"])) != set(map(orders, b["candidates"])))
-    return dict(seats=seats, replay_revision=revision, control_sha256=control["sha256"],
-                reference_sha256=reference["sha256"], data_effect=None,
-                attribution="Same decoder and planner revision. Historical training code and data "
-                            "are uncontrolled. Isolate repetition with a matched refit before attribution.")
+    return seats
