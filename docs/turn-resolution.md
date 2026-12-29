@@ -27,7 +27,7 @@ Follow [match ownership](adr/0028-match-owns-game-state.md) and [atomic commitme
 
 ## Result contract
 
-Use typed GDScript values for played turns and explicit versioned dictionaries for storage and transport. The following names describe required data. Keep existing pure-state dictionaries for simulation. See [ADR 0026](adr/0026-record-phase-changes-between-board-snapshots.md).
+Use typed GDScript values for played turns and explicit versioned dictionaries for storage and transport. The following names describe required data. Keep existing pure-state dictionaries for simulation. See [ADR 0031](adr/0031-record-phase-changes-between-board-snapshots.md).
 
 | Record | Required content |
 | --- | --- |
@@ -59,7 +59,7 @@ Search may omit detailed recording and must allocate no presentation objects or 
 
 ## Visibility and playback
 
-Apply [player visibility](adr/0025-preserve-player-visibility-in-replay.md) before transmission, animation, summaries and visual history. Use event-time sight from resolved positions, including visible path segments and changes at phase boundaries. Never use just the opening or ending visibility set.
+Apply [player visibility](adr/0030-preserve-player-visibility-in-replay.md) before transmission, animation, summaries and visual history. Use event-time sight from resolved positions, including visible path segments and changes at phase boundaries. Never use just the opening or ending visibility set.
 
 - Clip movement at the sight boundary. Movement segments use `start_step` and sight transitions use `step` on the same one-based sequence of observable steps. Omit steps with no observable changes. Hide unseen endpoints and later unseen deaths. A later sighting cannot reveal earlier hidden events. Distinguish leaving sight from dying.
 - Show a visible victim reacting to an unseen hit. Omit identifying IDs, origin, trajectory, directional sound, camera movement and hidden action details. Use a neutral description such as “Marine took 1 damage from an unseen source.”
