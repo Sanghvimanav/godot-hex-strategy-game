@@ -1,6 +1,7 @@
 """Exploratory C0 fits. The supervised controller supplies private data and polling."""
 from collections import defaultdict
 import random
+import time
 
 import torch
 
@@ -39,7 +40,9 @@ def measure(model, batch):
     return torch.stack(losses).mean(), int(torch.stack(hits).sum()), len(losses)
 
 
-def fit(rows, holdout, poll, *, steps, optimizer, rate, rotate=False, demos=(), seed=225):
+def fit(rows, holdout, poll, *, steps, optimizer, rate, rotate=False, demos=(), seed=225, scaling=False):
+    started = time.monotonic()
+    sampled = set()
     torch.set_num_threads(1)
     net = sp._model(seed, True)
     opt = {"AdamW": torch.optim.AdamW, "SGD": torch.optim.SGD}[optimizer](net.parameters(), lr=rate)
@@ -70,7 +73,14 @@ def fit(rows, holdout, poll, *, steps, optimizer, rate, rotate=False, demos=(), 
             metrics = dict(train=score(rows))
             if holdout:
                 metrics["held"] = score(holdout)
-            if holdout and step == steps:
+            if scaling:
+                metrics["factions"] = {
+                    side: score([r for r in holdout if r["state"]["observer_group"] == side])
+                    for side in ("terran", "zerg")
+                }
+                metrics["seconds"] = time.monotonic() - started
+                metrics["sampled_rows"] = len(sampled)
+            elif holdout and step == steps:
                 metrics["rotations"] = [score(holdout, k) for k in range(6)]
             curve[str(step)] = metrics
         if step == steps:
@@ -79,6 +89,8 @@ def fit(rows, holdout, poll, *, steps, optimizer, rate, rotate=False, demos=(), 
         if families:
             sample = sample[:-4] + [human_rng.choice(families[k]) for k in
                                    human_rng.choices(sorted(families), k=4)]
+        if scaling:
+            sampled.update(map(id, sample))
         opt.zero_grad()
         loss = measure(net, batch(sample, step % 6 if rotate else 0))[0]
         if not torch.isfinite(loss):

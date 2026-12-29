@@ -53,3 +53,23 @@ class ConditionalLoss(unittest.TestCase):
         for k in range(6):
             board, tasks = prepare(row, k)
             self.assertEqual([board.order(opts[label]) for opts, _, label in tasks], selected)
+
+    def test_scaling_logs_each_faction_and_worker_time(self):
+        from phase1_fit import fit
+        units = [dict(unit_id=0, cell=[0, 0], health=3, energy=1)]
+        actions = [dict(unit_id=0, action_key="shot", end_point=[0, y], path=[]) for y in (-1, 1)]
+        cap = dict(sight_range=2, actions={"shot": dict(key="shot", type="ability", max_range=2)})
+        inputs = dict(capabilities={"0": cap}, legal_actions=actions)
+        rows = []
+        for side in ("terran", "zerg"):
+            state = dict(observer_group=side, hex_radius=2, last_seen={},
+                         groups=[dict(name=s, units=units if side == s else []) for s in ("terran", "zerg")],
+                         command_hexes=dict(terran=[2, 0], zerg=[-2, 0]))
+            rows.append(dict(state=state, inputs=inputs, turn=1,
+                             labels=dict(proposal=dict(plans=[dict(actions=actions[:1])], selected_rank=0))))
+        curve, _ = fit(rows * 8, rows, lambda: None, steps=1, optimizer="SGD", rate=.1, scaling=True)
+        self.assertGreater(curve["1"]["seconds"], curve["0"]["seconds"])
+        for point in curve.values():
+            self.assertEqual(point["held"]["actors"], 2)
+            self.assertEqual(point["factions"]["terran"]["actors"], 1)
+            self.assertEqual(point["factions"]["zerg"]["actors"], 1)
