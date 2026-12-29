@@ -114,7 +114,10 @@ def _load(descriptor):
     return model, net
 
 
-def fit(corpus, output_dir, *, epochs, seed, limit=None):
+def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None):
+    """Run through the requested epoch. Each saved epoch is a complete resume point."""
+    if type(seed) is not int or not 0 <= seed < 2**63:
+        raise ValueError("invalid training seed")
     rows = corpus.rows("train", limit=limit)
     if not rows or type(epochs) is not int or epochs < 1:
         raise ValueError("require training decisions and positive epochs")
@@ -127,12 +130,21 @@ def fit(corpus, output_dir, *, epochs, seed, limit=None):
                     parameters=sum(p.numel() for p in net.parameters()), torch_version=str(torch.__version__),
                     plan_sha256=first["plan_sha256"], source_id=first["source_id"],
                     rules_version=first["rules_version"], code_revision=first["code_revision"],
-                    datasets={first["source_id"]: dict(seeds=[s["seed"] for s in sources],
-                                                       trace_sha256=[s["trace_sha256"] for s in sources])},
+                    datasets={first["source_id"]: dict(sources_sha256=digest(sources))},
+                    objective="selected_team_conditional_cross_entropy", dtype="float64",
+                    hex_width=WIDTH, hex_layers=len(net.convs), attention=False,
                     parent=None, ancestry=[])
+    start = 0
+    if resume is not None:
+        saved, net = _load(resume)
+        if any(saved[k] != v for k, v in identity.items()):
+            raise ValueError("resume configuration or corpus mismatch")
+        start = saved["epoch"]
+        if type(start) is not int or not 0 < start < epochs:
+            raise ValueError("expected a later epoch")
     folder = Path(output_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    for epoch in range(1, epochs + 1):
+    for epoch in range(start + 1, epochs + 1):
         net.zero_grad()
         loss = 0.
         for row in rows:
