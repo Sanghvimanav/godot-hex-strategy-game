@@ -79,9 +79,12 @@ class TacticalSuite:
                        **self._request(seed))
         return self._verify(folder, godot, deadline, log, pair, seed, revision, fixture)
 
+    def _roster(self):
+        return {p: roster()["terran"][p] for p in self.profiles}
+
     def _verify(self, folder, godot, deadline, log, pair, seed, revision, fixture):
         expected = dict(suite=self.fixture_identity if fixture else self.identity, cap=1 if fixture else CAP,
-                        **self._case(seed), roster={p: roster()["terran"][p] for p in self.profiles})
+                        **self._case(seed), roster=self._roster())
         if digest({k: v for k, v in pair.items() if k != "games"}) != digest(expected):
             raise ValueError("unexpected tactical formation, rules or policies")
         result = _invoke(folder, godot, deadline, log, "recheck" if fixture else "replay",
