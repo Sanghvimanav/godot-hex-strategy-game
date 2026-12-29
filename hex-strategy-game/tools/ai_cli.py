@@ -89,6 +89,10 @@ def main(args):
     elif args[:1] == ["replay"]:
         from replay_verify import run
         sys.exit(run(args[1:], godot, PROJECT))
+    elif args[:1] == ["experiment"] and args[1:2] != ["audit"] and not (
+            args[1:2] == ["validate"] and len(args) > 2 and not args[2].startswith("-")):
+        import experiment_cli
+        sys.exit(experiment_cli.main(args[1:]))
     elif args[:2] == ["experiment", "validate"]:
         os.environ["GODOT"] = godot()
         os.execv(sys.executable, [sys.executable, str(PROJECT / "tools/research_preflight.py"), *args[2:]])
