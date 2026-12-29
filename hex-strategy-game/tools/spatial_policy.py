@@ -7,6 +7,7 @@ import torch
 from torch import nn
 
 from full_game_dev import digest
+from handwritten_arena import clean_revision
 from proposal_model import propose
 from proposal_budget import Deadline
 from spatial_encoding import encode
@@ -128,7 +129,7 @@ def _loss(net, row):
         others = [i for actor, i in targets.items() if actor != uid]
         _, scores = net.scores(embeddings, choices, others)
         losses.append(-scores.log_softmax(0)[choices.index(target)])
-    return torch.stack(losses).mean()
+    return torch.stack(losses).sum()
 
 
 def _load(descriptor):
@@ -158,6 +159,23 @@ def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None, attention=
     if not rows or type(epochs) is not int or epochs < 1:
         raise ValueError("require training decisions and positive epochs")
     budget.remaining()
+    # Keep no-order turns in the manifest, but count actor targets just
+    # like the linear controls. An empty team contributes no gradient.
+    supervised = []
+    actors = 0
+    for row in rows:
+        proposal = row["labels"]["proposal"]
+        selected = proposal["plans"][proposal["selected_rank"]]["actions"]
+        legal = row["inputs"]["legal_actions"]
+        if (len(selected) != len({a["unit_id"] for a in legal})
+                or {a["unit_id"] for a in selected} != {a["unit_id"] for a in legal}
+                or any(a not in legal for a in selected)):
+            raise ValueError("incomplete or illegal training target")
+        if selected:
+            supervised.append(row)
+            actors += len(selected)
+    if not actors:
+        raise ValueError("no supervised actor decisions")
     net = _model(seed, attention)
     sources = corpus.manifest["sources"]
     first = sources[0]
@@ -166,7 +184,8 @@ def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None, attention=
                     seed=seed, optimizer="full_batch_sgd", learning_rate=0.1,
                     parameters=sum(p.numel() for p in net.parameters()), torch_version=str(torch.__version__),
                     plan_sha256=first["plan_sha256"], source_id=first["source_id"],
-                    rules_version=first["rules_version"], code_revision=first["code_revision"],
+                    rules_version=first["rules_version"], code_revision=clean_revision(),
+                    actor_targets=actors, source_revision=first["code_revision"],
                     datasets={first["source_id"]: dict(sources_sha256=digest(sources))},
                     objective="selected_team_conditional_cross_entropy", dtype="float64",
                     hex_width=WIDTH, hex_layers=len(net.convs), attention=attention,
@@ -185,9 +204,9 @@ def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None, attention=
         budget.remaining()
         net.zero_grad()
         loss = 0.
-        for row in rows:
+        for row in supervised:
             budget.remaining()
-            term = _loss(net, row) / len(rows)
+            term = _loss(net, row) / actors
             budget.remaining()
             term.backward()
             loss += term.item()

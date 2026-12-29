@@ -49,6 +49,27 @@ class TrainingTest(unittest.TestCase):
             self.assertNotEqual(scores[0], scores[len(legal)])
         self.assertEqual(sides, {"terran", "zerg"})
 
+    def test_empty_team_keeps_row_identity_without_changing_fit(self):
+        from tactical_corpus import _Corpus
+        manifest = self.corpus.manifest
+        rows = {r["row_id"]: r for r in self.corpus.rows()}
+        empty = self.corpus.rows()[0]
+        empty["row_id"] = "no-orders"
+        empty["inputs"]["legal_actions"] = []
+        target = empty["labels"]["proposal"]
+        target["plans"][target["selected_rank"]]["actions"] = []
+        rows["no-orders"] = empty
+        manifest["splits"]["train"].append("no-orders")
+        augmented = _Corpus(manifest, rows)
+        result = fit(augmented, self.folder / "empty", epochs=1, seed=41)
+        model = json.loads(Path(result["path"]).read_bytes())
+        self.assertEqual(model["rows"], 3)
+        self.assertEqual(model["actor_targets"], 6)
+        self.assertEqual(model["weights"], json.loads(Path(self.first["path"]).read_bytes())["weights"])
+        manifest["splits"]["train"] = ["no-orders"]
+        with self.assertRaisesRegex(ValueError, "no supervised actor"):
+            fit(augmented, self.folder / "all-empty", epochs=1, seed=41)
+
     def test_resume_reproduces_fresh_fit_and_rejects_changed_identity(self):
         resumed = fit(self.corpus, self.folder, epochs=2, seed=41, resume=self.first)
         fresh = fit(self.corpus, self.folder / "repeat", epochs=2, seed=41)
