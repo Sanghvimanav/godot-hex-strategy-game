@@ -166,3 +166,39 @@ after importing the project. The one-turn headless Arena fixture can also
 load a retained JSON file. Pass the generated opening JSON, new result path,
 checkpoint path and retained digest in that order after `--` to
 `res://tests/proposal_arena.tscn`. This synthetic check does not measure strength.
+
+## Local play and review (#209)
+
+Choose **Single player → Tactical 3v3** or **Arena Playtest → Tactical 3v3**.
+The six [public formations](tactical-six.md) support both factions. This menu
+starts on Sentinel. The existing Default and Arena choices remain unchanged.
+
+1. Select **Load report…** and open a trusted local retention report, such
+   as the pilot's `retained.json`. Use the report, not the weight file.
+   The report is a JSON array of retained #208 entries with absolute `path`
+   and lowercase `sha256`. To offer entries every time, put a copy of the
+   report at `user://proposal_checkpoints.json`. The picker checks the file
+   digest and model format and reads the epoch from the checked model.
+   Inclusion in the report is the local operator's retention decision.
+2. Select an epoch and digest under **Opponent**, choose a formation and
+   faction, then **Start Arena Match**. Execute stops the local worker
+   immediately. It publishes only completed stages within five seconds.
+   If none is ready, the AI uses Rest. A changed file blocks launch and
+   rematch. If it disappears during play the worker cannot publish a new
+   checkpoint decision and the fallback is visible in the review.
+3. After elimination, Command capture or the 60-turn cap, select a turn on
+   the result screen. Compare the learned proposal, selected plan, ranked
+   alternatives and their worst tested replies against the submitted human
+   orders, losses, surviving units and Command outcome. These are live
+   search predictions of dangerous counters, without reply probabilities.
+   A partial row has incomplete reply coverage. Root scores precede deeper
+   refinement. Rest has no search evidence.
+
+The local `user://arena_playtests/<game>/trace.json` records the configured
+identity in `source.policy_identity`, actual per-turn `ai_variant`, timing,
+diagnostics and submitted orders. Human sessions are private diagnostics
+excluded from training and evaluation. To verify the interactive path run
+`GODOT=godot bash tests/run_preview.sh` from `hex-strategy-game` after import.
+The isolated synthetic fixture caps a game at two turns, checks early
+submission and a completed search, replays the saved orders and exercises
+the review and stale-file refusal.
