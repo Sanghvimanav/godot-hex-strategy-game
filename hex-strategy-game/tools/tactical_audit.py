@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from full_game_dev import digest
+from proposal_model import verify_parent
 from tactical_training import verify_pair
 
 
@@ -24,6 +25,13 @@ def audit_generation(pairs, plan_path, godot, log, *, checkpoint=None, remaining
     seeds = [bundle["training_export"]["seed"] for bundle, _ in ordered]
     if not seeds or seeds != sorted(dataset["seeds"]) or len(set(seeds)) != len(seeds):
         raise ValueError("require every registered pair exactly once")
+    if checkpoint:
+        record = plan["record"]
+        parent = record["frozen_conditions"]["challenger"]["model_or_checkpoint"]
+        training = record["pipeline"]["training_source_ids"]
+        datasets = {d["source_id"]: d for d in plan["registry"]["datasets"]
+                    if d["source_id"] in training}
+        verify_parent(checkpoint, parent, datasets, plan["source_id"], plan["ancestry"])
     verified = []
     sources = []
     for bundle, folder in ordered:
