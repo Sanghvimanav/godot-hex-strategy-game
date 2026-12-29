@@ -634,7 +634,7 @@ static func search(
 						return_active = true
 				if not value_model.is_empty() and breakdown.terminal == 0 and not breakdown.draw and breakdown.termination_reason == "":
 					var prediction := Position.predict(value_model, next_state)
-					if prediction < 0:
+					if not is_finite(prediction) or prediction < 0 or prediction > 1:
 						invalid.error = "invalid_value_observation"
 						return invalid
 					# One objective weight at either extreme, neutral at a draw.

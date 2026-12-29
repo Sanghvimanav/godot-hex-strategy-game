@@ -308,6 +308,38 @@ class ComparisonTest(unittest.TestCase):
                 comparison.preflight(self.godot, [20013], 30, candidate, control=baseline,
                                      value=model, ablation=arm, **self._allocation())
 
+    def _save_model(self, name, model):
+        path = self.root / name
+        path.write_text(json.dumps(model))
+        return dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def _neural_models(self):
+        from full_game_dev import digest
+        policy = json.loads(Path(self.checkpoint["path"]).read_bytes())
+        control = self._save_model("control.json", dict(policy, epoch=2))
+        value = dict(format="c0_position_value_v1", train_sha256="a"*64, policy_sha256=digest(policy),
+                     recipe=dict(seed=225, updates=150, rate=.01, decay=.01),
+                     project={"weight": [[0.] * 28] * 12, "bias": [0.] * 12},
+                     head={"0.weight": [[0.] * 48] * 8, "0.bias": [0.] * 8,
+                           "2.weight": [[0.] * 8], "2.bias": [1.]})
+        return control, self._save_model("neural.json", value)
+
+    def test_neural_value_replays_only_with_its_source_policy(self):
+        import proposal_comparison as comparison
+        control, value = self._neural_models()
+        plan, attempt = comparison.rehearse(self.folder, self.godot, self.checkpoint, control=control,
+                                           ablation="C", value=value)
+        self.assertEqual(comparison.verify_pair(plan, self.folder, self.godot, 30), attempt)
+        pair = json.loads((self.folder / "rehearse.json").read_bytes())
+        for game in pair["games"]:
+            turn, = game["history"]
+            self.assertAlmostEqual(turn["value"]["sample"]["prediction"], .7310585786)
+            self.assertNotIn("reply", turn)
+        for arm, candidate, baseline in [("B", self.checkpoint, control), ("C", control, self.checkpoint)]:
+            with self.assertRaisesRegex(ValueError, "value"):
+                comparison.rehearse(self.root / arm, self.godot, candidate, control=baseline,
+                                    ablation=arm, value=value)
+
     def test_value_requires_same_policy_and_valid_local_checkpoint_before_play(self):
         import proposal_comparison as comparison
         value = self._value()

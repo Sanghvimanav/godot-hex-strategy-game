@@ -70,10 +70,15 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 	if comparison:
 		if request.has("value"):
 			const Value = preload("res://src/battle/ai/position_value.gd")
-			if not request.value is Dictionary or Value.load_checkpoint(request.value).is_empty():
+			if not request.value is Dictionary:
+				return {}
+			var value_model := Value.load_checkpoint(request.value)
+			if value_model.is_empty():
 				return {}
 			if request.mode == "identity":
 				return request.value
+			if (request.get("ablation") == "C") != (value_model.format == Value.Neural.FORMAT):
+				return {}
 		if not request.get("checkpoint") is Dictionary:
 			return {}
 		var checkpoint := Arena.Proposal.resolve_checkpoint(request.checkpoint)
@@ -96,7 +101,7 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 			request.erase("control")
 		var baseline = roster[Arena.SENTINEL].settings.get("proposal_checkpoint")
 		if request.has("ablation"):
-			if request.ablation not in ["A", "B"] or request.has("value") != (request.ablation == "B"):
+			if request.ablation not in ["A", "B", "C"] or request.has("value") != (request.ablation != "A"):
 				return {}
 			if not baseline is Dictionary or baseline.sha256 == checkpoint.sha256:
 				return {}

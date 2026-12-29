@@ -26,7 +26,7 @@ class _Comparison(TacticalPairs):
     def __init__(self, checkpoint, control=None, value=None, ablation=None):
         self.extra = {} if control is None else dict(control=control)
         if ablation is not None:
-            if ablation not in ("A", "B") or (value is None) != (ablation == "A"):
+            if ablation not in ("A", "B", "C") or (value is None) != (ablation == "A"):
                 raise ValueError("unexpected ablation model selection")
             if not control or checkpoint["sha256"] == control["sha256"]:
                 raise ValueError("ablation requires a distinct control policy")
@@ -34,6 +34,13 @@ class _Comparison(TacticalPairs):
         if value is not None:
             if ablation is None and control != checkpoint:
                 raise ValueError("value comparison requires the same policy")
+            model = json.loads(Path(value["path"]).read_bytes())
+            if ablation == "C":
+                policy = json.loads(Path(checkpoint["path"]).read_bytes())
+                if model["format"] != "c0_position_value_v1" or model.get("policy_sha256") != digest(policy):
+                    raise ValueError("neural value does not match the proposal policy")
+            elif model["format"] != "tactical_position_value_v1":
+                raise ValueError("expected logistic value checkpoint")
             self.extra["value"] = value
         self.checkpoint = checkpoint
 

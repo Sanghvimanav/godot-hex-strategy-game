@@ -29,6 +29,7 @@ REQUIRED = {
         "test_two_models_swap_factions_under_identical_search_limits",
         "test_fixed_control_ablation_swaps_both_policies_and_replays",
         "test_fixed_control_requires_explicit_matching_arm_and_distinct_policies",
+        "test_neural_value_replays_only_with_its_source_policy",
         "test_value_requires_same_policy_and_valid_local_checkpoint_before_play",
         "test_value_inference_on_actual_successor_replays_and_matches_python",
         "test_live_value_failure_has_legal_rest_but_no_measured_decision",
