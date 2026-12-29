@@ -80,6 +80,14 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 		roster.learned = roster[Arena.SENTINEL].duplicate(true)
 		roster.learned.settings.proposal_checkpoint = checkpoint
 		request.erase("checkpoint")
+		if request.has("control"):
+			if not request.control is Dictionary:
+				return {}
+			var control := Arena.Proposal.resolve_checkpoint(request.control)
+			if control.is_empty():
+				return {}
+			roster[Arena.SENTINEL].settings.proposal_checkpoint = control
+			request.erase("control")
 	if request == {"mode": "identity"}:
 		return result
 	if request.get("mode") not in ["play", "replay", "rehearse", "recheck"]:
@@ -200,6 +208,8 @@ func play_game(pair: Dictionary, challenger: int, saved: Dictionary) -> Dictiona
 		if training or comparison:
 			row.inputs = {}
 			row.proposals = {}
+			if comparison and pair.roster[Arena.SENTINEL].settings.has("proposal_checkpoint"):
+				row.models = {}
 		for index in 2:
 			var side: String = SIDES[index]
 			var sentinel: bool = index == challenger or not pair.roster.has("balanced")

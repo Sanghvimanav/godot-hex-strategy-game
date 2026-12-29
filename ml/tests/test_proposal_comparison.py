@@ -223,3 +223,35 @@ class ComparisonTest(unittest.TestCase):
         orders = seat["proposal"]["actions"]
         self.assertIn(list(reversed(orders)), seat["candidates"])
         self.assertFalse(seat["proposal"]["replaced"])
+
+    def test_two_models_swap_factions_under_identical_search_limits(self):
+        import proposal_comparison as comparison
+        path = self.root / "control.json"
+        path.write_bytes(Path(self.checkpoint["path"]).read_bytes())
+        control = dict(self.checkpoint, path=str(path))
+        candidate = self._move_model()
+        plan, attempt = comparison.rehearse(self.folder, self.godot, candidate, control=control)
+        self.assertFalse(attempt["failure"])
+        pair = json.loads((self.folder / "rehearse.json").read_bytes())
+        for game, side in zip(pair["games"], ["terran", "zerg"], strict=True):
+            turn, = game["history"]
+            limits = []
+            for actor in ("terran", "zerg"):
+                settings = turn["work"][actor]["effective_settings"].copy()
+                expected = (candidate if actor == side else control)["sha256"]
+                self.assertEqual(settings.pop("proposal_checkpoint")["sha256"], expected)
+                self.assertEqual(turn["models"][actor]["sha256"], expected)
+                limits.append(settings)
+            self.assertEqual(*limits)
+        self.assertEqual(comparison.verify_pair(plan, self.folder, self.godot, 30), attempt)
+        report = comparison.report(plan, [self.folder])
+        self.assertEqual(report["games"], 2)
+        self.assertNotIn("matched_control", report["timing"])
+        for row in [report, *report["by_game"]]:
+            for key in ("paired_decisions", "candidate_changes", "order_changes", "first_change"):
+                self.assertNotIn(key, row)
+        for seat in ("learned", "control"):
+            overall = report[seat]["overall"]
+            self.assertNotIn("score", overall)
+            self.assertIsNone(overall["resolved_only_score"])
+            self.assertEqual(overall["caps"], 2)
