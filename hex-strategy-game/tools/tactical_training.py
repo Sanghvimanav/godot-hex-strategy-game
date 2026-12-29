@@ -6,6 +6,7 @@ import tempfile
 
 from economy_transfer import SIDES
 from full_game_dev import digest
+from handwritten_arena import clean_revision
 from training_export import validate
 from tactical_openings import TacticalPairs, reserve
 
@@ -15,12 +16,31 @@ class SelfPlayPairs(TacticalPairs):
     identity = dict(TacticalPairs.identity, map_profile="tactical_self_play_v1")
     fixture_identity = dict(identity, map_profile="tactical_self_play_fixture")
 
+    def play_pair(self, folder, godot, revision, seed, remaining_seconds, log):
+        _require_revision(revision)
+        result = super().play_pair(folder, godot, revision, seed, remaining_seconds, log)
+        _require_revision(revision)
+        return result
+
+    def replay_saved(self, folder, godot, revision, remaining_seconds, log, *, fixture=False):
+        if not fixture:
+            _require_revision(revision)
+        result = super().replay_saved(folder, godot, revision, remaining_seconds, log, fixture=fixture)
+        if not fixture:
+            _require_revision(revision)
+        return result
+
     def _case(self, seed):
         return reserve([seed], [])[0]
 
     def _request(self, seed):
         self._case(seed)
         return super()._request(seed)
+
+
+def _require_revision(revision):
+    if clean_revision() != revision:
+        raise ValueError("self-play requires the frozen revision")
 
 
 def export_pair(folder, plan_path, godot, log, *, checkpoint=None, remaining_seconds=30):

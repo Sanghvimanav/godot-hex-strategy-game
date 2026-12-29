@@ -57,10 +57,16 @@ def training_blocker(root, state, record, ledger, request=None):
     return None
 
 
+def _matches_comparison(frozen, checkpoint):
+    expected = frozen["challenger"]["model_or_checkpoint"].removeprefix("sha256:")
+    return frozen["phase"] == "comparison" and checkpoint == expected
+
+
 class Training(Admission):
     def dispatch(self, record, request, *, resume_from=None):
         frozen = validate_record(record)["frozen_conditions"]
-        if reason := request.invalid_reason():
+        compute_only = resume_from is not None and frozen.get("phase") == "training" and request.games == 0
+        if reason := request.invalid_reason(compute_only=compute_only):
             raise ValueError(reason)
         budget = frozen.get("budget")
         phase = frozen.get("phase")
@@ -87,7 +93,7 @@ class Training(Admission):
                     raise ValueError("invalid_checkpoint")
             elif resume_from is not None:
                 raise ValueError("unexpected_checkpoint")
-            reason = self._admit_locked(state, request, sample, reserve=True, training=record)
+            reason = self._admit_locked(state, request, sample, reserve=True, training=record, compute_only=compute_only)
         if reason:
             raise ValueError(reason)
 
@@ -96,8 +102,10 @@ class Training(Admission):
             row = _Ledger(state["events"], self.clock()).rows.get(attempt, {})
             if "training" not in row:
                 raise ValueError("unknown_training_attempt")
-            phase = row["training"]["frozen_conditions"]["phase"]
-            if (phase == "training" or checkpoint is not None) and not intact(self.controller.root, checkpoint):
+            frozen = row["training"]["frozen_conditions"]
+            phase = frozen["phase"]
+            if ((phase == "comparison" and not _matches_comparison(frozen, checkpoint))
+                    or ((phase == "training" or checkpoint is not None) and not intact(self.controller.root, checkpoint))):
                 checkpoint = None
                 interrupted = True
             if type(seconds) is int and seconds > row["seconds"]:
@@ -150,6 +158,7 @@ def measurements(root, planned, run):
         if type(baseline) in (float, int) and 0 <= baseline <= 1:
             run["gain_pp_per_hour"] = (score - baseline) * 100 * 3600 / run["seconds"]
         run["validated"] = (data.get("validated") is True and record["status"] == "completed"
+                            and _matches_comparison(planned["frozen_conditions"], run["checkpoint"])
                             and run["status"] == "completed" and run["retention"] == "active"
                             and any(s["role"] == "unfamiliar_evaluation" for s in record["data_sources"]))
 

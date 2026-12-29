@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from ml.tests.test_experiment_records import REPO_ROOT, arena_planned_record
 
@@ -47,6 +48,18 @@ def synthetic_plan(folder, seed):
 
 
 class SourceTest(unittest.TestCase):
+    def test_self_play_generation_and_verification_reject_uncommitted_inputs(self):
+        from tactical_training import SelfPlayPairs
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=PROJECT, text=True).strip()
+        suite = SelfPlayPairs()
+        # A private empty Git index makes tracked files appear uncommitted.
+        with patch.dict(os.environ, GIT_INDEX_FILE=str(folder / "index")):
+            with self.assertRaisesRegex(ValueError, "tracked changes"):
+                suite.play_pair(folder, None, revision, 10001, 10, None)
+            with self.assertRaisesRegex(ValueError, "tracked changes"):
+                suite.replay_saved(folder, None, revision, 10, None)
+
     def test_only_registered_training_pair_bytes_can_supply_inputs(self):
         from tactical_training import export_pair
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))

@@ -10,7 +10,8 @@ import subprocess
 
 from economy_transfer import CAP, SIDES
 from full_game_dev import digest
-from handwritten_arena import PROJECT, clean_revision
+from handwritten_arena import clean_revision
+from tactical_attempt import file_hash, read_attempt, run_attempt
 from sentinel_screen import ARMS, roster
 from tactical_openings import TacticalPairs, reserve
 
@@ -101,8 +102,9 @@ def rehearse(folder, godot):
     return plan, _run(plan, 20001, folder, godot, 45, fixture=True)
 
 
-def _hash(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def _check(plan, godot):
+    if digest(preflight(godot, plan["seeds"], plan["seconds_cap"])) != digest(plan):
+        raise ValueError("calibration conditions changed")
 
 
 def _extract(plan, seed, folder, fixture):
@@ -129,47 +131,23 @@ def _extract(plan, seed, folder, fixture):
                           simulation_usec=sum(t["simulation_usec"] for t in history),
                           planning_ms=sum(sum(t["decision_times_ms"].values()) for t in history)))
     rows = b"".join((json.dumps(row, sort_keys=True, allow_nan=False)+"\n").encode() for row in examples)
-    return dict(games=games, source_sha256=_hash(path), examples_sha256=hashlib.sha256(rows).hexdigest()), rows
+    return dict(games=games, source_sha256=file_hash(path), examples_sha256=hashlib.sha256(rows).hexdigest()), rows
+
+
+def _export(plan, seed, folder, fixture):
+    start = time.monotonic()
+    metrics, rows = _extract(plan, seed, folder, fixture)
+    (folder / "validation.jsonl").write_bytes(rows)
+    return dict(metrics, example_export_seconds=time.monotonic() - start)
 
 
 def _run(plan, seed, folder, godot, seconds, *, fixture):
-    started = time.monotonic()
-    if (not folder.is_absolute() or folder.resolve().is_relative_to(PROJECT.parent)
-            or seed not in plan["seeds"] or not 0 < seconds <= plan["seconds_cap"]):
-        raise ValueError("expected private folder, reserved seed and remaining allocation")
-    folder.mkdir(mode=0o700)
-    attempt = dict(seed=seed, plan_sha256=digest(plan), games=[], failure=None)
-    try:
-        suite = TacticalPairs()
-        if fixture:
-            suite.rehearse(folder, godot, seed)
-        else:
-            if digest(preflight(godot, plan["seeds"], plan["seconds_cap"])) != digest(plan):
-                raise ValueError("calibration conditions changed")
-            with (folder / "process.log").open("x") as log:
-                suite.play_pair(folder, godot, plan["code_revision"], seed, started+seconds-time.monotonic(), log)
-            if clean_revision() != plan["code_revision"]:
-                raise ValueError("source changed during play")
-        export_start = time.monotonic()
-        metrics, rows = _extract(plan, seed, folder, fixture)
-        (folder / "validation.jsonl").write_bytes(rows)
-        if time.monotonic() >= started+seconds:
-            raise TimeoutError("calibration time exhausted")
-        attempt.update(metrics, example_export_seconds=time.monotonic() - export_start)
-    except BaseException as error:
-        attempt["failure"] = type(error).__name__
-        raise
-    finally:
-        attempt["elapsed_seconds"] = time.monotonic()-started
-        with (folder / "attempt.json").open("x") as stream:
-            json.dump(attempt, stream, allow_nan=False)
-    return attempt
+    return run_attempt(plan, seed, folder, godot, seconds, fixture=fixture,
+                       suite=TacticalPairs(), check=_check, export=_export)
 
 
 def _read(plan, folder):
-    attempt = json.loads((folder / "attempt.json").read_bytes())
-    if attempt["plan_sha256"] != digest(plan) or attempt["seed"] not in plan["seeds"]:
-        raise ValueError("receipt differs from plan")
+    attempt = read_attempt(plan, folder)
     if not attempt["failure"]:
         metrics, rows = _extract(plan, attempt["seed"], folder, plan["purpose"] == "fixture")
         if (any(metrics[k] != attempt[k] for k in metrics)
@@ -187,8 +165,8 @@ def verify_pair(plan, folder, godot, remaining_seconds):
     if attempt["failure"]:
         raise ValueError("failed pair cannot establish outcomes")
     fixture = plan["purpose"] == "fixture"
-    if not fixture and digest(preflight(godot, plan["seeds"], plan["seconds_cap"])) != digest(plan):
-        raise ValueError("calibration conditions changed")
+    if not fixture:
+        _check(plan, godot)
     with (folder / "audit.log").open("a") as log:
         TacticalPairs().replay_saved(folder, godot, plan["code_revision"], remaining_seconds, log, fixture=fixture)
     return attempt

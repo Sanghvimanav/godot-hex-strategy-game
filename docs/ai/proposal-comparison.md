@@ -42,8 +42,9 @@ For each challenger turn, a separate Sentinel search receives the same
 pre-turn observation, published stage and refinement stop poll, with the
 checkpoint removed. Its orders never enter simulation of the actual game.
 Pruning and early completion can change simulation counts. The saved
-`control` field is this counterfactual. The report's control timings and
-outcomes refer to the live opponent.
+`control` field is this counterfactual. Its `elapsed_ms` contributes to
+`timing.matched_control` in the report. The live opponent contributes
+`timing.control` and the control game outcomes.
 
 Use `by_game` seed, `sentinel` (challenger faction) and one-based
 `first_change` to locate a turn in `play.json`. Compare its `learned.sha256`

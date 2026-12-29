@@ -9,6 +9,8 @@ func _main() -> int:
 	for unit in opening_data.initial.groups[0].units:
 		cells.append(unit.cell)
 	var world := Tactical.from_cells(cells)
+	if args.size() > 4 and args[4] == "reverse":
+		world.groups[0].units.reverse()
 	var settings := Arena.search_settings(Arena.SENTINEL, "handwritten")
 	settings.proposal_checkpoint = {"path": args[2], "sha256": args[3]}
 	var result := {}

@@ -218,3 +218,53 @@ class LearningTest(unittest.TestCase):
         run, = self.dashboard()["runs"]
         self.assertIsNone(run["checkpoint"])
         self.assertEqual((run["status"], run["seconds"]), ("interrupted", 200))
+
+    def test_comparison_charges_missing_and_mismatched_versions_as_interrupted(self):
+        frozen = self.record["frozen_conditions"]
+        frozen.update(phase="comparison")
+        expected = self.checkpoint(b"frozen")
+        frozen["challenger"]["model_or_checkpoint"] = expected
+        self.record["pipeline"]["training_source_ids"] = []
+        self.record["data_sources"] = self.record["data_sources"][:1]
+        for name, actual in [("matched", expected), ("missing", None), ("different", self.checkpoint(b"other"))]:
+            self.record["experiment_id"] = "exp-" + name
+            self.approve()
+            self.worker().dispatch(self.record, Request("exp-" + name, name, 30, 2, 0))
+            self.worker().settle(name, seconds=20, games=2, checkpoint=actual)
+        runs = self.dashboard()["runs"]
+        self.assertEqual([r["status"] for r in runs], ["completed", "interrupted", "interrupted"])
+        self.assertEqual([r["checkpoint"] for r in runs], [expected, None, None])
+        self.assertEqual(self.worker().report()["games"]["used"], 6)
+
+    def test_overrun_preserves_checkpoint_pause_and_actual_seconds(self):
+        self.approve()
+        digest = self.checkpoint(b"partial")
+        self.worker().dispatch(self.record, Request(self.exp, "first", 300, 10, 0))
+        self.worker().settle("first", seconds=310, games=10, checkpoint=digest)
+        run, = self.dashboard()["runs"]
+        self.assertEqual((run["status"], run["checkpoint"], run["seconds"]), ("interrupted", digest, 310))
+        second = Request(self.exp, "again", 590, 10, 0)
+        with self.assertRaisesRegex(ValueError, "paused|inactive"):
+            self.worker().dispatch(self.record, second, resume_from=digest)
+        self.controller.resume("fixture")
+        with self.assertRaisesRegex(ValueError, "record_budget"):
+            self.worker().dispatch(self.record, Request(self.exp, "again", 591, 10, 0), resume_from=digest)
+        self.worker().dispatch(self.record, second, resume_from=digest)
+
+    def test_compute_only_resume_after_last_game(self):
+        self.approve()
+        request = Request(self.exp, "resume", 300, 0, 0)
+        with self.assertRaisesRegex(ValueError, "invalid_budget"):
+            self.worker().dispatch(self.record, request)
+        self.worker().dispatch(self.record, self.request)
+        digest = self.checkpoint(b"after generation")
+        self.worker().settle("first", seconds=600, games=20, checkpoint=digest, interrupted=True)
+        with self.assertRaisesRegex(ValueError, "invalid_budget"):
+            self.worker().reserve(request)
+        self.worker().dispatch(self.record, request, resume_from=digest)
+        self.controller.rebuild()
+        self.assertIsNone(self.worker().poll("resume"))
+        self.assertEqual(self.worker().poll("resume", games=1), "invalid_usage")
+        self.worker().settle("resume", seconds=300, games=0, checkpoint=self.checkpoint(b"done"))
+        run, = self.dashboard()["runs"]
+        self.assertEqual((run["seconds"], run["games"]), (900, 20))

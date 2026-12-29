@@ -336,7 +336,9 @@ static func search(
 			return invalid
 		learned = Model.propose(game_state, Inputs.from_view(game_state), model)
 		learned.sha256 = descriptor.sha256
-		learned.replaced = not own_candidates.any(func(row): return row.actions == learned.actions)
+		# Complete teams contain one action per unit. Submission order is incidental.
+		learned.replaced = not own_candidates.any(func(row):
+			return row.actions.size() == learned.actions.size() and learned.actions.all(row.actions.has))
 		if learned.replaced:
 			own_candidates[-1] = {"actions": learned.actions, "proposal_score": learned.score,
 				"intent": PureStatePlanIntents.classify_plan(game_state, group_name, learned.actions)}

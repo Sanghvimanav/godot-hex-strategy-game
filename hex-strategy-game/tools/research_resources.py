@@ -30,10 +30,11 @@ class Request:
     games: int
     incremental_usd: int
 
-    def invalid_reason(self):
+    def invalid_reason(self, *, compute_only=False):
         if type(self.incremental_usd) is not int or self.incremental_usd != 0:
             return "unverified_cost"
-        if not all(type(x) is int and x > 0 for x in (self.seconds, self.games)):
+        if (type(self.seconds) is not int or self.seconds <= 0 or type(self.games) is not int
+                or (self.games != 0 if compute_only else self.games <= 0)):
             return "invalid_budget"
         if not all(isinstance(x, str) and x.strip() == x and x for x in (self.experiment, self.attempt)):
             return "invalid_id"
@@ -65,7 +66,8 @@ class _Ledger:
                 request = Request(event["experiment"], event["attempt"], event["seconds"],
                                   event["games"], event["incremental_usd"])
                 since = datetime.fromisoformat(event["since"])
-                if (request.invalid_reason() or request.attempt in self.rows
+                compute_only = event.get("compute_only") is True and "training" in event
+                if (request.invalid_reason(compute_only=compute_only) or request.attempt in self.rows
                         or since.utcoffset() is None
                         or event["day"] != since.astimezone(PACIFIC).date().isoformat()):
                     raise ValueError("invalid_accounting")
@@ -116,8 +118,8 @@ class _Ledger:
                 stale.add(attempt)
         return sorted(stale)
 
-    def check(self, request):
-        if reason := request.invalid_reason():
+    def check(self, request, *, compute_only=False):
+        if reason := request.invalid_reason(compute_only=compute_only):
             return reason
         if request.attempt in self.rows:
             return "duplicate_attempt"
@@ -169,7 +171,7 @@ class Admission:
             if seconds > row["seconds"]:
                 state.pause("worker_overrun")
                 state.append("finish", "charged actual overrun", attempt=attempt,
-                             seconds=seconds, games=games, failed=True, overrun=True)
+                             seconds=seconds, games=games, failed=True, overrun=True, **details)
                 return True
             state.append("finish", "worker accounting", attempt=attempt,
                          seconds=seconds, games=games, failed=failed, **details)
@@ -219,7 +221,7 @@ class Admission:
                 return reason
             if ledger.expired(row):
                 return "attempt_seconds"
-            if games == row["games"]:
+            if games == row["games"] and not row.get("compute_only"):
                 return "attempt_games"
             return None
 
@@ -279,7 +281,7 @@ class Admission:
             return "comparison_closed"
         if not reason and ledger.stale_attempts(state):
             return "reconciliation_required"
-        reason = reason or ledger.check(request)
+        reason = reason or ledger.check(request, compute_only=details.get("compute_only", False))
         reason = reason or research_meter.blocker(state, ledger.now, request.experiment, request.attempt)
         if not reason and (schedule := state.get("schedule")):
             if ledger.now + timedelta(seconds=request.seconds) > datetime.fromisoformat(schedule["end"]):

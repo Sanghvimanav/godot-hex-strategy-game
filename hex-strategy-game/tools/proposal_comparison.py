@@ -6,7 +6,8 @@ import time
 from pathlib import Path
 
 from full_game_dev import digest
-from handwritten_arena import PROJECT, clean_revision
+from handwritten_arena import PROJECT
+from tactical_attempt import file_hash, read_attempt, run_attempt
 import tactical_calibration as calibration
 from sentinel_screen import roster
 from tactical_openings import TacticalPairs, reserve
@@ -33,10 +34,6 @@ class _Comparison(TacticalPairs):
         return dict(vanguard_sentinel=control, learned=learned)
 
 
-def _hash(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def preflight(godot, seeds, seconds_cap, checkpoint):
     seeds = list(seeds)
     if {20001, 20201, 20202}.intersection(seeds):
@@ -44,7 +41,7 @@ def preflight(godot, seeds, seconds_cap, checkpoint):
     reserve([], seeds)
     path = Path(checkpoint["path"])
     if (not path.is_absolute() or not path.is_file() or path.stat().st_size > 1048576
-            or path.resolve().is_relative_to(PROJECT.parent) or _hash(path) != checkpoint["sha256"]):
+            or path.resolve().is_relative_to(PROJECT.parent) or file_hash(path) != checkpoint["sha256"]):
         raise ValueError("expected retained checkpoint and matching digest")
     suite = _Comparison(checkpoint)
     plan = calibration.preflight(godot, seeds, seconds_cap)
@@ -71,39 +68,12 @@ def rehearse(folder, godot, checkpoint):
 
 
 def _run(plan, seed, folder, godot, seconds, *, fixture):
-    start = time.monotonic()
-    if (not folder.is_absolute() or folder.resolve().is_relative_to(PROJECT.parent)
-            or seed not in plan["seeds"] or not 0 < seconds <= plan["seconds_cap"]):
-        raise ValueError("expected private folder, reserved seed and remaining allocation")
-    folder.mkdir(mode=0o700)
-    attempt = dict(seed=seed, plan_sha256=digest(plan), failure=None)
-    try:
-        suite = _Comparison(plan["checkpoint"])
-        if fixture:
-            suite.rehearse(folder, godot, seed)
-        else:
-            _check(plan, godot)
-            with (folder / "process.log").open("x") as log:
-                suite.play_pair(folder, godot, plan["code_revision"], seed, start+seconds-time.monotonic(), log)
-            if clean_revision() != plan["code_revision"]:
-                raise ValueError("source changed during comparison")
-        attempt["source_sha256"] = _hash(folder / ("rehearse.json" if fixture else "play.json"))
-        if time.monotonic() >= start + seconds:
-            raise TimeoutError("comparison time exhausted")
-    except BaseException as error:
-        attempt["failure"] = type(error).__name__
-        raise
-    finally:
-        attempt["elapsed_seconds"] = time.monotonic() - start
-        with (folder / "attempt.json").open("x") as stream:
-            json.dump(attempt, stream, allow_nan=False)
-    return attempt
+    return run_attempt(plan, seed, folder, godot, seconds, fixture=fixture,
+                       suite=_Comparison(plan.get("checkpoint")), check=_check)
 
 
 def _read(plan, folder):
-    attempt = json.loads((folder / "attempt.json").read_bytes())
-    if attempt["plan_sha256"] != digest(plan) or attempt["seed"] not in plan["seeds"]:
-        raise ValueError("receipt differs from plan")
+    attempt = read_attempt(plan, folder)
     if attempt["failure"]:
         return attempt, None
     raw = (folder / ("rehearse.json" if plan["purpose"] == "fixture" else "play.json")).read_bytes()
@@ -146,6 +116,7 @@ def _game(seed, game, side, timings):
     for turn in game["history"]:
         timings["learned"].append(turn["decision_times_ms"][side])
         timings["control"].append(turn["decision_times_ms"][other])
+        timings["matched_control"].append(turn["control"]["elapsed_ms"])
         live = {_orders(p["actions"]) for p in turn["proposals"][side]["plans"]}
         baseline = {_orders(actions) for actions in turn["control"]["candidates"]}
         submitted = _orders(turn[side + "_actions"])
@@ -167,7 +138,7 @@ def _timing(samples):
 def report(plan, folders):
     pending = set(plan["seeds"])
     failures, games = {}, []
-    timings = dict(control=[], learned=[])
+    timings = dict(control=[], learned=[], matched_control=[])
     elapsed = 0
     for folder in folders:
         attempt, pair = _read(plan, folder)

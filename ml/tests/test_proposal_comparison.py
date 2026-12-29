@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 
@@ -57,6 +58,8 @@ class ComparisonTest(unittest.TestCase):
         self.assertEqual(report["learned"]["overall"]["caps"], 2)
         self.assertEqual(report["paired_decisions"], 2)
         self.assertEqual(report["timing"]["control"]["decisions"], 2)
+        self.assertEqual(report["timing"]["matched_control"]["decisions"], 2)
+        self.assertGreater(report["timing"]["matched_control"]["total_ms"], 0)
         self.assertEqual(report["verdict"], "inconclusive")
         path = self.folder / "rehearse.json"
         pair = json.loads(path.read_bytes())
@@ -70,3 +73,21 @@ class ComparisonTest(unittest.TestCase):
         receipt.write_text(json.dumps(forged))
         with self.assertRaisesRegex(ValueError, "recheck"):
             comparison.verify_pair(plan, self.folder, self.godot, 30)
+
+    def test_identical_team_in_reverse_order_does_not_displace_an_alternative(self):
+        from tactical_six import initial_from_cells
+        path = Path(self.checkpoint["path"])
+        model = json.loads(path.read_bytes())
+        model["weights"][10] = 1.0  # advance straight toward the opposing Command
+        path.write_text(json.dumps(model))
+        source = self.root / "opening.json"
+        source.write_text(json.dumps(dict(initial=initial_from_cells([(1, 0), (3, 0), (5, 0)]))))
+        result = self.root / "orders.json"
+        project = Path(__file__).resolve().parents[2] / "hex-strategy-game"
+        subprocess.run([self.godot, "--headless", "--log-file", self.root / "fixture.log",
+                        "--path", project, "res://tests/proposal_arena.tscn", "--", source, result,
+                        path, hashlib.sha256(path.read_bytes()).hexdigest(), "reverse"], check=True, timeout=30)
+        seat = json.loads(result.read_bytes())["terran"]
+        orders = seat["proposal"]["actions"]
+        self.assertIn(list(reversed(orders)), seat["candidates"])
+        self.assertFalse(seat["proposal"]["replaced"])

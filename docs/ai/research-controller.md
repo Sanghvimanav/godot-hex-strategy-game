@@ -229,12 +229,16 @@ call `worker.settle(unique_attempt_id, seconds=rounded_up_worker_seconds,
 games=launched, checkpoint=digest, interrupted=failed)`. Charge at least one
 second. Keep the checkpoint bytes at `checkpoints/<lowercase SHA-256>` under
 the private root. Training requires a checkpoint. Calibration can use
-`checkpoint=None`. For comparison use the actual version played.
+`checkpoint=None`. For comparison freeze the lowercase SHA-256 in the challenger's
+`model_or_checkpoint` and settle with the digest actually played. Missing
+or mismatched weights count as interrupted work.
 
 After a crash, reconcile outstanding usage and settle the interrupted attempt
 before another dispatch. Unsettled reservations remain charged against capacity.
 Resume only the identical plan using a new attempt ID and `resume_from=digest`
-for the last interrupted checkpoint. Verify model compatibility and restore the
+for the last interrupted checkpoint. Training can request zero games on
+resume to finish computation only. Poll and settle with zero launches.
+Verify model compatibility and restore the
 saved worker state before continuing. The adapter checks file integrity only.
 Rebuilding SQLite does not change reservations, cumulative usage or identity.
 

@@ -245,7 +245,8 @@ func play_game(pair: Dictionary, challenger: int, saved: Dictionary) -> Dictiona
 			row[side + "_search_simulations"] = int(row.work[side].simulations)
 			if comparison and row.work[side].completed_stage == 0:
 				return {}
-			if (training or comparison) and not Targets.capture(row, side, SIDES[1-index], choice):
+			if (training or comparison) and not Targets.capture(row, side, SIDES[1-index], choice,
+					{} if saved.is_empty() else saved.history[turn-1]):
 				return {}
 			choices.append(choice)
 		var simulation_start := Time.get_ticks_usec()

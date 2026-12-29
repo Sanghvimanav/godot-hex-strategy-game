@@ -13,7 +13,7 @@ static func _repeat(view: Dictionary, side: String, other: String, settings: Dic
 	return choice
 
 
-static func capture(row: Dictionary, side: String, other: String, choice: Dictionary) -> bool:
+static func capture(row: Dictionary, side: String, other: String, choice: Dictionary, saved: Dictionary = {}) -> bool:
 	var view: Dictionary = choice.observation
 	var work: Dictionary = row.work[side]
 	row.inputs[side] = Inputs.from_view(view)
@@ -39,10 +39,15 @@ static func capture(row: Dictionary, side: String, other: String, choice: Dictio
 		# Offline ablation only. Never publish this second search to the planner.
 		var settings: Dictionary = choice.settings.duplicate(true)
 		settings.erase("proposal_checkpoint")
+		var started := Time.get_ticks_usec()
 		var control := _repeat(view, side, other, settings, work)
-		if not control.valid:
+		var elapsed_ms = (Time.get_ticks_usec() - started) / 1000.0
+		if not saved.is_empty():
+			# Replay verifies choices and work. Preserve the original measured clock.
+			elapsed_ms = saved.get("control", {}).get("elapsed_ms")
+		if not control.valid or typeof(elapsed_ms) not in [TYPE_FLOAT, TYPE_INT] or not is_finite(elapsed_ms) or elapsed_ms <= 0:
 			return false
-		row.control = {"actions": control.actions, "simulations": control.diagnostics.simulations_run,
+		row.control = {"elapsed_ms": elapsed_ms, "actions": control.actions, "simulations": control.diagnostics.simulations_run,
 			"candidates": control.diagnostics.ranked_results.map(func(item): return item.actions)}
 	var plans := []
 	var selected := -1
