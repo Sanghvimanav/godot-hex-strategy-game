@@ -50,11 +50,13 @@ class CorpusTest(unittest.TestCase):
         cls.pairs, cls.target, cls.pools = synthetic_sources(folder, cls.godot, cls.log)
         cls.options = dict(reservation=reserve(cls.pools), splits={10201: "train", 10203: "holdout"})
 
+        cls.corpus = build_corpus(cls.pairs, cls.target, cls.godot, cls.log, **cls.options)
+
     def build(self, pairs, **changes):
         return build_corpus(pairs, self.target, self.godot, self.log, **(self.options | changes))
 
     def test_replay_rebuild_preserves_complete_targets_and_one_copy_per_decision(self):
-        corpus = self.build(self.pairs)
+        corpus = self.corpus
         other = self.build(self.pairs[::-1])
         self.assertEqual(corpus.sha256, other.sha256)
         self.assertEqual(corpus.manifest["distinct"], 4)
@@ -85,7 +87,7 @@ class CorpusTest(unittest.TestCase):
                 self.build(self.pairs, splits=splits)
 
     def test_nested_subsets_are_exact_and_an_arm_cannot_relabel_another(self):
-        corpus = self.build(self.pairs)
+        corpus = self.corpus
         small = corpus.rows(limit=1)
         self.assertEqual(small, corpus.rows(limit=2)[:1])
         small[0]["labels"].clear()
@@ -93,3 +95,8 @@ class CorpusTest(unittest.TestCase):
         for limit in (0, True, 178):
             with self.assertRaises(ValueError):
                 corpus.rows(limit=limit)
+
+    def test_frozen_corpus_rejects_swapped_splits(self):
+        with self.assertRaisesRegex(ValueError, "digest"):
+            self.build(self.pairs, splits={10201: "holdout", 10203: "train"},
+                       expected_sha256=self.corpus.sha256)
