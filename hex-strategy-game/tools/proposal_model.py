@@ -50,14 +50,14 @@ def _choices(inputs):
     return choices
 
 
-def _examples(row):
+def examples_for(row, encode=features):
     proposal = row["labels"]["proposal"]
     if proposal is None:
         return
     selected = proposal["plans"][proposal["selected_rank"]]["actions"]
     for uid, options in _choices(row["inputs"]).items():
         target = next(a for a in selected if a["unit_id"] == uid)
-        yield [features(row["state"], row["inputs"], a, selected) for a in options], options.index(target)
+        yield [encode(row["state"], row["inputs"], a, selected) for a in options], options.index(target)
 
 
 def _read(path, expected):
@@ -131,35 +131,15 @@ def train(pairs, plan_path, godot, log, output_dir, *, epochs=3, checkpoint=None
             remaining()
             if row["labels"]["proposal"] is not None:
                 rows += 1
-                examples.extend(_examples(row))
+                examples.extend(examples_for(row))
     if not examples:
         raise ValueError("no supervised orders")
-
-    import torch
-    # One deterministic full-batch gradient step per pass. No optimizer buffers.
-    x, labels = zip(*examples)
-    lengths = torch.tensor([len(options) for options in x])
-    matrix = torch.nn.utils.rnn.pad_sequence(
-        [torch.tensor(options, dtype=torch.float64) for options in x], batch_first=True)
-    padding = torch.arange(matrix.size(1)) >= lengths[:, None]
-    y = torch.tensor(labels)
-    w = torch.tensor(weights, dtype=torch.float64, requires_grad=True)
-
-    def loss():
-        logits = (matrix @ w).masked_fill(padding, -torch.inf)
-        return torch.nn.functional.cross_entropy(logits, y)
 
     reports = []
     folder = Path(output_dir).resolve()
     folder.mkdir(parents=True, exist_ok=True)
-    for epoch in range(start+1, epochs+1):
-        remaining()
-        loss().backward()
-        with torch.no_grad():
-            w -= .25 * w.grad
-            w.grad = None
-            metric = loss().item()
-        model = dict(identity, epoch=epoch, rows=rows, weights=w.tolist(), loss=metric)
+    for epoch, values, metric in fit_epochs(examples, weights, start, epochs, remaining):
+        model = dict(identity, epoch=epoch, rows=rows, weights=values, loss=metric)
         raw = json.dumps(model, sort_keys=True, allow_nan=False).encode()
         path = folder / f"epoch-{epoch}.json"
         remaining()
@@ -191,3 +171,29 @@ def propose(view, inputs, model, *, scorer=linear_score, trace=None):
             team[uid] = max(options, key=score)
     return dict(actions=list(team.values()), legal_count=len(inputs["legal_actions"]),
                 score=sum(score(a) for a in team.values()))
+
+
+def fit_epochs(examples, weights, start, epochs, remaining):
+    """Shared deterministic update for original training and independent refits."""
+    import torch
+    # One deterministic full-batch gradient step per pass. No optimizer buffers.
+    x, labels = zip(*examples)
+    lengths = torch.tensor([len(options) for options in x])
+    matrix = torch.nn.utils.rnn.pad_sequence(
+        [torch.tensor(options, dtype=torch.float64) for options in x], batch_first=True)
+    padding = torch.arange(matrix.size(1)) >= lengths[:, None]
+    y = torch.tensor(labels)
+    w = torch.tensor(weights, dtype=torch.float64, requires_grad=True)
+
+    def loss():
+        logits = (matrix @ w).masked_fill(padding, -torch.inf)
+        return torch.nn.functional.cross_entropy(logits, y)
+
+    for epoch in range(start+1, epochs+1):
+        remaining()
+        loss().backward()
+        with torch.no_grad():
+            w -= .25 * w.grad
+            w.grad = None
+            metric = loss().item()
+        yield epoch, w.tolist(), metric
