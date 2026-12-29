@@ -1,5 +1,6 @@
 extends RefCounted
 ## C0 projection restricted to occupied hexes. Call valid at checkpoint load.
+const ProposalInputs = preload("res://src/battle/ai/proposal_inputs.gd")
 const Spatial = preload("res://src/battle/ai/spatial_policy.gd")
 const FORMAT := "c0_position_value_v1"
 
@@ -28,16 +29,6 @@ static func valid(model: Dictionary) -> bool:
 		and _layer(model.head, "0.", 48, 8) and _layer(model.head, "2.", 8, 1)
 
 
-static func _condition(unit: Dictionary) -> PackedFloat64Array:
-	# Same capability lookup as ProposalInputs, without generating orders at each leaf.
-	var definition := load(unit.def_path) as UnitDefinition
-	var actions := {}
-	var keys := definition.get_move_action_keys_resolved() + definition.get_ability_action_keys_resolved()
-	for key in keys + definition.passive_action_keys:
-		actions[key] = Actions.get_action_config(key)
-	return Spatial._condition(unit, {"sight_range": definition.sight_range, "actions": actions})
-
-
 static func _affine(weights: Array, x: PackedFloat64Array, bias: float) -> float:
 	for j in x.size():
 		bias += weights[j] * x[j]
@@ -63,7 +54,7 @@ static func predict(model: Dictionary, seen: Dictionary) -> float:
 				x[4] = float(point == home)
 				x[5] = float(point == goal)
 			x[2+seat] = 1.0
-			var stats := _condition(unit)
+			var stats := Spatial._condition(unit, ProposalInputs.capability(unit))
 			for j in stats.size():
 				x[6+j] += stats[j]
 			cells[point] = x

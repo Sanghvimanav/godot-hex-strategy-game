@@ -23,7 +23,7 @@ class _Comparison(TacticalPairs):
     identity = dict(TacticalPairs.identity, map_profile="proposal_comparison_v1")
     fixture_identity = dict(identity, map_profile="proposal_comparison_fixture")
 
-    def __init__(self, checkpoint, control=None, value=None, ablation=None, reply=None):
+    def __init__(self, checkpoint, *, control=None, value=None, ablation=None, reply=None):
         self.extra = {} if control is None else dict(control=control)
         if ablation is not None:
             if ablation not in ("A", "B", "C", "D") or (value is None) != (ablation == "A"):
@@ -50,7 +50,8 @@ class _Comparison(TacticalPairs):
 
     @classmethod
     def from_plan(cls, plan):
-        return cls(plan["checkpoint"], plan.get("control"), plan.get("value"), plan.get("ablation"), plan.get("reply"))
+        return cls(plan["checkpoint"], control=plan.get("control"), value=plan.get("value"),
+                   ablation=plan.get("ablation"), reply=plan.get("reply"))
 
     def _case(self, seed):
         return reserve([], [seed])[0]
@@ -88,14 +89,20 @@ def preflight(godot, seeds, seconds_cap, checkpoint, *, control=None, value=None
               pool=None, pools=None, history=None):
     seeds = list(seeds)
     allocation = _allocation(seeds, pool, pools, history)
-    return dict(_conditions(godot, seeds, seconds_cap, checkpoint, control, value, ablation, reply), **allocation)
+    conditions = _conditions(godot, seeds, seconds_cap, checkpoint, control=control, value=value,
+                             ablation=ablation, reply=reply)
+    return dict(conditions, **allocation)
 
 
-def _conditions(godot, seeds, seconds_cap, checkpoint, control, value, ablation, reply):
+def _conditions(godot, seeds, seconds_cap, checkpoint, *, control, value, ablation, reply):
     checkpoint = _resolve_checkpoint(godot, checkpoint)
-    suite = _Comparison(checkpoint, _resolve_checkpoint(godot, control) if control is not None else None,
-                        _resolve_checkpoint(godot, value, kind="value") if value is not None else None,
-                        ablation, _resolve_checkpoint(godot, reply, kind="reply") if reply is not None else None)
+    suite = _Comparison(
+        checkpoint,
+        control=_resolve_checkpoint(godot, control) if control is not None else None,
+        value=_resolve_checkpoint(godot, value, kind="value") if value is not None else None,
+        ablation=ablation,
+        reply=_resolve_checkpoint(godot, reply, kind="reply") if reply is not None else None,
+    )
     plan = calibration.preflight(godot, seeds, seconds_cap)
     return dict(plan, purpose="proposal_comparison", checkpoint=checkpoint, roster=suite._roster(),
                 suite=suite.identity, timing=("wall seconds including replay" if control is not None else
@@ -130,7 +137,8 @@ def _check(plan, godot):
     # Historical evidence predates allocation binding. Recheck the original
     # runtime conditions for replay without admitting a new dispatch.
     conditions = _conditions(godot, plan["seeds"], plan["seconds_cap"], plan["checkpoint"],
-                             plan.get("control"), plan.get("value"), plan.get("ablation"), plan.get("reply"))
+                             control=plan.get("control"), value=plan.get("value"),
+                             ablation=plan.get("ablation"), reply=plan.get("reply"))
     if "reservation_sha256" in plan:
         conditions.update(pool=plan["pool"], reservation_sha256=plan["reservation_sha256"])
     if digest(conditions) != digest(plan):
@@ -157,7 +165,7 @@ def rehearse(folder, godot, checkpoint, *, budget=None, control=None, value=None
         value = _resolve_checkpoint(godot, value, budget=budget, kind="value")
     if reply is not None:
         reply = _resolve_checkpoint(godot, reply, budget=budget, kind="reply")
-    suite = _Comparison(checkpoint, control, value, ablation, reply)
+    suite = _Comparison(checkpoint, control=control, value=value, ablation=ablation, reply=reply)
     plan = dict(purpose="fixture", checkpoint=checkpoint, code_revision="fixture", seeds=[20001],
                 suite=suite.fixture_identity, roster=suite._roster(), max_turns=1, seconds_cap=45, **suite.extra)
     return plan, _run(plan, 20001, folder, godot, min(45, budget.remaining()), fixture=True)
