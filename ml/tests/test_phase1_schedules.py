@@ -41,3 +41,62 @@ class Schedules(unittest.TestCase):
             _, reference = fit(rows, rows[:2], lambda: None, steps=step, **args)
             for k, v in reference.items():
                 self.assertTrue(torch.equal(saved[step][k], v))
+
+
+def matrix():
+    def point():
+        return dict(train=dict(loss=1.8, correct=99, actors=198),
+                    held=dict(loss=2.01, correct=29, actors=99, accuracy=29/99),
+                    seconds=10, batch_sha256="a"*64)
+
+    return {(n, opt, seed): {str(i): point() for i in (200, 500, 1000, 2000, 5000)}
+            for n in (178, 1000) for opt in ("SGD", "AdamW") for seed in range(225, 230)}
+
+
+class Analysis(unittest.TestCase):
+    def test_matched_deltas_and_selection_require_joint_improvements(self):
+        from phase1_schedules import analyze
+
+        fits = matrix()
+        self.assertIsNone(analyze(fits)["selected"])
+        for seed in range(225, 230):
+            for step in ("500", "1000"):
+                hits = 31 if seed < 229 else 29
+                fits[1000, "AdamW", seed][step]["held"].update(loss=1.9, correct=hits, accuracy=hits/99)
+            # More hits on average, but fewer seeds improve both measures.
+            if seed < 228:
+                fits[178, "SGD", seed]["500"]["held"].update(loss=1., correct=50, accuracy=50/99)
+        result = analyze(fits)
+        self.assertEqual(result["selected"], dict(tier=1000, optimizer="AdamW", update=500))
+        for contrast in ("updates", "optimizer", "tier"):
+            row, = [r for r in result["contrasts"] if r["contrast"] == contrast
+                    and r["tier"] == 1000 and r["optimizer"] == "AdamW" and r["update"] == 500]
+            self.assertAlmostEqual(row["held_loss"]["mean"], -.11)
+            self.assertEqual(row["held_hits"]["values"], [2, 2, 2, 2, 0])
+
+    def test_unmatched_or_partial_runs_block_selection(self):
+        from phase1_schedules import analyze
+
+        for field, value in [("batch_sha256", "f"*64), ("held", dict(actors=98))]:
+            fits = matrix()
+            fits[178, "AdamW", 227]["500"][field] = value
+            with self.assertRaises(ValueError):
+                analyze(fits)
+        del fits[1000, "AdamW", 229]["5000"]
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            analyze(fits)
+
+    def test_games_bootstrap_whole_openings_and_require_complete_evidence(self):
+        from phase1_schedules import games
+
+        split = games([("win", "loss")]*20)
+        self.assertEqual(split["primary"]["interval"], [.5, .5])
+        self.assertEqual(split["terran"]["win"], 20)
+        self.assertFalse(split["recommend"])
+        self.assertEqual(games([("win", "win")]*19)["pending"], 1)
+        self.assertFalse(games([("win", "win")]*19)["recommend"])
+        capped = games([("win", "cap")]*20)
+        self.assertFalse(capped["recommend"])
+        self.assertEqual(capped["primary"]["mean"], .75)
+        self.assertEqual(capped["caps_as_losses"]["mean"], .5)
+        self.assertTrue(games([("win", "draw")]*20)["recommend"])
