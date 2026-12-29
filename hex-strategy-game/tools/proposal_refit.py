@@ -82,3 +82,56 @@ def fit(corpus, output_dir, *, seed, epochs=3, resume=None, limit=None,
                             epoch=epoch, loss=loss, rows=len(rows), updates=epoch-start,
                             elapsed_seconds=time.monotonic()-started, preparation_seconds=encoded-started))
     return reports
+
+
+def _replay(godot, folder, descriptor):
+    from proposal_comparison import rehearse, verify_pair
+
+    plan, attempt = rehearse(folder, godot, descriptor)
+    verify_pair(plan, folder, godot, 45)
+    raw = (folder / "rehearse.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != attempt["source_sha256"]:
+        raise ValueError("changed rehearsal")
+    result = {}
+    for game in json.loads(raw)["games"]:
+        side = game["challenger_group"]
+        turn, = game["history"]
+        result[side] = dict(
+            inputs_sha256=digest([turn["views"][side], turn["inputs"][side]]),
+            score=turn["learned"]["score"], proposal=turn["learned"]["actions"],
+            submitted=turn[side + "_actions"],
+            candidates=[p["actions"] for p in turn["proposals"][side]["plans"]])
+    return result
+
+
+def compare(godot, folder, control, reference):
+    """Private one-turn diagnostic on the exposed fixture only. Pin both file digests."""
+    from proposal_model import _read
+
+    current = _read(control["path"], control["sha256"])
+    original = _read(reference["path"], reference["sha256"])
+    revision = clean_revision()
+    if (original["epoch"] != 3 or current.get("feature_order") != list(FEATURE_ORDER)
+            or current.get("code_revision") != revision or current["parent"] is not None):
+        raise ValueError("expected independent control A and a pinned Epoch 3 reference")
+    left = _replay(godot, Path(folder) / "control-replay", control)
+    right = _replay(godot, Path(folder) / "reference-replay", reference)
+    if clean_revision() != revision:
+        raise ValueError("replay code changed")
+
+    def orders(actions):
+        return digest(sorted(actions, key=lambda action: action["unit_id"]))
+
+    seats = {}
+    for side in ("terran", "zerg"):
+        a, b = left[side], right[side]
+        if a["inputs_sha256"] != b["inputs_sha256"]:
+            raise ValueError("unmatched replay observations or legal orders")
+        seats[side] = dict(control=a, reference=b, score_delta=a["score"]-b["score"],
+                           proposal_changed=orders(a["proposal"]) != orders(b["proposal"]),
+                           orders_changed=orders(a["submitted"]) != orders(b["submitted"]),
+                           candidate_changes=set(map(orders, a["candidates"])) != set(map(orders, b["candidates"])))
+    return dict(seats=seats, replay_revision=revision, control_sha256=control["sha256"],
+                reference_sha256=reference["sha256"], data_effect=None,
+                attribution="Same decoder and planner revision. Historical training code and data "
+                            "are uncontrolled. Isolate repetition with a matched refit before attribution.")
