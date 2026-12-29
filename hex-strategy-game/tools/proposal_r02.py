@@ -36,3 +36,62 @@ def paired_probes(godot, checkpoint):
         pair.update(expected_switch=expected, missed_response=expected and not pair["orders_changed"],
                     unnecessary_switch=not expected and pair["orders_changed"])
     return pairs
+
+
+def r02_plan():
+    import proposal_refit
+    import tactical_policy
+    from proposal_dry_run import planned
+
+    base = list(proposal_refit.FEATURE_ORDER)
+    features = base + [name for module in tactical_policy.GROUPS.values() for name in module.NAMES]
+    return planned("R02", hypothesis="Tactical inputs improve responses to observable changes under fixed replies.",
+                   change="Add all distance, coverage and timing inputs to refitted A.",
+                   representation=dict(family="B", features=features, parameters=len(features),
+                                       tactical_divisor=tactical_policy.DIVISOR,
+                                       design_parent="A", weight_parent=None, optimizer="full_batch_sgd",
+                                       objective="conditional_cross_entropy"),
+                   controls=dict(issue=251, reference="A", reference_features=base, initialization="zeros",
+                                 learning_rate=.25, updates=1, expected_switch=EXPECTED_SWITCH.copy(),
+                                 diagnostic_reply="zerg rest", diagnostic_turns=1))
+
+
+def rehearse_r02(record, godot, folder, corpus):
+    """Fit fresh controls, pin both exports and verify both seats before diagnostics."""
+    import proposal_refit
+    import tactical_policy
+    from proposal_dry_run import validate, validate_corpus
+    from proposal_parity import capture, verify
+
+    frozen = validate(record, r02_plan())["frozen_conditions"]
+    validate_corpus(corpus, frozen)
+    options = dict(seed=frozen["fit_seed"], epochs=frozen["epochs"],
+                   remaining_seconds=frozen["limits"]["fit_seconds"])
+    checkpoints = {arm: fit(corpus, Path(folder) / arm, **options)[-1]
+                   for arm, fit in (("A", proposal_refit.fit), ("B", tactical_policy.fit))}
+    models = {arm: json.loads(Path(c["path"]).read_bytes()) for arm, c in checkpoints.items()}
+    shared = ("datasets", "seed", "epoch", "initialization", "optimizer", "learning_rate",
+              "objective", "decoder_sweeps", "code_revision", "rules_version")
+    if (any(models["A"][k] != models["B"][k] for k in shared)
+            or models["A"]["feature_order"] != frozen["controls"]["reference_features"]
+            or models["B"]["feature_order"] != frozen["representation"]["features"]):
+        raise ValueError("unmatched R02 controls")
+
+    seats = {arm: capture(godot, c) for arm, c in checkpoints.items()}
+    parity = {arm: verify(c, seats[arm]) for arm, c in checkpoints.items()}
+    for side, seat in seats["B"].items():
+        if any(seat[k] != seats["A"][side][k] for k in ("view", "inputs")):
+            raise ValueError("unmatched observations or legal options")
+        if (seat["private_proposal"] != seat["arena"]["proposal"]
+                or seat["private_orders"] != seat["arena"]["submitted"]):
+            raise ValueError("private orders influenced B")
+
+    pairs = {arm: paired_probes(godot, c) for arm, c in checkpoints.items()}
+    for fact in EXPECTED_SWITCH:
+        for phase in ("before", "after"):
+            a, b = (pairs[arm][fact][phase] for arm in ("A", "B"))
+            if any(a[k] != b[k] for k in ("observation", "reply", "alternatives")):
+                raise ValueError("unmatched diagnostic positions or replies")
+    validate(record, r02_plan())
+    return dict(**checkpoints, corpus_sha256=corpus.sha256, datasets=models["A"]["datasets"],
+                parity=parity, pairs=pairs)
