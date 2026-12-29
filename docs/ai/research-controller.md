@@ -172,3 +172,90 @@ GODOT=/Applications/Godot.app/Contents/MacOS/Godot python3 -m unittest discover 
 ```
 
 See [research schedule simulation](research-schedule.md) for the disabled local checks and report demo.
+
+## V2 bounded local work
+
+The Python 3.11 adapter `research_learning.Training` reserves and accounts for
+a single worker. It never launches a process or enables a schedule. The V1
+queue and a running controller grant no V2 permission. Use only after explicit
+owner approval. Keep the same trusted private root outside Git across workers
+and restarts. The operator records the decision locally. The adapter does not
+authenticate the owner.
+
+For a bounded one-off, use one fresh planned Experiment record per phase. Begin
+with the record shape in [the example](research-plan.json). Pin actual code,
+rules, Challenger, control, sources and execution limits. Set local worker count
+to one. Add these fields to `frozen_conditions` before freezing.
+
+- `generation` is a positive integer.
+- `phase` is `calibration`, `training` or `comparison`.
+- `budget` contains positive integer `games` and `compute_seconds` for the
+  entire record including interrupted attempts. For example the calibration
+  allowance of four games and ten minutes uses
+  `{"games":4,"compute_seconds":600}`. Never enlarge a cap on resume.
+- Include one evaluation fixture. Training also requires separate training
+  sources in both `data_sources` and `pipeline.training_source_ids`. Other
+  phases use an empty training source list. Use `familiar_evaluation` for
+  development or `unfamiliar_evaluation` for validation.
+
+The private root's `v2-approval.json` must contain `scope` equal to
+`v2-training`, an offset-aware ISO `expires_at`, `records` holding exactly the
+approved planned records and a `registry` accepted by
+`experiment_records.check_pools`. Its `datasets` array lists additional
+`source_id`, `pool`, `seeds` entries. Use `pool` of `development` and
+`training: true` for training only. Remove the approval to revoke. Stop or
+pause the controller to block all work. Settlement remains available.
+
+With the controller explicitly started, import from `hex-strategy-game/tools`.
+The local probe requires AC power and conservatively admits one worker.
+Reserve **before** launching work. Supply remaining caps for a resume.
+
+```python
+from research_execution import local_conditions
+from research_learning import Training
+from research_resources import Request
+
+worker = Training(root, probe=lambda: local_conditions(root))
+request = Request(record["experiment_id"], unique_attempt_id, seconds_cap, games_cap, 0)
+worker.dispatch(record, request, resume_from=None)
+```
+
+Use the existing supervisor and a monotonic deadline with termination margin.
+Call `worker.poll(unique_attempt_id, games=launched)` before work, during
+execution and at game launch. Stop on any reason. At the final launch
+`attempt_games` means no further launches. Always account for that last game
+and preserve its deadline. Count interrupted launches. In a finally block,
+call `worker.settle(unique_attempt_id, seconds=rounded_up_worker_seconds,
+games=launched, checkpoint=digest, interrupted=failed)`. Charge at least one
+second. Keep the checkpoint bytes at `checkpoints/<lowercase SHA-256>` under
+the private root. Training requires a checkpoint. Calibration can use
+`checkpoint=None`. For comparison use the actual version played.
+
+After a crash, reconcile outstanding usage and settle the interrupted attempt
+before another dispatch. Unsettled reservations remain charged against capacity.
+Resume only the identical plan using a new attempt ID and `resume_from=digest`
+for the last interrupted checkpoint. Verify model compatibility and restore the
+saved worker state before continuing. The adapter checks file integrity only.
+Rebuilding SQLite does not change reservations, cumulative usage or identity.
+
+### Learning dashboard
+
+In Experiments, one row per record combines all attempts. Settled charges are
+separate from the open reservations in Resources. For measured results place
+the corresponding in-progress or completed Experiment record in
+`records/<experiment_id>.json` in the private root. Keep its frozen conditions
+and sources unchanged. Include `raw_metrics.learning` in a measurement with
+`checkpoint` equal to the settled digest. Optional fields are `rows`,
+`sentinel_score`, `matched_control_score` (both fractions), `retention`
+(`active` or `archived`), `validated` (boolean) and `replay_sha256` for a local
+example. The digest identifies the private replay. The viewer does not serve
+raw checkpoint or replay files. Only completed, active, verified validation
+versions marked validated are ranked. This conveys no promotion decision.
+
+Put independent creator results in `raw_metrics.creator` with `checkpoint`,
+`ai_wins` and `total_games`. Include draws and unresolved games in that total.
+Use the latest matching aggregate for each series. Missing or unverifiable
+measurements remain unknown. Never include private orders or identifying data.
+
+Exercise this workflow without live work with
+`python3.11 -m unittest ml.tests.test_research_learning`.
