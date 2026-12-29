@@ -49,17 +49,20 @@ def build_corpus(pairs, plan_path, godot, log, *, reservation, splits, checkpoin
     contexts = {}
     for pair in audit.pairs:
         split = splits[pair["training_export"]["seed"]]
+        histories = {}
         for row in pair["rows"]:
+            source = row["source"]
+            turn = source["turn"]
+            project(row["state"], row["inputs"], turn)
+            history = histories.setdefault((source["game_id"], source["perspective_group"]), [])
             context = digest([row["state"], row["inputs"]])
             if contexts.setdefault(context, split) != split:
                 raise ValueError("repeated position across splits")
             key = decision_id(row)
-            if key is None or key in examples:
-                continue
-            turn = row["source"]["turn"]
-            project(row["state"], row["inputs"], turn)
-            examples[key] = dict(row, row_id=key, turn=turn, history=[])
-            ids[split].append(key)
+            if key is not None and key not in examples:
+                examples[key] = dict(row, row_id=key, turn=turn, history=history.copy())
+                ids[split].append(key)
+            history.append(dict(state=row["state"], inputs=row["inputs"], turn=turn))
     manifest = dict(audit.report, format="tactical_corpus_v1", splits=ids, groups=groups,
                     deduplication="first by seed and replay order per state, inputs and selected team")
     return _Corpus(manifest, examples)
