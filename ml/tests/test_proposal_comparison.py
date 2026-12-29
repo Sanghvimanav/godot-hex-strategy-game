@@ -304,6 +304,13 @@ class ComparisonTest(unittest.TestCase):
         report = comparison.report(plan, [self.folder])
         self.assertEqual(report["paired"]["primary"]["mean"], .5)
         self.assertEqual(report["paired"]["caps_as_losses"]["mean"], 0)
+        pair["games"][-1]["history"][-1]["value"]["sample"]["prediction"] = 0
+        path = self.folder / "rehearse.json"
+        path.write_text(json.dumps(pair))
+        attempt["source_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        (self.folder / "attempt.json").write_text(json.dumps(attempt))
+        with self.assertRaisesRegex(ValueError, "value prediction"):
+            comparison.verify_pair(plan, self.folder, self.godot, 30)
 
     def test_live_value_failure_has_legal_rest_but_no_measured_decision(self):
         from tactical_six import initial_from_cells
@@ -347,3 +354,52 @@ class CommandReportTest(unittest.TestCase):
         self.assertEqual(summary["primary"]["mean"], .25)
         self.assertEqual(summary["caps_as_losses"]["mean"], 0)
         self.assertEqual(summary["critical_reviews"], [dict(seed=1, defender="terran")])
+
+    def test_defense_counts_split_each_entry_by_arm_faction_and_timing(self):
+        from phase2_comparison import paired
+
+        rows = [
+            dict(seed=1, sentinel="terran", winner="", reason="turn_limit", command=dict(events=[
+                dict(defender="terran", rush=True, result="killed"),
+                dict(defender="terran", rush=False, result="held"),
+                dict(defender="zerg", rush=False, result="departed")])),
+            dict(seed=1, sentinel="zerg", winner="", reason="turn_limit", command=dict(events=[
+                dict(defender="zerg", rush=True, result="censored"),
+                dict(defender="terran", rush=True, result="held")]))]
+        summary = paired(rows)
+        self.assertEqual(summary["defense"]["learned"], dict(killed=1, held=1, censored=1, opportunities=2))
+        detail = summary["defense_by_faction"]
+        self.assertEqual(detail["learned"]["terran"]["early"], dict(killed=1, opportunities=1))
+        self.assertEqual(detail["learned"]["terran"]["late"], dict(held=1, opportunities=1))
+        self.assertEqual(detail["learned"]["zerg"]["early"], dict(censored=1, opportunities=0))
+        self.assertEqual(detail["control"]["zerg"]["late"], dict(departed=1, opportunities=1))
+        self.assertEqual(detail["control"]["terran"]["early"], dict(held=1, opportunities=1))
+        self.assertEqual(detail["control"]["terran"]["late"], dict(opportunities=0))
+
+
+class ValueParityTest(unittest.TestCase):
+    def test_depth_sample_and_terminal_turn_require_matching_retained_value(self):
+        from ml.tests.test_phase2_value import pair
+        from phase2_comparison import verify_value_samples
+
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "value.json"
+        path.write_text(json.dumps(dict(format="tactical_position_value_v1", weights=[0.] * 12,
+                                        train_sha256="a"*64)))
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        descriptor = dict(path=str(path), sha256=sha)
+        view = pair(10202, turns=3)[0]["history"][2]["terran"]
+        sample = dict(state=view["state"], inputs=view["inputs"], turn=3, prediction=.5)
+        trace = dict(sha256=sha, evaluations=1, sample=sample)
+        terminal = dict(sha256=sha, evaluations=0, sample={})
+        games = [dict(challenger_group="terran", history=[
+            dict(turn=1, value=trace), dict(turn=2, value=terminal)])]
+        verify_value_samples(descriptor, games)
+        for broken in (dict(trace, sha256="0"*64), dict(trace, sample={}), dict(trace, evaluations=0),
+                       dict(trace, sample=dict(sample, prediction=None))):
+            with self.subTest(fields=broken.keys()), self.assertRaises(ValueError):
+                games[0]["history"][0]["value"] = broken
+                verify_value_samples(descriptor, games)
+        games[0]["history"][0]["value"] = trace
+        path.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "checkpoint"):
+            verify_value_samples(descriptor, games)

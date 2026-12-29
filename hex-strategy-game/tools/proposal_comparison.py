@@ -31,6 +31,10 @@ class _Comparison(TacticalPairs):
             self.extra["value"] = value
         self.checkpoint = checkpoint
 
+    @classmethod
+    def from_plan(cls, plan):
+        return cls(plan["checkpoint"], plan.get("control"), plan.get("value"))
+
     def _case(self, seed):
         return reserve([], [seed])[0]
 
@@ -134,7 +138,7 @@ def rehearse(folder, godot, checkpoint, *, budget=None, control=None, value=None
 
 def _run(plan, seed, folder, godot, seconds, *, fixture):
     return run_attempt(plan, seed, folder, godot, seconds, fixture=fixture,
-                       suite=_Comparison(plan.get("checkpoint"), plan.get("control"), plan.get("value")), check=_check)
+                       suite=_Comparison.from_plan(plan), check=_check)
 
 
 def _read(plan, folder):
@@ -160,9 +164,11 @@ def verify_pair(plan, folder, godot, remaining_seconds):
     fixture = plan["purpose"] == "fixture"
     if not fixture:
         _check(plan, godot)
+    if "value" in plan:
+        phase2_comparison.verify_value_samples(plan["value"], pair["games"])
     with (folder / "audit.log").open("a") as log:
-        _Comparison(plan["checkpoint"], plan.get("control"), plan.get("value")).replay_saved(folder, godot, plan["code_revision"],
-                                                      deadline-time.monotonic(), log, fixture=fixture)
+        _Comparison.from_plan(plan).replay_saved(folder, godot, plan["code_revision"],
+                                                 deadline-time.monotonic(), log, fixture=fixture)
     return attempt
 
 
