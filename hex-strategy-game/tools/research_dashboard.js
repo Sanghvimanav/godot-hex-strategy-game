@@ -118,8 +118,79 @@ function learning(){
     creators();
 }
 
-function experiments(){
-  return learning()+panel('Experiment register',work(rows))+historyTable(done);
+function compareVersions(left,right){
+  const runs=data.learning?.runs??[];
+  if(!runs.length) return '';
+  const a=runs.find(r=>r.id===left)??runs[0];
+  const b=runs.find(r=>r.id===right && r!==a)??runs.find(r=>r!==a);
+  const select=(id,label,current)=>`<label>${label}<select id="${id}">${options(
+    runs.map(r=>[r.id,[r.report?.question_id,r.report?.config.family,r.id].filter(Boolean).join(' · ')]),current.id)}</select></label>`;
+  const pair=b?[a,b]:[a];
+  const reports=pair.map(r=>r.report??{});
+  const configs=reports.map(r=>r.config??{});
+  const controls=['phase','dataset','split','sources_sha256','fixture','seeds_sha256','objective','search','evaluator_sha256',
+    'budget_ms','code_revision','rules_version','hardware','runtime'];
+  const model=['family','design_parent','weight_parent','parameters','features','history','optimizer','schedule'];
+  const different=values=>values.length===2 && JSON.stringify(values[0])!==JSON.stringify(values[1]);
+  const changed=controls.filter(k=>different(configs.map(c=>c[k])) && configs.every(c=>c[k]!=null));
+  const absent=controls.filter(k=>configs.some(c=>c[k]==null));
+  const labels=keys=>keys.map(title).join(', ');
+  const missing='<span>Missing</span>';
+  const display=v=>v==null?missing:Array.isArray(v)?v.join(', ')||'None':v;
+  const row=(name,values)=>[different(values)?`<b class="difference">${name}</b>`:name,...values.map(display)];
+  const grid=lines=>`<div class="versions">${table(['Field',...pair.map(r=>r.id)],lines)}</div>`;
+  const reference=r=>`<a href="#experiments/${r.id}">${r.report?.question_id??'Unknown question'} · ${r.id}</a>`;
+  const details=pair.map(r=>`<div><h3>${reference(r)}</h3>`+
+    (r.report?note(`records/${r.id}.json · v${r.report.schema} · ${title(r.report.record_status)}`)+
+      note(r.report.hypothesis)+note(r.report.change)+note(r.report.interpretation)+
+      note(`<b>Next decision</b> · ${r.report.next_decision}`)+
+      (r.report.history.length?r.report.history.map(h=>note(`<b>${h.date} · ${h.status}</b><br>${h.reason}<br>Next · ${h.next_action}`)).join(''):
+        note('Missing question history.')):note('Missing verified comparison report.'))+'</div>').join('');
+  const measured=['tactics','latency_ms'].flatMap(k=>{
+    const fields=new Set(reports.flatMap(r=>Object.keys(r[k]??{})));
+    return fields.size?[...fields].sort().map(f=>row(title(k)+' · '+title(f),reports.map(r=>r[k]?.[f]))):
+      [row(title(k),reports.map(()=>null))];
+  });
+  const epochs=new Set(reports.flatMap(r=>r.curve?.map(p=>p.epoch)??[]));
+  const losses=[...epochs].sort((x,y)=>x-y).map(epoch=>row('Loss · epoch '+epoch,
+    reports.map(r=>r.curve?.find(p=>p.epoch===epoch)?.loss)));
+  return panel('Compare versions',
+    (b?`<div class="filters">${select('left','Reference',a)}${select('right','Comparison',b)}</div>`:
+      note('Add a second Experiment to compare versions.'))+
+    (left && (left!==a.id || (right && right!==b?.id))?note('Requested pair unavailable. Showing the available selection.'):'')+
+    (changed.length?note('<b class="Loss">Incomparable controls</b> · '+labels(changed)):'')+
+    (absent.length?note('Missing controls · '+labels(absent)):'')+
+    note('Highlighted fields differ. Check controls and evidence quality before attributing a change.')+
+    grid([row('Checkpoint SHA-256',pair.map(r=>r.checkpoint)),
+      row('Integrity',pair.map(r=>r.verified?'Verified':'Unverified')),
+      ...[...model,...controls].map(k=>row(title(k),configs.map(c=>c[k]))),
+      row('Training rows',pair.map(r=>r.rows)),row('Distinct rows',reports.map(r=>r.distinct_rows))]))+
+    panel('Bot evidence and cost',grid([
+      row('Evidence quality',reports.map(r=>r.quality && title(r.quality))),
+      row('Sentinel score',pair.map(r=>r.score==null?null:pct(r.score))),
+      row('Score interval',reports.map(r=>r.interval?.map(pct).join(' – '))),
+      ...measured,...(losses.length?losses:[row('Learning curve',reports.map(()=>null))]),
+      row('Games / limit',pair.map(r=>r.games+' / '+r.limits.games)),
+      row('Worker seconds / limit',pair.map(r=>r.seconds+' / '+r.limits.compute_seconds)),
+      row('Incremental USD',pair.map(r=>r.incremental_usd)),
+      row('Attempts',pair.map(r=>r.attempts)),
+      row('Resumed from',pair.map(r=>r.resumed_from.join(', ')||'No resume')),
+      row('Private replay SHA-256',pair.map(r=>r.replay_sha256))]))+
+    panel('Question history and decisions',`<div class="split">${details}</div>`+
+      note('Browse records · '+runs.map(reference).join(' · ')));
+}
+
+main.addEventListener('change',event=>{
+  if(['left','right'].includes(event.target.id)){
+    const a=$('#left').value, b=$('#right').value;
+    if(a===b) (event.target.id==='left'?$('#right'):$('#left')).value=
+      data.learning.runs.find(r=>r.id!==a).id;
+    location.hash='experiments/'+$('#left').value+'/'+$('#right').value;
+  }
+});
+
+function experiments(left,right){
+  return compareVersions(left,right)+learning()+panel('Experiment register',work(rows))+historyTable(done);
 }
 
 function variant(board,id){
