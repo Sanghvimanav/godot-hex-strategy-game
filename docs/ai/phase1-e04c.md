@@ -1,5 +1,67 @@
 # E04-C · Does longer training improve held-out performance and play?
 
+**On 1,000 decisions, SGD at 1,000 updates improved both held-out measures for all five initializations.** Against the same fits at 200 updates, mean loss fell from 2.268 to 1.365 nats and mean top-1 hits rose from 30.2 to 61.8 of 99. Each seed gained 29–34 hits and reduced loss by 0.790–1.004 nats. This schedule won the [frozen selection](#selection-before-fresh-games). We froze all five checkpoint pairs for fresh games. **Playing strength remains pending.**
+
+**AdamW reached competence sooner.** With 1,000 decisions, every AdamW fit met both thresholds at the first observation, 200 updates. Mean loss at 500 updates came within 0.005 nats of SGD at 1,000, with 5.4 fewer hits on average. The selection rule rewards consistent improvement over each optimizer’s own control. AdamW already had a substantially stronger control.
+
+## Learning curves
+
+Each entry shows mean **held loss in nats · hits out of 99** across five initializations. Scores condition on the teacher’s teammate orders. The same 44 held decisions from two openings appear in every comparison. Repeating the fit measures sensitivity to initialization with fixed batches. It cannot establish how well these gains transfer to other openings.
+
+| Updates | 178 · SGD | 178 · AdamW | 1,000 · SGD | 1,000 · AdamW |
+| ---: | ---: | ---: | ---: | ---: |
+| 200 | 2.218 · 25.6 | 2.652 · 47.2 | 2.268 · 30.2 | 1.548 · 47.4 |
+| 500 | 2.022 · 38.4 | 5.267 · 47.4 | 1.577 · 47.6 | 1.369 · 56.4 |
+| 1,000 | 3.229 · 52.8 | 6.328 · 50.2 | **1.365 · 61.8** | 1.518 · 56.2 |
+| 2,000 | 5.057 · 54.8 | 7.022 · 49.4 | 1.617 · 52.8 | 2.276 · 56.0 |
+| 5,000 | 6.403 · 54.4 | 7.327 · 50.8 | 2.463 · 55.8 | 3.160 · 55.6 |
+
+**Overfitting appeared earlier on 178 decisions.** From 500 to 1,000 updates, SGD training loss fell from 0.996 to 0.065 but held loss rose from 2.022 to 3.229. Hits still increased. Top-1 counts give no indication of how little probability a model assigns to a missed label. On 1,000 decisions the same divergence appeared later. From 1,000 to 5,000 updates, SGD training loss fell from 1.009 to 0.272 while held loss rose by 1.099 nats. AdamW’s best held loss came at 500 updates on the larger tier and at 200 on the smaller tier for every seed.
+
+### Paired comparisons
+
+The table shows all four schedules that qualified, plus two contrasts at 1,000 updates. Differences are first condition minus second. The spread is the sample standard deviation of five paired differences. Joint gains count seeds meeting both minimum improvements over 200 updates.
+
+| Comparison on 1,000 decisions unless specified | Held loss change ± SD | Hit change ± SD | Joint gains |
+| --- | ---: | ---: | ---: |
+| SGD 500 − 200 | −0.691 ± 0.230 | +17.4 ± 10.7 | 4/5 |
+| SGD 1,000 − 200 | −0.904 ± 0.096 | +31.6 ± 2.3 | 5/5 |
+| SGD 2,000 − 200 | −0.651 ± 0.119 | +22.6 ± 4.1 | 5/5 |
+| AdamW 500 − 200 | −0.180 ± 0.085 | +9.0 ± 3.9 | 5/5 |
+| AdamW − SGD at 1,000 updates | +0.154 ± 0.134 | −5.6 ± 5.8 | — |
+| 1,000 − 178 decisions, SGD at 1,000 updates | −1.864 ± 0.355 | +9.0 ± 3.8 | — |
+
+At 200 SGD updates the larger tier had 4.6 more hits but 0.050 nats higher loss. Extending [E04-B](phase1-e04b.md) to 1,000 updates gave the larger tier an advantage on both metrics. Within that tier, both factions contributed to the improvement over 200 updates. Terran rose from 5.4 to 25.8 hits out of 45 as loss fell from 2.586 to 1.533. Zerg rose from 24.8 to 36.0 out of 54 as loss fell from 2.003 to 1.224.
+
+### First competence and cost
+
+First competence requires loss ≤2.0 and at least 30 hits of 99 together. Times cover elapsed fit seconds through the first qualifying observation, including scoring and saving weights. Thresholds could have been crossed between observations. The loss and hits columns use the best **five-seed mean** at any one checkpoint. Individual optima and misses are in [fits.csv](phase1-e04c/fits.csv).
+
+| Decisions · optimizer | First qualifying update | Seconds to first competence | Misses | Lowest loss @ update | Most hits @ update | Charged worker seconds |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 178 · SGD | 500 × 2 | 28.6–28.7 | 3/5 | 2.022 @ 500 | 54.8 @ 2,000 | 1,431 |
+| 178 · AdamW | None | — | 5/5 | 2.652 @ 200 | 50.8 @ 5,000 | 1,426 |
+| 1,000 · SGD | 500 × 4, 1,000 × 1 | 33.0–62.7 | 0/5 | 1.365 @ 1,000 | 61.8 @ 1,000 | 1,474 |
+| 1,000 · AdamW | 200 × 5 | 14.2–15.5 | 0/5 | 1.369 @ 500 | 56.4 @ 500 | 1,479 |
+
+All 20 fits completed through 5,000 updates for **5,810 charged worker seconds** including overhead, zero simulated games and USD 0 incremental spend. On 1,000 decisions, SGD averaged 14.5 elapsed seconds to update 200 and 64.2 to update 1,000. These are cumulative times within each fit. Each fit drew 3,200, 8,000, 16,000, 32,000 and 80,000 decisions cumulatively. Coverage at update 200 was 178/178 and 954/1,000. Both tiers reached full coverage by update 500.
+
+## Training verification and tables
+
+We checked the [E04-B](phase1-e04b.md) corpus, exact ordered prefix, held split and allocation against the original records. The tiers retain fixed-work Sentinel 4×4 labels and the held set retains its historical timed labels. There was no training overlap with held seeds, held observation/input pairs or held, reserved and practice opening families. For both tiers, seed 225 reproduced the earlier SGD metrics and coverage exactly at 200 updates.
+
+The [fit harness](../../hex-strategy-game/tools/phase1_fit.py) ran at `dafe1a6`. The operator checked batch order and coverage against an independent replay, reloaded all 100 saved checkpoints, checked finite weights, reconciled faction counts and weighted losses, and matched both worker ledgers to the receipts. Private training records use the prefix `exp-phase1-e04c-`.
+
+- [checkpoints.csv](phase1-e04c/checkpoints.csv) gives all 100 observations. Loss weights actors equally. Training has 399 actors (173 Terran, 226 Zerg) or 2,234 (976 Terran, 1,258 Zerg). Each split includes hits and actor counts overall and by faction.
+- [fits.csv](phase1-e04c/fits.csv) gives charged seconds, first competence and best observations per fit.
+- [contrasts.csv](phase1-e04c/contrasts.csv) gives all 16 comparisons with 200 updates, 10 optimizer and 10 dataset contrasts. Each reports five differences, mean and sample standard deviation. Training accuracy differences are fractions.
+
+Regenerate the tables from the verified private aggregate into a new directory with the [analysis tool](../../hex-strategy-game/tools/phase1_schedules.py).
+
+```sh
+python3 hex-strategy-game/tools/phase1_schedules.py "$aggregate" "$new_directory"
+```
+
 ## Frozen development protocol
 
 For [#271](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/271), compare 20 continuous C0 fits. Reuse the ordered, nested [E04-B](phase1-e04b.md) sets of 178 and 1,000 decisions and the same 44 held decisions (99 actors). Verify hashes and exclusions before training, including held seeds, observation/input overlap and reserved and practice opening families. Preserve the teacher, representation and fixed coordinates. No additional examples or augmentation.

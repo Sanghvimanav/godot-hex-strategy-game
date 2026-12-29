@@ -40,7 +40,7 @@ The [updated roadmap](../../AI_ROADMAP.md#v22a-priority--demonstrate-self-improv
 
 ### Phase 1 findings
 
-[C0 passed the memorization check](phase1-e01.md). Keep [SGD as the fixed-coordinate loss baseline](phase1-e02.md) and compare longer training at [1,000 decisions with a 178-decision control](phase1-e04b.md) before [generating more data](phase1-e04a.md). [Rotations](phase1-e03.md) helped across frames but reduced original-frame accuracy. The [audited practice data](phase1-human-import.md) improved [teacher imitation in the mixed fit](phase1-human-fit.md). Both results need more than two development openings for confirmation. [Protecting an interception](phase1-e05.md) fixed the scripted case without changing either repeated game. Playing strength and promotion remain separate decisions.
+[C0 passed the memorization check](phase1-e01.md). [E04-C](phase1-e04c.md) extended the [optimizer](phase1-e02.md) and [dataset](phase1-e04b.md) comparisons. On 1,000 decisions, SGD at 1,000 updates improved held loss and hits over 200 updates for all five initializations. AdamW reached both thresholds sooner. Use the [existing data](phase1-e04a.md) for this comparison. [Rotations](phase1-e03.md) helped across frames but reduced original-frame accuracy. The [audited practice data](phase1-human-import.md) improved [teacher imitation in the mixed fit](phase1-human-fit.md). Both results need more than two development openings for confirmation. [Protecting an interception](phase1-e05.md) fixed the scripted case without changing either repeated game. Playing strength and promotion remain separate decisions.
 
 ## V2.1 review before V2.2
 
