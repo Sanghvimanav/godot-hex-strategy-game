@@ -125,3 +125,41 @@ class TrainingTest(unittest.TestCase):
             descriptor = dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
             with self.assertRaisesRegex(ValueError, "checkpoint"):
                 rehearse(self.folder / "invalid", os.environ["GODOT"], descriptor)
+
+    def test_distant_interception_and_separated_teammate_use_only_observed_entities(self):
+        hybrid = fit(self.corpus, self.folder / "hybrid", epochs=1, seed=41, attention=True)
+        guard = dict(unit_id=1, cell=[-4, 0], health=2)
+        scout = dict(unit_id=2, cell=[4, 0], health=1)
+        runner = dict(unit_id=3, cell=[3, 0], health=2)
+        own = dict(name="terran", units=[guard, scout])
+        enemy = dict(name="zerg", units=[runner])
+        state = dict(observer_group="terran", groups=[own, enemy], hex_radius=6, last_seen={},
+                     command_hexes=dict(terran=[0, 0], zerg=[6, 0]))
+        move = dict(key="move", type="fast move", max_range=1)
+        caps = {str(i): dict(sight_range=1, actions=dict(move=move)) for i in (1, 2, 3)}
+        # Guard advances to intercept the runner heading for home. The scout
+        # can see the runner, beyond both convolution layers from the guard.
+        orders = [dict(unit_id=i, action_key="move", path=[[q, 0]], end_point=[q, 0])
+                  for i, q in ((1, -3), (1, -5), (2, 3), (2, 5))]
+        inputs = dict(capabilities=caps, legal_actions=orders)
+
+        def predict(checkpoint=hybrid):
+            return reference(checkpoint, state, inputs, 2)
+
+        cnn, team = predict(self.first), predict()
+        self.assertEqual({a["unit_id"] for a in team["actions"]}, {1, 2})
+        self.assertNotEqual(team["trace"][0], team["trace"][4])
+        caps["3"]["actions"] = {"move": dict(move, max_range=3)}
+        self.assertEqual(cnn["trace"][0], predict(self.first)["trace"][0])
+        self.assertNotEqual(team["trace"][0]["score"], predict()["trace"][0]["score"])
+        caps["3"]["actions"]["move"]["max_range"] = 1
+        state["command_hexes"]["terran"] = [0, 1]
+        self.assertNotEqual(team["trace"][0]["score"], predict()["trace"][0]["score"])
+
+        own["units"].pop()
+        enemy["units"].clear()
+        del caps["2"], caps["3"], orders[2:]
+        alone = predict()
+        self.assertEqual(len(alone["actions"]), 1)
+        state["last_seen"]["3"] = dict(unit=runner, turn=1)
+        self.assertEqual(alone, predict())
