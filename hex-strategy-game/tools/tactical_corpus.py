@@ -50,6 +50,7 @@ def build_corpus(pairs, plan_path, godot, log, *, reservation, splits, checkpoin
 
     audit = audit_generation(pairs, plan_path, godot, log, checkpoint=checkpoint,
                              remaining_seconds=remaining_seconds)
+    multiplicities = {}
     examples = {}
     ids = {"train": [], "holdout": []}
     contexts = {}
@@ -65,11 +66,14 @@ def build_corpus(pairs, plan_path, godot, log, *, reservation, splits, checkpoin
             if contexts.setdefault(context, split) != split:
                 raise ValueError("repeated position across splits")
             key = decision_id(row)
+            if key is not None:
+                multiplicities[key] = multiplicities.get(key, 0) + 1
             if key is not None and key not in examples:
                 examples[key] = dict(row, row_id=key, turn=turn, history=history.copy())
                 ids[split].append(key)
             history.append(dict(state=row["state"], inputs=row["inputs"], turn=turn))
     manifest = dict(audit.report, format="tactical_corpus_v1", splits=ids, groups=groups,
+                    multiplicities=multiplicities,
                     deduplication="first by seed and replay order per state, inputs and selected team")
     corpus = _Corpus(manifest, examples)
     if expected_sha256 is not None and corpus.sha256 != expected_sha256:
