@@ -1,5 +1,7 @@
 # Human competition assessment
 
+> **Phase 1 update.** The [owner-designated demonstrations](v2-learning.md#phase-1-experiments) supersede the historical training exclusion below for this generation. The old benchmark remains reproducible. Its results cannot assess models trained on these openings.
+
 The historical [Balanced benchmark](human-playtest-benchmark.md) uses seven familiar games at revision `4550cd3`. Excluding the five-turn tutorial leaves six human wins on three openings, one from each side per opening. This small sample identifies tactical failures. It cannot estimate strength against a population. Keep all seven recordings private and restricted to development diagnostics. Exclude them from training and independent confirmation.
 
 ## Replaying the 35 positions on this checkout

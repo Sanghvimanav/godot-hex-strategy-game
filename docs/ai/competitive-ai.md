@@ -1,5 +1,7 @@
 # A stronger opponent for simultaneous hex orders
 
+> **Phase 1 update.** The [owner-designated demonstrations](v2-learning.md#phase-1-experiments) supersede the historical training exclusion below for this generation. The old benchmark remains reproducible. Its results cannot assess models trained on these openings.
+
 See the [local assessment and replay results](human-competition-assessment.md) for the initial test of response coverage.
 
 **First measure which human counters the search overlooks.** Replay positions with the Handwritten evaluator, add the human's actual order set to the modeled replies offline, and count how often it overturns a favorable assessment. In parallel, check whether the AI had a good plan available. These tests distinguish missing replies, missing plans and bad ranking before spending more on training. The [roadmap](../../AI_ROADMAP.md#current-evidence) reports that wider search roughly tripled simulation cost without an aggregate strength gain in one 64-game comparison. It also reports better held-out winner prediction for a neural model alongside tactical ranking failures.

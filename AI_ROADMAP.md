@@ -10,6 +10,18 @@ In the [first public tactical comparison](docs/ai/tactical-six-results.md), Sent
 
 **V2 Learning** aims to beat the creator consistently even after repeated encounters. Keep three to five units per side from the six V1 types, with existing combat, visibility and Command rules. Vary maps, formations and army compositions. Exclude resources, buildings and production. Measure strength on unfamiliar games and recovery time after isolated balance changes. See [why learning comes first](docs/adr/0025-learn-before-expanding-tactical-play.md) and the [delivery plan](docs/ai/implementation-plan.md#v2-learning).
 
+### V2.2A priority · Demonstrate self-improvement
+
+Success means successive generations trained on their own games improve against fixed opponents on unfamiliar starts without new handwritten tactics between generations. The first comparison used 178 distinct teacher decisions and three gradient updates. It tested a single proposal slot. It did not establish a ceiling for spatial learning.
+
+1. **Establish learning.** Run [E01–E05](docs/ai/v2-learning.md#phase-1-experiments) before broad feature sweeps. Measure fitting, generalization, throughput and whether proposals survive search.
+2. **Learn from outcomes.** Bring value prediction forward alongside policy learning. Mix search targets and final results. Compare policy alone with policy plus value under the same search budget. Evaluate opponent prediction separately using only information available before simultaneous commitment.
+3. **Close the loop.** Play with search, log improved policy targets and outcomes, train, freeze and retest against fixed references. Track learning per worker hour and test cheaper generation settings against strong teachers.
+4. **Build the league.** Include prior checkpoints, faction specialists, diverse strategies and exploiters. Measure counters and forgetting. Reserve independent opponents for assessment.
+5. **Target persistent failures.** Revisit timing, interception, history, attention and other architecture changes when trained agents show recurring weaknesses.
+
+This sequence takes priority over the historical feature backlog. Start with a planning split of 35% experience generation, 30% training and self-play improvement, 20% independent evaluation, 10% feature comparisons and 5% failure analysis. Count each worker second once. Keep [operating limits](docs/experiments/agent-operations.md), independent strength checks and owner promotion review unchanged. Phase 1 is a one-off local investigation. Later phases and scheduling require separate activation.
+
 ### Local opponent
 
 The [creator chose Sentinel](docs/ai/t22.md) for its coordination, challenge and enjoyment. Single player → Default opens with Offline AI enabled at Sentinel Expert (5 seconds). Arena Playtest preselects Handwritten → Vanguard Sentinel. [Balanced remains selectable](docs/ai/sentinel-demo.md). The owner made a one-time exception to the [promotion gate](#promotion-gates) for these playable defaults. The owner separately approved merging into main and releasing [V1 Tactical v1.0.0](https://github.com/Sanghvimanav/godot-hex-strategy-game/releases/tag/v1.0.0). Benchmark settings and qualification findings remain unchanged.
@@ -46,7 +58,7 @@ Start with simulation-based search and learned guidance. Keep game rules authori
 
 Gameplay runs entirely locally without a key or internet connection. Cloud training is allowed. Begin planning when the player starts and return the best available plan if the player finishes early. Target thinking budgets are 100 ms for Easy, 500 ms for Normal, 2 seconds for Hard and up to 5 seconds for Expert. Offline budgets are experiment-specific.
 
-Keep human demonstrations, diagnostic games and untouched evaluation games separate. The seven previously inspected Arena games remain evaluation-only for regression checks and cannot provide fresh confirmation. See [the replay study](docs/ai/human-competition-assessment.md).
+Keep human demonstrations, diagnostic games and untouched evaluation games separate. For Phase 1 the owner designated existing non-tutorial Arena playtests as private demonstrations. Retire their opening families from evaluation for all descendants. Preserve the historical benchmark as provenance only. See [the replay study](docs/ai/human-competition-assessment.md).
 
 The roadmap should improve two things together:
 
@@ -438,7 +450,7 @@ A Challenger must earn at least **55% match score against the current champion**
 
 Predeclare each hypothesis's compute limit and confirmation sample size or valid sequential procedure. Stop at the limit and record inconclusive results when evidence is insufficient. Do not repeatedly retest the same claim until it passes. The interval method is proposed in the implementation plan.
 
-Keep four pools separate under the [evaluation policy](docs/adr/0022-sealed-promotion-evaluation.md). Use development cases for debugging, validation for selection, sealed openings for promotion and independent human games for human-strength claims. Never train on the seven inspected human games.
+Keep four pools separate under the [evaluation policy](docs/adr/0022-sealed-promotion-evaluation.md). Use development cases for debugging, validation for selection, sealed openings for promotion and independent human games for human-strength claims. Apply the [Phase 1 demonstration rules](docs/ai/v2-learning.md#phase-1-experiments) to reclassified recordings. Never train on creator tests or independent evaluation games.
 
 [Micro Arena is diagnostic](docs/adr/0020-full-game-promotion-evidence.md). Preserve historical verdicts under their original criteria. A pass from the earlier automated gate alone cannot qualify a new Challenger. Component checks below complement full-game evidence.
 

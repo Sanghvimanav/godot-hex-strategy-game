@@ -240,14 +240,14 @@ class ExperimentRecordCliTests(unittest.TestCase):
         path.write_text(json.dumps(payload), encoding="utf-8")
         return path
 
-    def check_pool(self, purpose, registry, source="fixture", training=None):
+    def check_pool(self, purpose, registry, source="fixture", training=None, role_train="self_play_training"):
         record = arena_planned_record()
         record["frozen_conditions"]["fixture_or_seed_source"] = source
         role = "familiar_evaluation" if purpose == "diagnosis" else "unfamiliar_evaluation"
         record["data_sources"] = [{"source_id": source, "role": role}]
         if training:
             record["pipeline"]["training_source_ids"] = [training]
-            record["data_sources"].append({"source_id": training, "role": "self_play_training"})
+            record["data_sources"].append({"source_id": training, "role": role_train})
         with tempfile.TemporaryDirectory() as tmp:
             plan = self.write_input(Path(tmp), "plan.json", record)
             datasets = self.write_input(Path(tmp), "datasets.json", registry)
@@ -296,6 +296,18 @@ class ExperimentRecordCliTests(unittest.TestCase):
         self.assertEqual(self.check_pool("confirmation", registry, "replacement").returncode, 1)
         registry["datasets"][1]["seeds"] = [556]
         self.assertEqual(self.check_pool("confirmation", registry, "replacement").returncode, 0)
+
+    def test_phase1_demonstration_families_cannot_be_evaluation_fixtures(self):
+        source = "phase1-arena-demonstrations"
+        registry = {"datasets": [{"source_id": "fixture", "pool": "validation", "seeds": [555]}]}
+        options = dict(training=source, role_train="targeted_human_example")
+        self.assertEqual(self.check_pool("selection", registry, **options).returncode, 0)
+        self.assertEqual(self.check_pool("selection", registry, training=source).returncode, 1)
+        for seed in (1701, 9620, 17539, 33377):
+            registry["datasets"][0]["seeds"] = [seed]
+            self.assertEqual(self.check_pool("selection", registry, **options).returncode, 1)
+        for fixture in ("balanced-seven", "arena-v4-other-public-openings"):
+            self.assertEqual(self.check_pool("diagnosis", {"datasets": []}, fixture, **options).returncode, 1)
 
     def test_pool_reserves_inspected_human_games_for_diagnosis(self):
         empty = {"datasets": []}

@@ -2,11 +2,13 @@
 import hashlib
 import json
 from pathlib import Path
+from typing import NamedTuple
 
 import torch
 from torch import nn
 
 from full_game_dev import digest
+from handwritten_arena import clean_revision
 from proposal_model import propose
 from proposal_budget import Deadline
 from spatial_encoding import encode
@@ -115,20 +117,39 @@ def _model(seed, attention):
         return _Policy(attention).to(dtype=DTYPE)
 
 
+class ActorTarget(NamedTuple):
+    options: list[int]
+    others: list[int]
+    label: int
+
+
+def team(row):
+    proposal = row["labels"]["proposal"]
+    return proposal["plans"][proposal["selected_rank"]]["actions"]
+
+
+def actor_targets(row):
+    selected = team(row)
+    legal = row["inputs"]["legal_actions"]
+    targets = {a["unit_id"]: legal.index(a) for a in selected}
+    if len(targets) != len(selected) or set(targets) != {a["unit_id"] for a in legal}:
+        raise ValueError("incomplete or illegal training target")
+    tasks = []
+    for uid, target in targets.items():
+        options = [i for i, a in enumerate(legal) if a["unit_id"] == uid]
+        others = [i for actor, i in targets.items() if actor != uid]
+        tasks.append(ActorTarget(options, others, options.index(target)))
+    return tasks
+
+
 def _loss(net, row):
     board = encode(row["state"], row["inputs"], row["turn"])
     embeddings = net.embed(board)
-    proposal = row["labels"]["proposal"]
-    selected = proposal["plans"][proposal["selected_rank"]]["actions"]
-    legal = row["inputs"]["legal_actions"]
-    targets = {a["unit_id"]: legal.index(a) for a in selected}
     losses = []
-    for uid, target in targets.items():
-        choices = [i for i, a in enumerate(legal) if a["unit_id"] == uid]
-        others = [i for actor, i in targets.items() if actor != uid]
-        _, scores = net.scores(embeddings, choices, others)
-        losses.append(-scores.log_softmax(0)[choices.index(target)])
-    return torch.stack(losses).mean()
+    for task in actor_targets(row):
+        _, scores = net.scores(embeddings, task.options, task.others)
+        losses.append(-scores.log_softmax(0)[task.label])
+    return torch.stack(losses).sum()
 
 
 def _load(descriptor):
@@ -158,6 +179,17 @@ def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None, attention=
     if not rows or type(epochs) is not int or epochs < 1:
         raise ValueError("require training decisions and positive epochs")
     budget.remaining()
+    # Keep no-order turns in the manifest, but count actor targets just
+    # like the linear controls. An empty team contributes no gradient.
+    supervised = []
+    actors = 0
+    for row in rows:
+        tasks = actor_targets(row)
+        if tasks:
+            supervised.append(row)
+            actors += len(tasks)
+    if not actors:
+        raise ValueError("no supervised actor decisions")
     net = _model(seed, attention)
     sources = corpus.manifest["sources"]
     first = sources[0]
@@ -166,7 +198,8 @@ def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None, attention=
                     seed=seed, optimizer="full_batch_sgd", learning_rate=0.1,
                     parameters=sum(p.numel() for p in net.parameters()), torch_version=str(torch.__version__),
                     plan_sha256=first["plan_sha256"], source_id=first["source_id"],
-                    rules_version=first["rules_version"], code_revision=first["code_revision"],
+                    rules_version=first["rules_version"], code_revision=clean_revision(),
+                    actor_targets=actors, source_revision=first["code_revision"],
                     datasets={first["source_id"]: dict(sources_sha256=digest(sources))},
                     objective="selected_team_conditional_cross_entropy", dtype="float64",
                     hex_width=WIDTH, hex_layers=len(net.convs), attention=attention,
@@ -185,9 +218,9 @@ def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None, attention=
         budget.remaining()
         net.zero_grad()
         loss = 0.
-        for row in rows:
+        for row in supervised:
             budget.remaining()
-            term = _loss(net, row) / len(rows)
+            term = _loss(net, row) / actors
             budget.remaining()
             term.backward()
             loss += term.item()
