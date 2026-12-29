@@ -1,23 +1,27 @@
 """Synthetic matched proposal-slot ablation. Never schedule measured games."""
 import hashlib
 import json
+import time
 from pathlib import Path
 
 from full_game_dev import digest
 from proposal_comparison import rehearse, verify_pair
-from proposal_dry_run import planned, validate, validate_corpus
+from proposal_dry_run import planned, validate
 from proposal_parity import check
-from proposal_r03 import arm_settings
+from proposal_r02 import paired_probes
+from proposal_r03 import arm_settings, fit_arms
 
 
 def r04_plan():
+    arms = arm_settings()
     return planned(
         "R04", hypothesis="Enabling the proposal slot can change submitted orders and improve tactical outcomes.",
         change="Toggle only the fitted model's proposal slot on the same Sentinel observation.",
         representation=dict(family="A/B/C0", weight_parent=None, objective="imitation"),
-        controls=dict(issue=253, models=list(arm_settings()), arms=arm_settings(), slots=["enabled", "disabled"],
+        controls=dict(issue=253, models=list(arms), arms=arms, slots=["enabled", "disabled"],
                       replay="matched observation and recorded search stage and deadline poll",
-                      diagnostics=dict(pairs=5, side="terran", reply="rest", turns=1)))
+                      limit_scope="per fit and per model rehearsal",
+                      diagnostics=dict(pairs=5, side="terran", reply="rest", turns=1, unfinished="unresolved")))
 
 
 def _orders(actions):
@@ -67,18 +71,54 @@ def _replay(godot, folder, checkpoint, frozen):
                 replay=dict(path=str(path), sha256=attempt["source_sha256"]), full_game_score=None)
 
 
+def _diagnostics(enabled, disabled):
+    effects = dict(beneficial=0, harmful=0, neutral=0, unresolved=0)
+    pairs = {}
+    unchanged = 0
+    for fact, probe in enabled.items():
+        pair = pairs[fact] = {}
+        for phase in ("before", "after"):
+            on, off = probe[phase], disabled[fact][phase]
+            if any(on[key] != off[key] for key in ("observation", "reply", "alternatives")):
+                raise ValueError("unmatched diagnostic observation, reply or alternatives")
+            a, = on["selected"]
+            b, = off["selected"]
+            if _orders(on["orders"]) == _orders(off["orders"]):
+                if a != b:
+                    raise ValueError("unchanged orders have different outcomes")
+                effect = "unchanged"
+                unchanged += 1
+            else:
+                if not a["termination_reason"] or not b["termination_reason"]:
+                    effect = "unresolved"
+                else:
+                    score = {"terran": 1, "": 0, "zerg": -1}
+                    delta = score[a["winner"]] - score[b["winner"]]
+                    effect = "beneficial" if delta > 0 else "harmful" if delta < 0 else "neutral"
+                effects[effect] += 1
+            pair[phase] = dict(enabled=on["orders"], disabled=off["orders"], outcomes=[a, b],
+                               effect=effect, score=on["proposal"]["score"], reply=on["reply"])
+        if probe["score_changed"] and all(pair[k]["effect"] == "unchanged" for k in ("before", "after")):
+            pair["score_only"] = ("changed proposal, same submissions as control" if probe["prediction_changed"]
+                                  else "same proposal and submissions as control")
+    changed = sum(effects.values())
+    return dict(decisions=changed + unchanged, changed=changed, unchanged=unchanged, effects=effects, pairs=pairs)
+
+
 def rehearse_r04(record, godot, folder, corpus):
     frozen = validate(record, r04_plan())["frozen_conditions"]
-    from proposal_r03 import fit_arms
-
-    validate_corpus(corpus, frozen)
     checkpoints = fit_arms(frozen, folder, corpus)
+    disabled = paired_probes(godot, None)
     models = {}
     for name in frozen["controls"]["models"]:
+        start = time.monotonic()
         model = _replay(godot, Path(folder) / f"slot-{name}", checkpoints[name], frozen)
         if models and any(row["inputs_sha256"] != models["A"]["seats"][side]["inputs_sha256"]
                           for side, row in model["seats"].items()):
             raise ValueError("unmatched replay observations or legal orders")
+        model["diagnostics"] = _diagnostics(paired_probes(godot, checkpoints[name]), disabled)
+        if time.monotonic() - start > frozen["limits"]["rehearsal_seconds"]:
+            raise TimeoutError(f"{name} slot rehearsal exceeded budget")
         models[name] = model
     validate(record, r04_plan())
     return dict(experiment_id=record["experiment_id"], corpus_sha256=corpus.sha256, models=models)
