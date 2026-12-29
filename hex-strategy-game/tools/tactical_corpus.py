@@ -20,8 +20,14 @@ class _Corpus:
     def sha256(self):
         return digest(self._manifest)
 
-    def rows(self, split="train"):
-        return deepcopy([self._examples[key] for key in self._manifest["splits"][split]])
+    def rows(self, split="train", limit=None):
+        """Request the same prefix for all arms, e.g. 178, 1000, 5000, 20000."""
+        if split not in self._manifest["splits"]:
+            raise ValueError("unknown split")
+        keys = self._manifest["splits"][split]
+        if limit is not None and (type(limit) is not int or not 0 < limit <= len(keys)):
+            raise ValueError("requested distinct count unavailable")
+        return deepcopy([self._examples[key] for key in keys[:limit]])
 
 
 def build_corpus(pairs, plan_path, godot, log, *, reservation, splits, checkpoint=None,
