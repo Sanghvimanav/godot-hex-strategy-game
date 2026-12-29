@@ -170,14 +170,21 @@ def train(pairs, plan_path, godot, log, output_dir, *, epochs=3, checkpoint=None
     return reports
 
 
-def propose(view, inputs, model):
+def linear_score(view, inputs, model, order, team):
+    values = features(view, inputs, order, team)
+    return values, sum(x*w for x, w in zip(values, model["weights"], strict=True))
+
+
+def propose(view, inputs, model, *, scorer=linear_score, trace=None):
     """Coordinate ascent with one revision sweep and stable first-legal ties."""
     choices = _choices(inputs)
     team = {}
 
     def score(order):
-        values = features(view, inputs, order, team.values())
-        return sum(x*w for x, w in zip(values, model["weights"], strict=True))
+        values, value = scorer(view, inputs, model, order, team.values())
+        if trace is not None:
+            trace.append(dict(features=values, score=value))
+        return value
 
     for _ in range(2):
         for uid, options in choices.items():

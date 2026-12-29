@@ -58,7 +58,7 @@ static func _valid_weight(weight: Variant) -> bool:
 	return weight is float and is_finite(weight) and absf(weight) <= 1000
 
 
-static func propose(view: Dictionary, inputs: Dictionary, model: Dictionary) -> Dictionary:
+static func propose(view: Dictionary, inputs: Dictionary, model: Dictionary, trace: Variant = null) -> Dictionary:
 	var choices := {}
 	for action in inputs.legal_actions:
 		if not choices.has(action.unit_id):
@@ -70,13 +70,13 @@ static func propose(view: Dictionary, inputs: Dictionary, model: Dictionary) -> 
 		for uid in choices:
 			var best := -INF
 			for option in choices[uid]:
-				var score := _score(view, inputs, model, option, team)
+				var score := _score(view, inputs, model, option, team, trace)
 				if score > best:
 					team[uid] = option
 					best = score
 	var total := 0.0
 	for order in team.values():
-		total += _score(view, inputs, model, order, team)
+		total += _score(view, inputs, model, order, team, trace)
 	return {"format": model.format, "input_schema": model.input_schema,
 		"actions": team.values(), "legal_count": inputs.legal_actions.size(), "score": total}
 
@@ -85,9 +85,13 @@ static func _distance(a: Array, b: Array) -> int:
 	return HexGrid.hex_distance(a[0], a[1], b[0], b[1])
 
 
-static func _score(view: Dictionary, inputs: Dictionary, model: Dictionary, order: Dictionary, team: Dictionary) -> float:
+static func _score(view: Dictionary, inputs: Dictionary, model: Dictionary, order: Dictionary, team: Dictionary, trace: Variant) -> float:
 	if model.format == SYNTHETIC:
-		return model.move_bonus if not order.path.is_empty() else 0.0
+		var moving := int(not order.path.is_empty())
+		var bonus: float = moving * model.move_bonus
+		if trace != null:
+			trace.append({"features": [moving], "score": bonus})
+		return bonus
 	var weights: Array = model.weights
 	var side: String = view.observer_group
 	var own_index := int(view.groups[0].name != side)
@@ -125,4 +129,6 @@ static func _score(view: Dictionary, inputs: Dictionary, model: Dictionary, orde
 	var score := 0.0
 	for index in features.size():
 		score += features[index] * weights[index]
+	if trace != null:
+		trace.append({"features": features, "score": score})
 	return score
