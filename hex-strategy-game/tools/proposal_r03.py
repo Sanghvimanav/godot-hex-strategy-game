@@ -45,7 +45,8 @@ def fit_arms(frozen, folder, corpus, *, costs=None):
             or any(s["map_profile"] != "tactical_self_play_v1" for s in manifest["sources"])):
         raise ValueError("expected synthetic fixtures and fixed arms")
 
-    options = dict(seed=frozen["fit_seed"], epochs=frozen["epochs"])
+    options = dict(seed=frozen["fit_seed"], epochs=frozen["epochs"],
+                   remaining_seconds=frozen["limits"]["fit_seconds"])
     descriptors = {}
     for name, spec in settings.items():
         dest = Path(folder) / name
