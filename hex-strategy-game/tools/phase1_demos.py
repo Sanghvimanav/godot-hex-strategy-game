@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 
+from economy_transfer import _geometry
 from spatial_encoding import encode
 
 TUTORIAL = "arena-playtest-s1701-terran-handwritten-1788887040"
@@ -17,34 +18,63 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def prepare(paths):
+def family(initial):
+    # Legacy practice includes asymmetric armies. Use the same symmetry
+    # convention as tactical_reservations without its 3v3 catalogue constraint.
+    groups = initial["groups"]
+    if initial["tile_resources"] or len(groups) != 2 or any(not g["units"] for g in groups):
+        raise ValueError("invalid demonstration opening")
+    cells, _ = _geometry(initial)
+    if any(not float(coord).is_integer() for cell in cells for coord in cell):
+        raise ValueError("invalid opening coordinates")
+    return digest(([(int(q), int(r)) for q, r in cells], []))
+
+
+def check_independent(snapshot, openings):
+    retired = set(snapshot["families"])
+    seeds = set(snapshot["sources"].values())
+    for initial in openings:
+        seed = initial.get("arena_metadata", {}).get("scenario_seed")
+        if seed in seeds or family(initial) in retired:
+            raise ValueError("independent opening overlap with practice")
+
+
+def prepare(paths, manifest):
+    practice = manifest["practice"]
+    missing = set(practice)
     labels, games, sources = {}, [], {}
     for path in paths:
         raw = path.read_bytes()
-        game = json.loads(raw)
-        if game["game_id"] == TUTORIAL:
-            continue
         key = hashlib.sha256(raw).hexdigest()
-        if key in sources:
+        if key not in missing:
+            continue
+        missing.remove(key)
+        game = json.loads(raw, parse_float=number)
+        if game["game_id"] == TUTORIAL:
             continue
         turns = game["turns"]
         seed = turns[0]["state_before"]["arena_metadata"]["scenario_seed"]
-        if seed not in (1701, 17539, 9620, 33377):
+        if type(seed) is not int or seed != practice[key]:
             raise ValueError("Register the new training family before import")
         stocks = [g["resources"] for g in turns[0]["state_before"]["groups"]]
         frames = []
-        for number, turn in enumerate(turns, 1):
+        for turn_id, turn in enumerate(turns, 1):
             world = turn["state_before"]
-            if (turn["turn"] != number or world["tile_resources"]
+            if (turn["turn"] != turn_id or world["tile_resources"]
                     or world["arena_metadata"]["scenario_seed"] != seed
                     or any([g["resources"] for g in state["groups"]] != stocks
                            for state in (world, turn["state_after"]))):
                 raise ValueError("Expected consecutive tactical turns with inert stores")
-            frames.append(dict(world=world, number=number))
-            labels[key, number] = turn["human_actions"]
+            frames.append(dict(world=world, number=turn_id))
+            labels[key, turn_id] = turn["human_actions"]
         sources[key] = seed
         games.append(dict(id=key, side=game["human_group"], turns=frames))
-    return games, sources, labels
+    if missing:
+        raise ValueError("missing designated practice traces")
+    games.sort(key=lambda game: game["id"])
+    families = sorted({family(game["turns"][0]["world"]) for game in games})
+    check_independent(dict(sources=sources, families=families), manifest["independent"])
+    return games, sources, labels, families
 
 
 def canonical(action, legal):
@@ -89,19 +119,23 @@ def number(value):
     return int(n) if n.is_integer() else n
 
 
-def main(dest, paths):
-    games, sources, labels = prepare(paths)
+def main(dest, manifest, paths):
+    if dest.exists():
+        raise FileExistsError("snapshot already frozen")
+    games, sources, labels, families = prepare(paths, manifest)
     with tempfile.TemporaryDirectory() as temp:
         src, out = Path(temp)/"frames.json", Path(temp)/"views.jsonl"
         src.write_text(json.dumps(games))
-        subprocess.run([os.environ["GODOT"], "--headless", "--path", str(Path(__file__).resolve().parents[1]),
+        subprocess.run([os.environ["GODOT"], "--headless", "--log-file", str(Path(temp)/"projection.log"),
+                        "--path", str(Path(__file__).resolve().parents[1]),
                         "res://tools/phase1_views.tscn", "--", str(src), str(out)], check=True, timeout=60)
         data = collect((json.loads(line, parse_float=number) for line in out.read_text().splitlines()), labels, sources)
-    with dest.open("x") as f:
+    data["families"] = families
+    with open(dest, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
         json.dump(data, f, sort_keys=True)
-    print(len(sources), len(data["rows"]), data["rejected"], Counter(r["seed"] for r in data["rows"].values()))
+    print(len(sources), len(data["rows"]), data["rejected"], len(families))
 
 
 if __name__ == "__main__":
     os.umask(0o077)
-    main(Path(sys.argv[1]), list(map(Path, sys.argv[2:])))
+    main(Path(sys.argv[1]), json.loads(Path(sys.argv[2]).read_text()), list(map(Path, sys.argv[3:])))
