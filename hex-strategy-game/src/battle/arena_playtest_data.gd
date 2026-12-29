@@ -53,6 +53,11 @@ static func build_artifacts(
 	if diagnostic:
 		source.policy_identity = ArenaPlaytestScenario.policy_identity(source.ai_agent_profile)
 		source.delivery = "arena_synchronous"
+		if arena_config.has("proposal_checkpoint"):
+			source.delivery = "arena_interruptible"
+			if not arena_config.proposal_checkpoint.is_empty():
+				source.policy_identity.proposal_sha256 = arena_config.proposal_checkpoint.sha256
+				source.ai_variant = "proposal"
 		source.training_allowed = false
 		source.evaluation_allowed = false
 	var rollout := {
