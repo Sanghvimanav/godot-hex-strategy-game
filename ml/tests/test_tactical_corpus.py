@@ -100,3 +100,11 @@ class CorpusTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "digest"):
             self.build(self.pairs, splits={10201: "holdout", 10203: "train"},
                        expected_sha256=self.corpus.sha256)
+
+    def test_replay_rejects_an_altered_team_target(self):
+        (bundle, path), other = self.pairs
+        altered = json.loads(json.dumps(bundle))
+        proposal = altered["rows"][0]["labels"]["proposal"]
+        proposal["plans"][proposal["selected_rank"]]["actions"].pop()
+        with self.assertRaisesRegex(ValueError, "replay"):
+            self.build([(altered, path), other])

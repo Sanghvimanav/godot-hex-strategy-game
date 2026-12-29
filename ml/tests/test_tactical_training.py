@@ -20,8 +20,9 @@ def synthetic_pair(folder, godot, seed=10001, *, search=False, after_rest=False)
     start = folder / "opening.json"
     start.write_text(json.dumps(opening(seed)))
     path = folder / "play.json"
+    mode = "after_rest" if after_rest else "search" if search else "rest"
     subprocess.run([godot, "--headless", "--log-file", folder / "fixture.log", "--path", PROJECT,
-                    "res://tests/tactical_rest_pair.tscn", "--", start, path, "after_rest" if after_rest else "search" if search else "rest"], check=True, timeout=30)
+                    "res://tests/tactical_rest_pair.tscn", "--", start, path, mode], check=True, timeout=30)
     return synthetic_plan(folder, seed)
 
 

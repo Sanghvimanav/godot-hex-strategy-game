@@ -32,7 +32,13 @@ class _Corpus:
 
 def build_corpus(pairs, plan_path, godot, log, *, reservation, splits, checkpoint=None,
                  remaining_seconds=30, expected_sha256=None):
-    """Splits partition only reserved training openings. Keep holdout internal."""
+    """Partition reserved training openings by seed into train and internal holdout.
+
+    Supply the same bundle/folder pairs as audit_generation. Pin expected_sha256
+    to the first build's sha256 for all subsequent arms. Only pass state,
+    inputs, turn and same-seat history to inference. Source and labels retain
+    private teacher settings and supervision for offline use.
+    """
     pairs = list(pairs)
     seeds = {pair["training_export"]["seed"] for pair, _ in pairs}
     if splits.keys() != seeds or set(splits.values()) - {"train", "holdout"}:
