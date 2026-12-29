@@ -38,6 +38,10 @@ The [updated roadmap](../../AI_ROADMAP.md#v22a-priority--demonstrate-self-improv
 
 **Human demonstration comparison.** Compare the same training schedule with and without private human decisions. The owner designated existing non-tutorial Arena playtests for learning, superseding the original development-only designation for this generation. Preserve the historical records. Exclude tutorial, independent tests and incompatible examples. Project pre-turn observations through GameplayAI and require legal human orders. Keep opponent orders and outcomes out of policy inputs. Record source hashes, rejections and repeated openings privately. Retire whole demonstration families including faction swaps and rotations from evaluation. Use fresh starts for creator tests. Add future explicitly designated practice sessions in a new frozen manifest, never mid-run.
 
+### Phase 1 findings
+
+[C0 passed the memorization check](phase1-e01.md). Keep [SGD as the fixed-coordinate loss baseline](phase1-e02.md) and compare longer training at [1,000 decisions with a 178-decision control](phase1-e04b.md) before [generating more data](phase1-e04a.md). [Rotations](phase1-e03.md) helped across frames but reduced original-frame accuracy. The [audited practice data](phase1-human-import.md) improved [teacher imitation in the mixed fit](phase1-human-fit.md). Both results need more than two development openings for confirmation. [Protecting an interception](phase1-e05.md) fixed the scripted case without changing either repeated game. Playing strength and promotion remain separate decisions.
+
 ## V2.1 review before V2.2
 
 **The retained proposal changed 42 of 143 team decisions** against a Sentinel search on the same observation at `4cbb263`. The third epoch (digest prefix `da9554aa`) changed the candidate set 97 times. In 29 of the 42 changed decisions the search selected the learned plan. The other 13 changed indirectly. For example, on opening 20301, Terran turn 3, the proposal displaced a candidate and search changed one unit’s order without selecting the proposed team.
