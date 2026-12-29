@@ -7,7 +7,7 @@ const PureStateSelfPlaySuite = preload("res://src/simulation/pure_state_self_pla
 
 
 static func run_all(tests: Node) -> bool:
-	var ok := true
+	var ok := _test_committed_losses(tests)
 	ok = _test_playtest_scripts_load(tests) and ok
 	ok = _test_playable_scenario_preserves_arena_state_and_ids(tests) and ok
 	ok = _test_ai_variants_preserve_routing_config(tests) and ok
@@ -64,6 +64,15 @@ static func _test_playable_scenario_preserves_arena_state_and_ids(tests: Node) -
 				return false
 	if not found_human or not found_ai:
 		tests._fail("requested human faction should be human and opponent should be AI")
+		return false
+	var container := preload("res://src/battle/nodes/units/arena_units_container.gd").new()
+	tests.add_child(container)
+	container.apply_scenario(scenario)
+	var opening := container.opening.state()
+	container.free()
+	expected_state["command_hexes"] = config.command_hexes_preview
+	if opening != expected_state:
+		tests._fail("Visual Arena must start from the generated headless deployment and objectives")
 		return false
 	tests._pass("Arena seed, search config, faction ownership, and stable unit IDs survive the live adapter")
 	return true
@@ -300,3 +309,27 @@ static func _config() -> Dictionary:
 		"evaluator": "handwritten",
 		"arena_metadata": {},
 	}
+
+
+static func _test_committed_losses(tests: Node) -> bool:
+	var controller := ArenaPlaytestController.new()
+	controller._ai_group = "zerg"
+	controller._human_group = "terran"
+	controller._planned_turn_number = 1
+	var view := {"observer_group": "zerg", "groups": [
+		{"name": "terran", "units": [{"unit_id": 1}]}, {"name": "zerg", "units": []}]}
+	controller._pending_ai_decision = {"observation": view, "settings": {"confirmed_losses": true}}
+	var result := TurnResult.new()
+	result.resolved_turn = 1
+	result.orders = {"terran": [], "zerg": []}
+	result.capture = {"occupants": {}, "completed": {}}
+	var phase := result.begin_phase("attack")
+	phase.unit_changes = {1: {"removed": true}, 2: {"removed": true}, 3: {"removed": false}}
+	controller._on_turn_committed(result)
+	controller._on_turn_committed(result)
+	var ok: bool = controller._history.size() == 1 and controller._history[0].execution.died_ids == [1, 2] \
+			and controller._history[0].ai_observation.confirmed == [1]
+	controller.free()
+	if not ok:
+		tests._fail("Record committed losses once and confirm only visible enemy eliminations")
+	return ok

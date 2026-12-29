@@ -38,6 +38,18 @@ func _ready() -> void:
 	# Fog of war: refresh once units are in place (deferred)
 	call_deferred("_refresh_fog")
 
+## Set board geometry and deposits before placing the opening units.
+func apply_opening(state: Dictionary, units: UnitsContainer) -> void:
+	var radius := maxi(1, int(state.get("hex_radius", hex_radius)))
+	if radius != hex_radius:
+		hex_radius = radius
+		_build_grid()
+		_draw_hexes()
+		Navigation.init_level_hex(grid, units.get_active_units)
+	apply_tile_resource_state(state.get("tile_resources", {}))
+	call_deferred("_refresh_fog")
+
+
 func _exit_tree() -> void:
 	if EventBus.tile_resource_deplete_requested.is_connected(_on_tile_resource_deplete_requested):
 		EventBus.tile_resource_deplete_requested.disconnect(_on_tile_resource_deplete_requested)
@@ -251,8 +263,15 @@ func get_tile_resource_state() -> Dictionary:
 
 ## Applies serialized tile resource state (from server/core turn resolution) to current map.
 func apply_tile_resource_state(state: Dictionary) -> void:
-	if state.is_empty():
-		return
+	# A multiplayer checkpoint replaces the entire visible set, even when empty.
+	if MultiplayerState.is_multiplayer:
+		for key in grid:
+			var old: Dictionary = grid[key]
+			if old.resource_max_amount > 0 and not state.has(key):
+				old.resource_type = ""
+				old.resource_amount = 0
+				old.resource_max_amount = 0
+				_refresh_tile_visual(key)
 	for key in state:
 		if not grid.has(key):
 			continue

@@ -2,7 +2,6 @@
 
 [ext_resource type="Script" uid="uid://r4e3cec6no81" path="res://src/unit/definitions/unit_definition.gd" id="1_script"]
 [ext_resource type="Resource" path="res://src/unit/art/baneling/baneling_spriteframes.tres" id="2_frames"]
-[ext_resource type="PackedScene" path="res://src/unit/type_components/baneling/baneling_explode_flame_generator.tscn" id="3_flame"]
 
 [resource]
 script = ExtResource("1_script")
@@ -15,6 +14,5 @@ sprite_scale = Vector2(0.12, 0.12)
 sprite_offset = Vector2(0, 7)
 max_health = 4
 sight_range = 2
-type_components = Array[PackedScene]([ExtResource("3_flame")])
 move_action_keys = Array[String](["move_short", "reload"])
 ability_action_keys = Array[String](["explode"])
