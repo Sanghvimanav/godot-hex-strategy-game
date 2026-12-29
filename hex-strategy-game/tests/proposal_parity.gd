@@ -28,7 +28,8 @@ func _main() -> int:
 				"simulations": work.simulations, "stage": work.completed_stage,
 				"root": work.root_simulations, "stop": work.refinement_stop, "poll": work.deadline_poll,
 				"completed_usec": work.completed_usec, "elapsed_usec": row.decision_times_ms[side] * 1000}}
-		if model.format == Arena.Proposal.Tactical.FORMAT:
+		results[side].inference_usec = row.proposal_timing_usec.inference
+		if model.format in [Arena.Proposal.Tactical.FORMAT, Arena.Proposal.Spatial.FORMAT]:
 			var world: Dictionary = pair.initial.duplicate(true)
 			var other: String = game.champion_group
 			world.player_actions = {other: row[other + "_actions"]}
@@ -39,6 +40,7 @@ func _main() -> int:
 				return 1
 			results[side].private_proposal = private_choice.diagnostics.learned_proposal
 			results[side].private_orders = private_choice.actions
+			if model.format == Arena.Proposal.Tactical.FORMAT:
 			# Hold the legal set fixed to isolate sensitivity to future movement speed.
 			var faster: Dictionary = row.inputs[side].duplicate(true)
 			for capability in faster.capabilities.values():
