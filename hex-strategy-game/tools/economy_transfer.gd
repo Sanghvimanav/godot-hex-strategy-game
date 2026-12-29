@@ -1,5 +1,6 @@
 extends Node
 ## Isolated local evaluator. The public rehearsal always uses a different identity and cap.
+const Targets = preload("res://tools/tactical_targets.gd")
 const Tactical = preload("res://tools/tactical_six.gd")
 const Dev = preload("res://tools/full_game_dev.gd")
 const Planner = preload("res://src/battle/ai/interruptible_planner.gd")
@@ -177,6 +178,10 @@ func play_game(pair: Dictionary, challenger: int, saved: Dictionary) -> Dictiona
 		var orders := {}
 		var row := {"turn": turn, "state_before": world, "decision_times_ms": {}, "work": {},
 			"command_hex_capture_completed": {"terran": false, "zerg": false}, "views": {}, "feedback": {}}
+		var training: bool = pair.suite.map_profile in [SELF_PLAY, "tactical_self_play_fixture"]
+		if training:
+			row.inputs = {}
+			row.proposals = {}
 		for index in 2:
 			var side: String = SIDES[index]
 			var sentinel: bool = index == challenger or not pair.roster.has("balanced")
@@ -223,6 +228,8 @@ func play_game(pair: Dictionary, challenger: int, saved: Dictionary) -> Dictiona
 			row.views[side] = view
 			row[side + "_actions"] = legal
 			row[side + "_search_simulations"] = int(row.work[side].simulations)
+			if training and not Targets.capture(row, side, SIDES[1-index], choice):
+				return {}
 			choices.append(choice)
 		var simulation_start := Time.get_ticks_usec()
 		var resolved := PureStateSimulator.simulate_turn(world, orders)

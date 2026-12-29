@@ -14,13 +14,13 @@ PROJECT = REPO_ROOT / "hex-strategy-game"
 sys.path.insert(0, str(PROJECT / "tools"))
 
 
-def synthetic_pair(folder, godot, seed=10001):
+def synthetic_pair(folder, godot, seed=10001, *, search=False):
     from tactical_openings import opening
     start = folder / "opening.json"
     start.write_text(json.dumps(opening(seed)))
     path = folder / "play.json"
     subprocess.run([godot, "--headless", "--log-file", folder / "fixture.log", "--path", PROJECT,
-                    "res://tests/tactical_rest_pair.tscn", "--", start, path], check=True, timeout=30)
+                    "res://tests/tactical_rest_pair.tscn", "--", start, path, "search" if search else "rest"], check=True, timeout=30)
     return synthetic_plan(folder, seed)
 
 
@@ -94,7 +94,25 @@ class TacticalTrainingTest(unittest.TestCase):
             self.assertEqual(manifest[role + "_profile"], "vanguard_sentinel")
         for trace in traces:
             turn, = trace["history"]
-            for work in turn["work"].values():
+            for side, work in turn["work"].items():
+                proposal = turn["proposals"][side]
+                self.assertEqual(proposal["version"], 1)
+                self.assertGreater(len(proposal["plans"]), 1)
+                chosen = proposal["plans"][proposal["selected_rank"]]
+                self.assertEqual(chosen["actions"], turn[side + "_actions"])
+                self.assertEqual(proposal["exploration_profile"], "greedy")
+                self.assertIsNone(proposal["competitive_mixture"])
+                inputs = turn["inputs"][side]
+                marine = inputs["capabilities"].get("1")
+                if side == "terran":
+                    self.assertEqual(marine["actions"]["attack_short"]["max_range"], 1)
+                used = []
+                for plan in proposal["plans"]:
+                    self.assertIsInstance(plan["worst_case_score"], (int, float))
+                    for action in plan["actions"]:
+                        self.assertIn(action, inputs["legal_actions"])
+                        used.append(action)
+                self.assertTrue(any(a not in used for a in inputs["legal_actions"]))
                 self.assertTrue(work["effective_settings"]["vanguard_depth"])
         self.assertEqual(suite.replay_saved(self.folder, self.godot, "fixture", 30, self.log,
                                             fixture=True), (manifest, traces))
@@ -116,8 +134,37 @@ class TacticalTrainingTest(unittest.TestCase):
             self.assertEqual(row["state"], turn["views"][side])
             self.assertEqual(row["state"]["observer_group"], side)
             self.assertEqual(row["labels"]["actions"], turn[side + "_actions"])
+            self.assertEqual(row["inputs"], turn["inputs"][side])
+            self.assertIsNone(row["labels"]["proposal"])
             self.assertEqual(row["labels"]["status"], "turn_limit")
             self.assertNotIn("outcome", row["labels"])
+
+    def test_registered_orders_and_outcome_cannot_replace_verified_search(self):
+        from tactical_training import export_pair
+        plan = synthetic_pair(self.folder, self.godot, search=True)
+        rows = export_pair(self.folder, plan, self.godot, self.log)["rows"]
+        searched = [row for row in rows if row["labels"]["proposal"] is not None]
+        self.assertEqual([row["source"]["perspective_group"] for row in searched], ["terran", "zerg"] * 2)
+        path = self.folder / "play.json"
+        original = path.read_bytes()
+        for change in ("absent", "illegal", "false_score", "leak"):
+            with self.subTest(change=change):
+                data = json.loads(original)
+                first = data["games"][0]["history"][0]
+                plan = first["proposals"]["terran"]["plans"][1]
+                if change == "absent":
+                    first["proposals"]["terran"] = None
+                elif change == "illegal":
+                    plan["actions"][0]["unit_id"] = 99
+                elif change == "false_score":
+                    plan["worst_case_score"] += 1
+                else:
+                    first["inputs"]["terran"]["opponent_actions"] = first["zerg_actions"]
+                path.write_text(json.dumps(data))
+                # Even registering those bytes cannot make an impossible turn valid.
+                registered = synthetic_plan(self.folder, 10001)
+                with self.assertRaisesRegex(ValueError, "replay"):
+                    export_pair(self.folder, registered, self.godot, self.log)
 
     def test_rejects_modified_ancestry_receipt_and_private_features(self):
         from tactical_training import export_pair, verify_pair

@@ -1,4 +1,4 @@
-"""Observation-only projections of generated Sentinel self-play pairs."""
+"""Search supervision of generated Sentinel self-play pairs."""
 import hashlib
 import json
 from pathlib import Path
@@ -24,7 +24,7 @@ class SelfPlayPairs(TacticalPairs):
 
 
 def export_pair(folder, plan_path, godot, log, *, checkpoint=None, remaining_seconds=30):
-    """Verify the exact bytes projected. Only state may enter inference."""
+    """Verify the exact bytes projected. Only state and inputs may enter inference."""
     raw_plan = Path(plan_path).read_bytes()
     plan = json.loads(raw_plan)
     raw_pair = (Path(folder) / "play.json").read_bytes()
@@ -57,7 +57,9 @@ def export_pair(folder, plan_path, godot, log, *, checkpoint=None, remaining_sec
             for side in SIDES:
                 rows.append(dict(
                     state=turn["views"][side],
-                    labels=dict(actions=turn[side + "_actions"], status=game["status"],
+                    inputs=turn["inputs"][side],
+                    labels=dict(proposal=turn["proposals"][side],
+                                actions=turn[side + "_actions"], status=game["status"],
                                 winner_group=game["winner_group"], termination_reason=game["termination_reason"]),
                     source=dict(game_id=game["game_id"], turn=turn["turn"],
                                 perspective_group=side, work=turn["work"][side]),
