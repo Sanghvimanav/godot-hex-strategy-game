@@ -3,9 +3,9 @@ from economy_transfer import SIDES
 from phase2_data import verified
 
 
-def prepare(train, held, reservation):
+def prepare(train, held, reservation, *, evidence=None):
     """Only verified observations and the orders actually played enter the diagnostic."""
-    training, holdout = verified(train, held, reservation)
+    training, holdout = verified(train, held, reservation, evidence=evidence)
 
     def events(traces):
         return [{side: dict(state=row[side]["state"], played=row[side]["played"])

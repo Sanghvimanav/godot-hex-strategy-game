@@ -63,4 +63,10 @@ func evaluate(request: Dictionary, _output_path := "") -> Dictionary:
 			result.termination = resolved.outcome.termination_reason
 			result.outcome = resolved.outcome
 			break
+	result.format = "tactical_generation_v2"
+	result.game_id = "%s:%d" % [request.arm, 1 if fixture else int(request.seed)]
+	result.generator_sha256 = FileAccess.get_sha256("res://tools/phase1_generation.gd")
+	result.rules_sha256 = FileAccess.get_sha256("res://src/simulation/pure_state_command_hex_rules.gd")
+	result.turns = result.history.size()
+	result.final_sha256 = PureStateHash.hash_state(world)
 	return result

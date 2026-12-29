@@ -2,11 +2,15 @@
 from economy_transfer import CAP, SIDES
 from full_game_dev import digest
 from phase1_generation import _example
+from phase2_outcomes import Generation
 from tactical_openings import opening
 
 
-def verified(train, held, reservation):
+def verified(train, held, reservation, *, evidence=None):
     """Return original reference games, keeping both played orders for supervision."""
+    if not isinstance(evidence, Generation):
+        raise ValueError("missing replay-verified generation")
+    evidence.require(train, held)
     families = set()
     training_views = set()
 
@@ -28,8 +32,9 @@ def verified(train, held, reservation):
                 raise ValueError("unexpected Phase 2 opening or replay")
             families.add(family)
             history = trace["history"]
-            if not 1 <= len(history) <= CAP or (trace["termination"] == "turn_limit" and len(history) != CAP):
+            if not 1 <= len(history) <= CAP or (trace.get("termination") == "turn_limit" and len(history) != CAP):
                 raise ValueError("incomplete Phase 2 history")
+            evidence.require_terminal(trace, seed)
             for turn, event in enumerate(history, 1):
                 for side in SIDES:
                     item = event[side]

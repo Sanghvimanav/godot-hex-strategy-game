@@ -1,7 +1,7 @@
 # Opponent order diagnostic (#265)
 
-Use the private receipt-checked training reader and call
-`phase2_replies.prepare(train, held, reservation)`. The shared loader checks
+Use the [verified generation pins](phase2-outcomes.md) and call
+`phase2_replies.prepare(train, held, reservation, evidence=pins)`. The shared loader checks
 the original/replay pairs, catalogue reservation, order legality, actor
 completeness and isolation of vanguard training from back-line holdout.
 Only the reference games are eligible. Serialize the returned dictionary to
