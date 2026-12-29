@@ -297,8 +297,21 @@ func _tactical() -> bool:
 		"ancestry": [], "parent": null, "plan_sha256": "a".repeat(64)}))
 	file.close()
 	var digest := FileAccess.get_sha256(path)
+	var synthetic := "user://move.json"
+	var model: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	model.erase("weights")
+	model.format = "synthetic_move_v1"
+	model.input_schema = "proposal_inputs_v1"
+	model.move_bonus = 2
+	file = FileAccess.open(synthetic, FileAccess.WRITE)
+	file.store_string(JSON.stringify(model))
+	file.close()
+	var move_digest := FileAccess.get_sha256(synthetic)
 	file = FileAccess.open("user://retained.json", FileAccess.WRITE)
 	file.store_string(JSON.stringify([{"path": path, "sha256": digest},
+		{"path": synthetic, "sha256": move_digest, "format": model.format, "input_schema": model.input_schema},
+		{"path": path, "sha256": digest, "format": model.format},
+		{"path": path, "sha256": digest, "input_schema": "future"},
 		{"path": path, "sha256": "b".repeat(64)}, {"path": "user://missing", "sha256": digest}]))
 	file.close()
 	var tree := get_tree()
@@ -316,7 +329,7 @@ func _tactical() -> bool:
 	if reports.is_empty():
 		return false
 	reports[0].file_selected.emit("user://retained.json")
-	if options[0].item_count != 6 or profile.item_count != 2 or not "Sentinel" in profile.text:
+	if options[0].item_count != 6 or profile.item_count != 3 or model.format not in profile.get_item_text(2) or not "Sentinel" in profile.text:
 		return false
 	_select(profile, 1)
 	if not digest.left(12) in profile.text:
@@ -383,6 +396,9 @@ func _play_tactical(battle: Node, world: Dictionary, digest: String) -> bool:
 				return false
 			return replay.valid and trace.source.training_allowed == false and trace.source.evaluation_allowed == false \
 				and trace.source.policy_identity.proposal_sha256 == digest \
+				and trace.source.policy_identity.get("proposal_format") == "tactical_orders_v1" \
+				and trace.source.policy_identity.get("proposal_input_schema") == "proposal_inputs_v1" \
+				and trace.turns[0].ai_variant == "rest_fallback" and trace.turns[0].fallback == "rest" \
 				and trace.turns[0].early_submit and trace.turns[1].ai_variant == "proposal" and trace.turns[1].ai_diagnostics.learned_proposal.sha256 == digest \
 				and JSON.parse_string(JSON.stringify(replay.final_state)) == trace.final_state
 	return false

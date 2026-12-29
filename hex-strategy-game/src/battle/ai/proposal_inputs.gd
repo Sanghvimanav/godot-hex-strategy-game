@@ -1,5 +1,6 @@
 extends RefCounted
 ## Shared by the proposal learner and live inference. Never pass the world.
+const SCHEMA := "proposal_inputs_v1"
 
 
 static func from_view(view: Dictionary) -> Dictionary:
