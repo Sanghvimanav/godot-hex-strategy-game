@@ -1,0 +1,43 @@
+"""Private V2.2A imitation corpus. Rebuild from retained evidence before fitting."""
+from copy import deepcopy
+
+from full_game_dev import digest
+from spatial_observation import project
+from tactical_audit import audit_generation, decision_id
+
+
+class _Corpus:
+    def __init__(self, manifest, examples):
+        self._manifest = manifest
+        self._examples = examples
+
+    @property
+    def manifest(self):
+        return deepcopy(self._manifest)
+
+    @property
+    def sha256(self):
+        return digest(self._manifest)
+
+    def rows(self, split="train"):
+        return deepcopy([self._examples[key] for key in self._manifest["splits"][split]])
+
+
+def build_corpus(pairs, plan_path, godot, log, *, reservation, splits, checkpoint=None,
+                 remaining_seconds=30):
+    audit = audit_generation(pairs, plan_path, godot, log, checkpoint=checkpoint,
+                             remaining_seconds=remaining_seconds)
+    examples = {}
+    ids = {"train": [], "holdout": []}
+    for pair in audit.pairs:
+        split = splits[pair["training_export"]["seed"]]
+        for row in pair["rows"]:
+            key = decision_id(row)
+            if key is None or key in examples:
+                continue
+            turn = row["source"]["turn"]
+            project(row["state"], row["inputs"], turn)
+            examples[key] = dict(row, row_id=key, turn=turn, history=[])
+            ids[split].append(key)
+    manifest = dict(audit.report, format="tactical_corpus_v1", splits=ids)
+    return _Corpus(manifest, examples)

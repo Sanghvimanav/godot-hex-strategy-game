@@ -1,0 +1,72 @@
+"""Replay-only corpus checks on temporary scripted games."""
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+from ml.tests.test_tactical_training import synthetic_pair
+from tactical_openings import opening
+from tactical_reservations import reserve_openings
+from tactical_training import export_pair
+from tactical_corpus import build_corpus
+
+
+def synthetic_sources(folder, godot, log):
+    seeds = [10201, 10202]
+    paths = []
+    hashes = []
+    for seed in seeds:
+        path = folder / str(seed)
+        path.mkdir()
+        paths.append(path)
+        plan = json.loads(synthetic_pair(path, godot, seed, search=True).read_bytes())
+        hashes.extend(plan["registry"]["datasets"][1]["trace_sha256"])
+    plan["registry"]["datasets"][1].update(seeds=seeds, trace_sha256=hashes)
+    target = folder / "generation.json"
+    target.write_text(json.dumps(plan))
+    pairs = [(export_pair(path, target, godot, log), path) for path in paths]
+    pools = dict(training=seeds, development=[20011], diagnostic=[20012], selection=[20013], v22=[20014])
+    return pairs, target, {k: [opening(seed)["initial"] for seed in v] for k, v in pools.items()}
+
+
+def reserve(pools):
+    return reserve_openings(pools, dict(rehearsal=[], calibration=[], comparison=[], reserved=[]))
+
+
+def synthetic_corpus(folder, godot, log):
+    pairs, target, pools = synthetic_sources(folder, godot, log)
+    return build_corpus(pairs, target, godot, log, reservation=reserve(pools),
+                        splits={10201: "train", 10202: "holdout"})
+
+
+@unittest.skipUnless(os.getenv("GODOT"), "set GODOT after project import")
+class CorpusTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        cls.godot = os.environ["GODOT"]
+        cls.log = cls.enterClassContext((folder / "verify.log").open("w"))
+        cls.pairs, cls.target, cls.pools = synthetic_sources(folder, cls.godot, cls.log)
+        cls.options = dict(reservation=reserve(cls.pools), splits={10201: "train", 10202: "holdout"})
+
+    def build(self, pairs, **changes):
+        return build_corpus(pairs, self.target, self.godot, self.log, **(self.options | changes))
+
+    def test_replay_rebuild_preserves_complete_targets_and_one_copy_per_decision(self):
+        corpus = self.build(self.pairs)
+        other = self.build(self.pairs[::-1])
+        self.assertEqual(corpus.sha256, other.sha256)
+        self.assertEqual(corpus.manifest["distinct"], 4)
+        self.assertEqual(corpus.manifest["supervised"], 8)
+        for split, (bundle, _) in zip(("train", "holdout"), self.pairs):
+            rows = corpus.rows(split)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual([r["row_id"] for r in rows], [r["row_id"] for r in other.rows(split)])
+            for row in rows:
+                raw = next(r for r in bundle["rows"] if r["source"] == row["source"])
+                self.assertEqual(row["inputs"], raw["inputs"])
+                self.assertEqual(row["state"], raw["state"])
+                self.assertEqual(row["labels"], raw["labels"])
+                self.assertEqual(len(row["labels"]["actions"]), 3)
+                self.assertEqual(row["history"], [])
