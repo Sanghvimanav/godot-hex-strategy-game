@@ -3,6 +3,7 @@ from copy import deepcopy
 
 from full_game_dev import digest
 from spatial_observation import project
+from tactical_openings import opening
 from tactical_audit import audit_generation, decision_id
 
 
@@ -25,13 +26,27 @@ class _Corpus:
 
 def build_corpus(pairs, plan_path, godot, log, *, reservation, splits, checkpoint=None,
                  remaining_seconds=30):
+    """Splits partition only reserved training openings. Keep holdout internal."""
+    pairs = list(pairs)
+    seeds = {pair["training_export"]["seed"] for pair, _ in pairs}
+    if splits.keys() != seeds or set(splits.values()) - {"train", "holdout"}:
+        raise ValueError("require one train or holdout split per registered seed")
+    groups = {}
+    for seed in sorted(seeds):
+        family = reservation.require("training", opening(seed)["initial"])
+        groups[family] = splits[seed]
+
     audit = audit_generation(pairs, plan_path, godot, log, checkpoint=checkpoint,
                              remaining_seconds=remaining_seconds)
     examples = {}
     ids = {"train": [], "holdout": []}
+    contexts = {}
     for pair in audit.pairs:
         split = splits[pair["training_export"]["seed"]]
         for row in pair["rows"]:
+            context = digest([row["state"], row["inputs"]])
+            if contexts.setdefault(context, split) != split:
+                raise ValueError("repeated position across splits")
             key = decision_id(row)
             if key is None or key in examples:
                 continue
@@ -39,5 +54,6 @@ def build_corpus(pairs, plan_path, godot, log, *, reservation, splits, checkpoin
             project(row["state"], row["inputs"], turn)
             examples[key] = dict(row, row_id=key, turn=turn, history=[])
             ids[split].append(key)
-    manifest = dict(audit.report, format="tactical_corpus_v1", splits=ids)
+    manifest = dict(audit.report, format="tactical_corpus_v1", splits=ids, groups=groups,
+                    deduplication="first by seed and replay order per state, inputs and selected team")
     return _Corpus(manifest, examples)
