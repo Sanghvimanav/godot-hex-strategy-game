@@ -1,0 +1,42 @@
+"""Development-only E04-B. Use replay-verified phase1_generation snapshots."""
+from full_game_dev import digest
+from tactical_audit import decision_id
+
+TIERS = (178, 1000, 5000, 20000)
+
+
+def freeze(rows, held, training_seeds):
+    """Hash order gives one deterministic permutation before prefix sampling.
+
+    The caller supplies the approved training allocation and untransformed
+    snapshots. Reject unexpected provenance and overlap even if targets differ.
+    """
+    excluded = {digest([r["state"], r["inputs"]]) for r in held}
+    unique = {}
+    for row in rows:
+        source = row["source"]
+        if (set(row) != {"state", "inputs", "turn", "source", "labels", "row_id"}
+                or set(source) != {"seed", "turn", "arm", "perspective_group"}
+                or source["seed"] not in training_seeds or source["arm"] not in ("reference", "explore")
+                or digest([row["state"], row["inputs"]]) in excluded):
+            raise ValueError("unexpected or held-out source")
+        key = decision_id(row)
+        if not key or key != row["row_id"] or not row["labels"]["proposal"]["plans"][0]["actions"]:
+            raise ValueError("invalid generation example")
+        unique.setdefault(key, row)
+    ordered = [unique[k] for k in sorted(unique)]
+    return {n: ordered[:n] for n in TIERS if n <= len(ordered)}
+
+
+def summarize(curve):
+    """Report first observed competence and separate optima, never select weights."""
+    steps = sorted(map(int, curve))
+    first = None
+    for step in steps:
+        point = curve[str(step)]
+        if point["held"]["loss"] <= 2 and point["held"]["accuracy"] >= .30:
+            first = dict(update=step, seconds=point["seconds"])
+            break
+    return dict(competence=first,
+                best_loss_update=min(steps, key=lambda i: curve[str(i)]["held"]["loss"]),
+                best_accuracy_update=max(steps, key=lambda i: curve[str(i)]["held"]["accuracy"]))

@@ -1,0 +1,40 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hex-strategy-game/tools"))
+from tactical_audit import decision_id
+
+
+def example(turn):
+    row = dict(state=dict(observer_group="terran", turn_number=turn), inputs={}, turn=turn,
+               labels=dict(proposal=dict(plans=[dict(actions=[dict(unit_id=1)])], selected_rank=0)),
+               source=dict(seed=10012, arm="reference", perspective_group="terran", turn=turn))
+    return dict(row, row_id=decision_id(row))
+
+
+class Scaling(unittest.TestCase):
+    def test_freeze_only_complete_nested_tiers_of_distinct_generated_examples(self):
+        from phase1_scaling import freeze
+        rows = [example(i) for i in range(1, 1001)]
+        repeated = dict(rows[0], source=dict(rows[0]["source"], arm="explore"))
+        tiers = freeze(rows + [repeated], [example(0)], {10012})
+        self.assertEqual(list(tiers), [178, 1000])
+        self.assertEqual(tiers[178], tiers[1000][:178])
+        self.assertEqual({r["row_id"] for r in tiers[1000]}, {r["row_id"] for r in rows})
+        self.assertEqual(freeze(rows[::-1], [example(0)], {10012}), tiers)
+        self.assertEqual(list(freeze(rows[1:] + [rows[-1]], [example(0)], {10012})), [178])
+        for invalid in [dict(rows[0], rotation=2), example(0),
+                        dict(rows[0], source=dict(rows[0]["source"], arm="narrow")),
+                        dict(rows[0], source=dict(rows[0]["source"], seed=20001))]:
+            with self.assertRaises(ValueError):
+                freeze([invalid], [example(0)], {10012})
+
+    def test_first_competence_requires_both_metrics_and_can_precede_best(self):
+        from phase1_scaling import summarize
+        curve = {str(step): dict(held=dict(loss=loss, accuracy=accuracy), seconds=step/2)
+                 for step, loss, accuracy in [(3, 1.9, .25), (25, 2.1, .4), (50, 2., .30),
+                                              (100, 1.8, .35), (200, 2.2, .33)]}
+        self.assertIsNone(summarize({"3": curve["3"]})["competence"])
+        self.assertEqual(summarize(curve), dict(competence=dict(update=50, seconds=25),
+                                                best_loss_update=100, best_accuracy_update=25))
