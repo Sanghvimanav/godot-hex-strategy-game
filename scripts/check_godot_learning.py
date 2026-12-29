@@ -10,8 +10,12 @@ MODULES = (
     "ml.tests.test_proposal_e05",
     "ml.tests.test_proposal_comparison",
     "ml.tests.test_phase1_demos",
+    "ml.tests.test_c0_value",
+    "ml.tests.test_c0_reply",
 )
 REQUIRED = {
+    "ml.tests.test_c0_value.C0ValueTest.test_native_projection_matches_python_with_colocated_units_and_fog",
+    "ml.tests.test_c0_reply.ReplyTest.test_engine_ranks_observed_actions_and_checks_samples",
     "ml.tests.test_proposal_e05.ProposalE05Test.test_rehearsal_pairs_verify_and_report_winning_displacement",
     "ml.tests.test_phase1_demos.PracticeImport.test_repeat_and_extend_a_private_snapshot",
 } | {
