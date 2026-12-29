@@ -23,6 +23,34 @@ class ComparisonTest(unittest.TestCase):
             epoch=1, rows=4, parent=None, ancestry=[])))
         self.checkpoint = dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
+    def _allocation(self):
+        from ml.tests.test_tactical_reservations import start, disguise
+        return dict(pool="selection",
+                    pools=dict(training=[start(10201)], development=[start(20011)],
+                               diagnostic=[start(20012)], selection=[disguise(start(20013))], v22=[start(20014)]),
+                    history=dict(rehearsal=[], calibration=[], comparison=[], reserved=[]))
+
+    def test_only_reserved_fresh_geometries_can_reach_comparison_dispatch(self):
+        from ml.tests.test_tactical_reservations import start, disguise
+        import proposal_comparison as comparison
+        allocation = self._allocation()
+        for seed in (20301, 20302, 20303, 20304, 20307, 20308, 20011, 20014):
+            with self.subTest(seed=seed), self.assertRaises(ValueError):
+                comparison.preflight(self.godot, [seed], 30, self.checkpoint, **allocation)
+        with self.assertRaises(ValueError):
+            comparison.preflight(self.godot, [20013], 30, self.checkpoint)
+        with self.assertRaises(ValueError):
+            comparison.preflight(self.godot, [20014], 30, self.checkpoint, **dict(allocation, pool="v22"))
+
+        plan = comparison.preflight(self.godot, [20013], 30, self.checkpoint, **allocation)
+        self.assertNotIn("pools", plan)
+        self.assertNotIn("history", plan)
+        for seed in (20013, 20015):
+            allocation["history"]["reserved"] = [disguise(start(seed))]
+            with self.assertRaises(ValueError):
+                comparison.run_pair(plan, 20013, self.folder, self.godot, 5, authorized=True, **allocation)
+            self.assertFalse(self.folder.exists())
+
     def _move_model(self):
         path = Path(self.checkpoint["path"])
         model = json.loads(path.read_bytes())
@@ -71,13 +99,13 @@ class ComparisonTest(unittest.TestCase):
                         dict(checkpoint, format="tactical_orders_v1"),
                         dict(checkpoint, input_schema="unknown")):
             with self.assertRaisesRegex(ValueError, "checkpoint"):
-                comparison.preflight(self.godot, [20301], 30, invalid)
+                comparison.preflight(self.godot, [20013], 30, invalid, **self._allocation())
         model = json.loads(path.read_bytes())
         for change in (dict(input_schema="unknown"), dict(format="unknown"), dict(move_bonus="2")):
             path.write_text(json.dumps(dict(model, **change)))
             descriptor = dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
             with self.assertRaisesRegex(ValueError, "checkpoint"):
-                comparison.preflight(self.godot, [20301], 30, descriptor)
+                comparison.preflight(self.godot, [20013], 30, descriptor, **self._allocation())
 
     def test_replay_binds_effective_format_and_schema_from_minimal_descriptor(self):
         import proposal_comparison as comparison

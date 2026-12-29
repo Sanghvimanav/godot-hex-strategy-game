@@ -13,6 +13,7 @@ from tactical_attempt import file_hash, read_attempt, run_attempt
 import tactical_calibration as calibration
 from sentinel_screen import roster
 from tactical_openings import TacticalPairs, reserve
+from tactical_reservations import reserve_openings
 
 
 class _Comparison(TacticalPairs):
@@ -36,11 +37,22 @@ class _Comparison(TacticalPairs):
         return dict(vanguard_sentinel=control, learned=learned)
 
 
-def preflight(godot, seeds, seconds_cap, checkpoint):
+def _allocation(seeds, pool, pools, history):
+    if pool not in ("development", "diagnostic", "selection"):
+        raise ValueError("expected a V2.2A comparison pool")
+    reservation = reserve_openings(pools, history)
+    for case in reserve([], seeds):
+        reservation.require(pool, case["initial"])
+    return dict(pool=pool, reservation_sha256=digest([pools, history]))
+
+
+def preflight(godot, seeds, seconds_cap, checkpoint, *, pool=None, pools=None, history=None):
     seeds = list(seeds)
-    if {20001, 20201, 20202}.intersection(seeds):
-        raise ValueError("exposed validation seed")
-    reserve([], seeds)
+    allocation = _allocation(seeds, pool, pools, history)
+    return dict(_conditions(godot, seeds, seconds_cap, checkpoint), **allocation)
+
+
+def _conditions(godot, seeds, seconds_cap, checkpoint):
     checkpoint = _resolve_checkpoint(godot, checkpoint)
     suite = _Comparison(checkpoint)
     plan = calibration.preflight(godot, seeds, seconds_cap)
@@ -67,13 +79,22 @@ def _resolve_checkpoint(godot, checkpoint):
 
 
 def _check(plan, godot):
-    if digest(preflight(godot, plan["seeds"], plan["seconds_cap"], plan["checkpoint"])) != digest(plan):
+    # Historical evidence predates allocation binding. Recheck the original
+    # runtime conditions for replay without admitting a new dispatch.
+    conditions = _conditions(godot, plan["seeds"], plan["seconds_cap"], plan["checkpoint"])
+    if "reservation_sha256" in plan:
+        conditions.update(pool=plan["pool"], reservation_sha256=plan["reservation_sha256"])
+    if digest(conditions) != digest(plan):
         raise ValueError("comparison conditions changed")
 
 
-def run_pair(plan, seed, folder, godot, remaining_seconds, *, authorized=False):
+def run_pair(plan, seed, folder, godot, remaining_seconds, *, authorized=False,
+             pool=None, pools=None, history=None):
     if authorized is not True:
         raise PermissionError("separate activation and operator admission required")
+    allocation = _allocation(plan["seeds"], pool, pools, history)
+    if any(plan.get(k) != v for k, v in allocation.items()):
+        raise ValueError("comparison reservation changed")
     return _run(plan, seed, folder, godot, remaining_seconds, fixture=False)
 
 
