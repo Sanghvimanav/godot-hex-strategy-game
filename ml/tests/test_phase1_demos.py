@@ -56,6 +56,18 @@ class PracticeImport(unittest.TestCase):
                 demos.prepare([original, alias], self.manifest)
             del self.manifest["practice"][sha256(alias.read_bytes()).hexdigest()]
 
+    def test_original_snapshot_can_be_audited_without_backfilling_family_tags(self):
+        from phase1_human_fit import practice_rows
+        path = self.session("original")
+        sources = self.manifest["practice"]
+        row = dict(trace=next(iter(sources)), seed=1701)
+        snapshot = self.root / "legacy.json"
+        frozen = json.dumps(dict(sources=sources, rows={"one": row})).encode()
+        snapshot.write_bytes(frozen)
+        plan = dict(human_sha256=sha256(frozen).hexdigest(), human_sources=sources, holdout=[])
+        self.assertEqual(practice_rows(snapshot, plan, [path]), [row])
+        self.assertEqual(snapshot.read_bytes(), frozen)
+
     def test_rotated_faction_swap_cannot_be_independent_even_with_a_new_seed(self):
         path = self.session("practice")
         reused = initial_from_cells(DEPLOYMENTS[1])
@@ -87,6 +99,7 @@ class PracticeImport(unittest.TestCase):
         data = json.loads(extended.read_bytes())
         self.assertEqual(len(data["sources"]), 3)
         self.assertEqual(len(data["families"]), 1)
+        self.assertEqual({r["family"] for r in data["rows"].values()}, set(data["families"]))
         self.assertEqual({r["state"]["observer_group"] for r in data["rows"].values()}, {"terran", "zerg"})
         with self.assertRaises(FileExistsError):
             demos.main(original, self.manifest, paths)
