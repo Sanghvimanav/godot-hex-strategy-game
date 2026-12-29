@@ -278,3 +278,24 @@ class ComparisonTest(unittest.TestCase):
         for broken in (dict(value, sha256="f"*64), self.checkpoint):
             with self.assertRaises(ValueError):
                 plan(self.checkpoint, broken)
+
+    def test_value_inference_on_actual_successor_replays_and_matches_python(self):
+        import proposal_comparison as comparison
+        import phase2_value
+        value = self._value()
+        plan, attempt = comparison.rehearse(self.folder, self.godot, self.checkpoint,
+                                           control=self.checkpoint, value=value)
+        self.assertFalse(attempt["failure"])
+        pair = json.loads((self.folder / "rehearse.json").read_bytes())
+        for game in pair["games"]:
+            turn, = game["history"]
+            trace = turn["value"]
+            self.assertEqual(trace["sha256"], value["sha256"])
+            self.assertGreater(trace["evaluations"], 0)
+            sample = trace["sample"].copy()
+            self.assertEqual(sample["state"]["observer_group"], game["challenger_group"])
+            self.assertEqual(sample["turn"], 2)
+            prediction = sample.pop("prediction")
+            self.assertAlmostEqual(prediction, phase2_value.predict(json.loads(Path(value["path"]).read_bytes()),
+                                                                   **sample))
+        self.assertEqual(comparison.verify_pair(plan, self.folder, self.godot, 30), attempt)

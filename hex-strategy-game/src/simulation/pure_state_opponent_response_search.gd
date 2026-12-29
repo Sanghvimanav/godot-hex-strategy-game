@@ -337,6 +337,20 @@ static func search(
 	if tactical_settings.get("audit_proposal_replies", false):
 		insertion.before = own_candidates.map(func(row): return row.actions)
 	var learned := {}
+	const Position = preload("res://src/battle/ai/position_value.gd")
+	var value_model := {}
+	var value_trace := {}
+	if tactical_settings.has("value_checkpoint"):
+		invalid.error = "invalid_value_checkpoint"
+		var source = tactical_settings.value_checkpoint
+		if not source is Dictionary or game_state.get("observer_group") != group_name \
+				or evaluator_mode != EVALUATOR_HANDWRITTEN or tactical_settings.get("selective_depth", false) \
+				or not fixed_other_group_actions.is_empty():
+			return invalid
+		value_model = Position.load_checkpoint(source)
+		if value_model.is_empty():
+			return invalid
+		value_trace = {"sha256": source.sha256, "evaluations": 0, "sample": {}}
 	var timing := {}
 	if tactical_settings.has("proposal_checkpoint"):
 		const Model = preload("res://src/battle/ai/proposal_model.gd")
@@ -618,6 +632,17 @@ static func search(
 						breakdown.early_return = EARLY_RETURN_BONUS
 						breakdown.total += breakdown.early_return
 						return_active = true
+				if not value_model.is_empty() and breakdown.terminal == 0 and not breakdown.draw and breakdown.termination_reason == "":
+					var prediction := Position.predict(value_model, next_state)
+					if prediction < 0:
+						invalid.error = "invalid_value_observation"
+						return invalid
+					# One objective weight at either extreme, neutral at a draw.
+					breakdown.value_bonus = (2 * prediction - 1) * PureStateEvaluator.OBJECTIVE_WEIGHT
+					breakdown.total += breakdown.value_bonus
+					if value_trace.evaluations == 0:
+						value_trace.sample = {"state": next_state, "prediction": prediction}
+					value_trace.evaluations += 1
 				if selective and breakdown.valid:
 					var continuation := _continue_threat(next_state, group_name, opponent_group_name, depth)
 					if not continuation.is_empty():
@@ -771,6 +796,8 @@ static func search(
 				if ranked[rank].worst_response_actions == reply:
 					trace.distinct_threats.worst_ranks.append(rank)
 		diagnostics.replacement_trace = trace
+	if not value_trace.is_empty():
+		diagnostics.value = value_trace
 	return diagnostics
 
 

@@ -117,13 +117,15 @@ def run_pair(plan, seed, folder, godot, remaining_seconds, *, authorized=False,
     return _run(plan, seed, folder, godot, remaining_seconds, fixture=False)
 
 
-def rehearse(folder, godot, checkpoint, *, budget=None, control=None):
+def rehearse(folder, godot, checkpoint, *, budget=None, control=None, value=None):
     budget = budget or Deadline(45)
     budget.remaining()
     checkpoint = _resolve_checkpoint(godot, checkpoint, budget=budget)
     if control is not None:
         control = _resolve_checkpoint(godot, control, budget=budget)
-    suite = _Comparison(checkpoint, control)
+    if value is not None:
+        value = _resolve_checkpoint(godot, value, budget=budget, position=True)
+    suite = _Comparison(checkpoint, control, value)
     plan = dict(purpose="fixture", checkpoint=checkpoint, code_revision="fixture", seeds=[20001],
                 suite=suite.fixture_identity, roster=suite._roster(), max_turns=1, seconds_cap=45, **suite.extra)
     return plan, _run(plan, 20001, folder, godot, min(45, budget.remaining()), fixture=True)
