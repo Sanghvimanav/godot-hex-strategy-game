@@ -24,6 +24,20 @@ Review the evidence at each checkpoint. These are internal milestones. A failed 
 
 Run training infrastructure and AI development in parallel where dependencies permit. Integrate at playable checkpoints. Separate engineering deliverables from experimental hypotheses and review results before expanding scope.
 
+## Phase 1 experiments
+
+The [updated roadmap](../../AI_ROADMAP.md#v22a-priority--demonstrate-self-improvement) sets the research order. Retain the V2.2 strength target as a separate decision. Freeze settings, budgets, data and hypotheses before each run. Exploratory accuracy alone cannot qualify a checkpoint.
+
+| Test | Comparison | Decision |
+| --- | --- | --- |
+| E01 | Fit 32 nonempty teacher decisions with C0. Measure conditional actor accuracy and cross-entropy. | Check that the network can memorize at least 95% of targets. Investigate failures before scaling. |
+| E02 | Match initialization and training batches across longer SGD and AdamW fits. Include the three-update reference. | Check convergence and held-out opening loss. |
+| E03 | Compare fixed coordinates with six rotations at equal updates. Keep actions, paths and effects aligned. | Check generalization on original and rotated held-out openings. Keep every transformation with its source. |
+| E04 | Grow from 178 to 1,000, 5,000 and 20,000 distinct decisions as throughput permits. | Compare learning curves, faction results and cost. Never count rotations or duplicate rows as new experience. |
+| E05 | Compare no proposal, last-slot replacement and alternative insertion with identical replies, width and time limits. | Measure displaced winning plans, final orders, caps and paired scores, including interception and repetition diagnostics. |
+
+**Human demonstration comparison.** Compare the same training schedule with and without private human decisions. The owner designated existing non-tutorial Arena playtests for learning, superseding the original development-only designation for this generation. Preserve the historical records. Exclude tutorial, independent tests and incompatible examples. Project pre-turn observations through GameplayAI and require legal human orders. Keep opponent orders and outcomes out of policy inputs. Record source hashes, rejections and repeated openings privately. Retire whole demonstration families including faction swaps and rotations from evaluation. Use fresh starts for creator tests. Add future explicitly designated practice sessions in a new frozen manifest, never mid-run.
+
 ## V2.1 review before V2.2
 
 **The retained proposal changed 42 of 143 team decisions** against a Sentinel search on the same observation at `4cbb263`. The third epoch (digest prefix `da9554aa`) changed the candidate set 97 times. In 29 of the 42 changed decisions the search selected the learned plan. The other 13 changed indirectly. For example, on opening 20301, Terran turn 3, the proposal displaced a candidate and search changed one unit’s order without selecting the proposed team.

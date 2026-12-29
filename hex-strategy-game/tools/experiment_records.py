@@ -482,6 +482,19 @@ def check_pools(record: dict[str, Any], registry: dict[str, Any], purpose: str) 
     if set(registry) - {"datasets", "retired"}:
         raise ValidationError("unknown registry field")
     known = _load_json(Path(__file__).with_name("known_datasets.json"))
+    # Phase 1 reserves entire public opening families for demonstrations.
+    # Preserve the historical registry for older experiments. Transfer existing
+    # reservations rather than admitting aliases with overlapping identities.
+    demo_id = "phase1-arena-demonstrations"
+    if any(s["source_id"] == demo_id and s["role"] == "targeted_human_example"
+           for s in record["data_sources"]):
+        historical = next(x for x in known["datasets"] if x["source_id"] == "balanced-seven")
+        public = next(x for x in known["datasets"] if x["source_id"] == "arena-v4-other-public-openings")
+        public["seeds"].remove(33377)
+        historical.update(source_id=demo_id, training=True)
+        historical["seeds"].append(33377)
+        if record["frozen_conditions"]["fixture_or_seed_source"] == public["source_id"]:
+            raise ValidationError("public fixture includes demonstration families")
     training_seeds = {}
     pools = {}
     identities = set()
