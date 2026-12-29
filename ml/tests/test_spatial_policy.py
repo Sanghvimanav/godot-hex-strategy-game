@@ -77,6 +77,12 @@ class TrainingTest(unittest.TestCase):
         enemy["units"].append(dict(unit_id=2, cell=[6, 0], health=3))
         caps["2"] = dict(sight_range=1, actions={})
         self.assertEqual(alone, predict())
+        enemy["units"][0]["cell"] = actor["cell"]
+        together = predict()
+        actor["health"] += 1
+        self.assertNotEqual(together["score"], predict()["score"])
+        enemy["units"][0]["cell"] = [6, 0]
+        actor["health"] -= 1
         ability["recharge"] = 2
         self.assertNotEqual(alone["score"], predict()["score"])
         with self.assertRaises(ValueError):
