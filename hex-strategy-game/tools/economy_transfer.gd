@@ -9,6 +9,7 @@ const SIDES := ["terran", "zerg"]
 const IDENTITY := {"benchmark": "decisive_full_game", "map_profile": "economy_transfer_v1", "arena_suite_version": 1}
 const COMMAND_IDENTITY := {"benchmark": "decisive_full_game", "map_profile": "economy_command_v1", "arena_suite_version": 2}
 const GENERATED := {"benchmark": "learning_tactical_command", "map_profile": "tactical_generated_v1", "arena_suite_version": 1}
+const SELF_PLAY := "tactical_self_play_v1"
 const FAMILIES := ["central", "flanks", "expansion"]
 const CAP := 60
 var definitions := []
@@ -44,7 +45,8 @@ func _save(path: String, result: Dictionary) -> bool:
 
 
 func evaluate(request: Dictionary, output_path := "") -> Dictionary:
-	var generated: bool = request.get("map_profile") == GENERATED.map_profile
+	var self_play: bool = request.get("map_profile") == SELF_PLAY
+	var generated: bool = self_play or request.get("map_profile") == GENERATED.map_profile
 	var tactical: bool = generated or request.get("map_profile") == Tactical.IDENTITY.map_profile
 	var command := request.has("map_profile")
 	if command:
@@ -59,6 +61,9 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 	var result := {"suite": (COMMAND_IDENTITY if command else IDENTITY).duplicate(), "roster": roster, "cap": CAP}
 	if tactical:
 		result.suite = (GENERATED if generated else Tactical.IDENTITY).duplicate()
+	if self_play:
+		result.suite.map_profile = SELF_PLAY
+		roster.erase("balanced")
 	if request == {"mode": "identity"}:
 		return result
 	if request.get("mode") not in ["play", "replay", "rehearse", "recheck"]:
@@ -79,6 +84,8 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 			return {}
 		if public_fixture:
 			result.suite.map_profile = "tactical_generated_fixture" if generated else "tactical_six_fixture"
+			if self_play:
+				result.suite.map_profile = "tactical_self_play_fixture"
 			result.cap = 1
 	elif public_fixture:
 		if number not in [102, 104]:
@@ -172,7 +179,8 @@ func play_game(pair: Dictionary, challenger: int, saved: Dictionary) -> Dictiona
 			"command_hex_capture_completed": {"terran": false, "zerg": false}, "views": {}, "feedback": {}}
 		for index in 2:
 			var side: String = SIDES[index]
-			var settings: Dictionary = pair.roster[Arena.SENTINEL if index == challenger else "balanced"].settings
+			var sentinel: bool = index == challenger or not pair.roster.has("balanced")
+			var settings: Dictionary = pair.roster[Arena.SENTINEL if sentinel else "balanced"].settings
 			var choice: Dictionary
 			if saved.is_empty():
 				var start := Time.get_ticks_usec()
