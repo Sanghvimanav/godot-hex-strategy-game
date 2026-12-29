@@ -45,3 +45,21 @@ class TacticalPolicyTest(unittest.TestCase):
             side = game["challenger_group"]
             self.assertEqual(turn[side + "_actions"], report[side]["arena"]["submitted"])
             self.assertTrue(all(t > 0 for t in turn["proposal_timing_usec"].values()))
+
+    def test_observed_mobility_changes_arrival_scores_but_private_orders_have_no_effect(self):
+        from proposal_parity import capture, verify
+        from tactical_policy import fit
+        checkpoint = fit(self.corpus, self.root / "timing", seed=11, distances=False, coverage=False)[-1]
+        model = json.loads(Path(checkpoint["path"]).read_bytes())
+        self.assertEqual(model["feature_order"][19], "actor_arrival")
+        self.assertEqual(model["parameter_count"], 29)
+        seats = capture(self.godot, checkpoint)
+        verify(checkpoint, seats)
+        for seat in seats.values():
+            self.assertEqual(seat["private_proposal"], seat["arena"]["proposal"])
+            self.assertEqual(seat["private_orders"], seat["arena"]["submitted"])
+            # A stationary action has unchanged base features when only move range changes.
+            self.assertTrue(any(a["features"][:19] == b["features"][:19]
+                                and a["features"][19] > b["features"][19]
+                                and a["score"] != b["score"]
+                                for a, b in zip(seat["trace"], seat["faster_trace"], strict=True)))
