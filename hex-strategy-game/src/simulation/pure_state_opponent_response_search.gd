@@ -321,6 +321,9 @@ static func search(
 		own_candidates[1] = hold
 	# The model sees every legal order independently of the bounded beam.
 	# Replace only an own row, after the modeled replies have been frozen.
+	var insertion := {}
+	if tactical_settings.get("audit_proposal_replies", false):
+		insertion.before = own_candidates.map(func(row): return row.actions)
 	var learned := {}
 	var timing := {}
 	if tactical_settings.has("proposal_checkpoint"):
@@ -353,6 +356,9 @@ static func search(
 			own_candidates[slot] = {"actions": learned.actions, "proposal_score": learned.score,
 				"intent": PureStatePlanIntents.classify_plan(game_state, group_name, learned.actions)}
 		invalid.error = ""
+	if not insertion.is_empty():
+		# Sentinel may append path alternatives later using spare simulations.
+		insertion.after = own_candidates.map(func(row): return row.actions)
 	var race := TRIALS.measured_guard.Guard.race_runner(game_state, group_name, own_candidates, opponent_candidates) if preserve_race else {}
 	var shot_race := TRIALS.lead_shot.shot_race(game_state, group_name, own_candidates, opponent_candidates) if race_shot else {}
 	var return_home := _early_home(game_state, group_name, opponent_candidates) if early_return else {}
@@ -709,6 +715,7 @@ static func search(
 		"ranked_results": ranked,
 	}
 	if tactical_settings.get("audit_proposal_replies", false):
+		diagnostics.insertion = insertion
 		diagnostics.audit_replies = opponent_candidates.map(func(row): return row.actions)
 	if not learned.is_empty():
 		diagnostics.learned_proposal = learned

@@ -32,6 +32,12 @@ static func capture(row: Dictionary, side: String, other: String, choice: Dictio
 			or depth.get("stop", "") != work.refinement_stop or depth.get("deadline_poll", 0) != work.deadline_poll \
 			or choice.actions != row[side + "_actions"]:
 		return false
+	if choice.settings.get("audit_proposal_replies", false):
+		row.insertion = diagnostics.insertion
+		row.audit_replies = diagnostics.audit_replies
+		if row.insertion.before.size() != row.insertion.after.size() \
+				or row.insertion.before.size() > choice.settings.own_max_plans:
+			return false
 	if choice.settings.has("proposal_checkpoint"):
 		row.learned = diagnostics.get("learned_proposal", {})
 		if row.learned.get("sha256") != choice.settings.proposal_checkpoint.sha256:
@@ -62,9 +68,8 @@ static func capture(row: Dictionary, side: String, other: String, choice: Dictio
 			return false
 		if settings.get("audit_proposal_replies", false):
 			if diagnostics.audit_replies != control.diagnostics.audit_replies \
-					or diagnostics.ranked_results.size() != control.diagnostics.ranked_results.size():
+					or row.insertion.before != control.diagnostics.insertion.after:
 				return false
-			row.audit_replies = diagnostics.audit_replies
 		row.control = {"elapsed_ms": elapsed_ms, "actions": control.actions, "simulations": control.diagnostics.simulations_run,
 			"candidates": control.diagnostics.ranked_results.map(func(item): return item.actions)}
 	var plans := []

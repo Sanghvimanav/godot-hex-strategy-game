@@ -52,3 +52,10 @@ class ProposalE05Test(unittest.TestCase):
             self.assertEqual(result["interception"]["displaced_win"], slot == "last")
             self.assertEqual(result["interception"]["won"], slot != "last")
             self.assertEqual(result["decisions"], 2)
+            for game_record in pair["games"]:
+                row, = game_record["history"]
+                beam = row["insertion"]
+                self.assertEqual(len(beam["before"]), 4)
+                self.assertEqual(len(beam["after"]), 4)
+                self.assertEqual(beam["before"] == beam["after"],
+                                 slot == "disabled" or not row["learned"]["replaced"])

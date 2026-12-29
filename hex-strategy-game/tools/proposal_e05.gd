@@ -34,9 +34,10 @@ func play_game(pair: Dictionary, challenger: int, saved: Dictionary) -> Dictiona
 		row.displaced_win = false
 		if slot == "disabled":
 			continue
-		var plans: Array = row.proposals[side].plans
-		var removed: Array = row.control.candidates.filter(func(team):
-			return not plans.any(func(plan): return team.size() == plan.actions.size() and team.all(plan.actions.has)))
+		var removed := []
+		for index in row.insertion.before.size():
+			if row.insertion.before[index] != row.insertion.after[index]:
+				removed.append(row.insertion.before[index])
 		if removed.size() != int(row.learned.replaced):
 			return {}
 		if removed:
@@ -63,8 +64,8 @@ func _interception(settings: Dictionary) -> Dictionary:
 		return {}
 	var wins: Array = answer.alternatives.filter(func(item): return item.score == 1)
 	var lost: Array = wins.filter(func(item):
-		return off.diagnostics.ranked_results.any(func(plan): return item.orders == plan.actions) \
-			and not on.diagnostics.ranked_results.any(func(plan): return item.orders == plan.actions))
+		return off.diagnostics.insertion.after.has(item.orders) \
+			and not on.diagnostics.insertion.after.has(item.orders))
 	return {"won": answer.selected[0].winner == "terran", "displaced_win": not lost.is_empty(),
 		"actions": on.actions, "proposal": on.diagnostics.get("learned_proposal", {}),
 		"replies": on.diagnostics.audit_replies}
