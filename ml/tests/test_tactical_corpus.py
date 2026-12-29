@@ -78,3 +78,13 @@ class CorpusTest(unittest.TestCase):
                        {10201: "train", 10203: "holdout", 10204: "train"}):
             with self.assertRaisesRegex(ValueError, "split"):
                 self.build(self.pairs, splits=splits)
+
+    def test_nested_subsets_are_exact_and_an_arm_cannot_relabel_another(self):
+        corpus = self.build(self.pairs)
+        small = corpus.rows(limit=1)
+        self.assertEqual(small, corpus.rows(limit=2)[:1])
+        small[0]["labels"].clear()
+        self.assertIn("proposal", corpus.rows()[0]["labels"])
+        for limit in (0, True, 178):
+            with self.assertRaises(ValueError):
+                corpus.rows(limit=limit)
