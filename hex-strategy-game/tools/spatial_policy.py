@@ -25,28 +25,32 @@ def _ability(action):
             *(action.get(key, 0) for key in MECHANICS)]
 
 
+def _condition(entity):
+    unit = entity.condition
+    effects = unit.get("effects", [])
+    stats = [unit.get(k, 0) for k in ("health", "max_health", "energy", "max_energy")]
+    stats.extend([entity.sight_range, int(unit.get("is_active", True)),
+                  sum(e["duration"] for e in effects if e["kind"] == "Stun"),
+                  sum(e.get("params", {}).get("heal_per_turn", 0) for e in effects)])
+    totals = [0] * 14
+    for action in entity.abilities.values():
+        totals = [x + y for x, y in zip(totals, _ability(action), strict=True)]
+    return stats + totals
+
+
 def _cells(board):
     # Retain mechanics of observed units even when an ability isn't currently legal.
     cells = [list(flags) + [0] * 22 for flags in board.channels]
     for entity in board.entities:
-        unit = entity.condition
-        effects = unit.get("effects", [])
-        stats = [unit.get(k, 0) for k in ("health", "max_health", "energy", "max_energy")]
-        stats.extend([entity.sight_range, int(unit.get("is_active", True)),
-                      sum(e["duration"] for e in effects if e["kind"] == "Stun"),
-                      sum(e.get("params", {}).get("heal_per_turn", 0) for e in effects)])
-        totals = [0] * 14
-        for action in entity.abilities.values():
-            totals = [x + y for x, y in zip(totals, _ability(action), strict=True)]
         # Opposing units can share a cell. Keep both occupancy flags and
         # sum condition and mechanics instead of selecting a last occupant.
-        for i, value in enumerate(stats + totals, start=6):
+        for i, value in enumerate(_condition(entity), start=6):
             cells[entity.cell][i] += value
     return torch.tensor(cells, dtype=DTYPE)
 
 
 class _Policy(nn.Module):
-    def __init__(self):
+    def __init__(self, attention):
         super().__init__()
         self.project = nn.Linear(28, WIDTH)
         self.convs = nn.ModuleList(nn.Linear(7 * WIDTH, WIDTH) for _ in range(2))
@@ -54,6 +58,24 @@ class _Policy(nn.Module):
         self.option = nn.Sequential(nn.Linear(4 * WIDTH + 18, 144), nn.ReLU(),
                                     nn.Linear(144, 104), nn.ReLU(), nn.Linear(104, 16), nn.ReLU())
         self.head = nn.Sequential(nn.Linear(32, 16), nn.ReLU(), nn.Linear(16, 1, bias=False))
+
+        # Initialize after the shared layers so paired seeds have identical starting weights.
+        self.qkv = nn.Linear(WIDTH + 28, 3 * WIDTH, bias=False) if attention else None
+
+    def attend(self, board, cells):
+        # Ragged by construction. No padding, hidden tracks or stale unit slots.
+        def token(index, role, stats):
+            flags = [int(i == role) for i in range(4)]
+            return torch.cat([cells[index], cells.new_tensor([*board.cells[index], *flags, *stats])])
+
+        tokens = [token(e.cell, 0 if e.own else 1, _condition(e)) for e in board.entities]
+        for i, flags in enumerate(board.channels):
+            if flags[4]:
+                tokens.append(token(i, 2, [0] * 22))
+            if flags[5]:
+                tokens.append(token(i, 3, [0] * 22))
+        query, key, value = self.qkv(torch.stack(tokens)).chunk(3, dim=1)
+        return (query @ key.T / WIDTH**0.5).softmax(1) @ value
 
     def embed(self, board):
         cells = self.project(_cells(board)).relu()
@@ -66,11 +88,15 @@ class _Policy(nn.Module):
         def pool(indices):
             return cells[list(indices)].mean(0) if indices else cells.new_zeros(WIDTH)
 
+        context = self.attend(board, cells) if self.qkv is not None else None
         rows = []
         for action in board.options:
             attrs = [*_ability(action.mechanics), len(action.path), len(action.area),
                      *board.cells[action.target]]
-            rows.append(torch.cat([cells[action.source], cells[action.target], pool(action.path),
+            source = cells[action.source]
+            if context is not None:
+                source = source + context[action.actor]
+            rows.append(torch.cat([source, cells[action.target], pool(action.path),
                                    pool(action.area), cells.new_tensor(attrs)]))
         return self.option(torch.stack(rows))
 
@@ -80,10 +106,12 @@ class _Policy(nn.Module):
         return features, self.head(features).flatten()
 
 
-def _model(seed):
+def _model(seed, attention):
+    if type(attention) is not bool:
+        raise ValueError("invalid attention setting")
     with torch.random.fork_rng(devices=[]):
         torch.random.default_generator.manual_seed(seed)
-        return _Policy().to(dtype=DTYPE)
+        return _Policy(attention).to(dtype=DTYPE)
 
 
 def _loss(net, row):
@@ -112,7 +140,7 @@ def _load(descriptor):
             raise ValueError("checkpoint identity mismatch")
     if model["format"] != FORMAT or model["input_schema"] != "proposal_inputs_v1":
         raise ValueError("unsupported spatial checkpoint")
-    net = _model(model["seed"])
+    net = _model(model["seed"], model["attention"])
     weights = {k: torch.tensor(v, dtype=DTYPE) for k, v in model["weights"].items()}
     if not all((w.abs() <= 1000).all() for w in weights.values()):
         raise ValueError("invalid spatial weights")
@@ -120,14 +148,14 @@ def _load(descriptor):
     return model, net
 
 
-def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None):
+def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None, attention=False):
     """Run through the requested epoch. Each saved epoch is a complete resume point."""
     if type(seed) is not int or not 0 <= seed < 2**63:
         raise ValueError("invalid training seed")
     rows = corpus.rows("train", limit=limit)
     if not rows or type(epochs) is not int or epochs < 1:
         raise ValueError("require training decisions and positive epochs")
-    net = _model(seed)
+    net = _model(seed, attention)
     sources = corpus.manifest["sources"]
     first = sources[0]
     identity = dict(format=FORMAT, input_schema="proposal_inputs_v1", corpus_sha256=corpus.sha256,
@@ -138,7 +166,7 @@ def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None):
                     rules_version=first["rules_version"], code_revision=first["code_revision"],
                     datasets={first["source_id"]: dict(sources_sha256=digest(sources))},
                     objective="selected_team_conditional_cross_entropy", dtype="float64",
-                    hex_width=WIDTH, hex_layers=len(net.convs), attention=False,
+                    hex_width=WIDTH, hex_layers=len(net.convs), attention=attention,
                     parent=None, ancestry=[])
     start = 0
     if resume is not None:
@@ -176,7 +204,10 @@ def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None):
 def reference(descriptor, state, inputs, turn, *, mask=None):
     """Return the decoded team plus both sweeps and final-team scores in parity order."""
     model, net = _load(descriptor)
-    board = encode(state, inputs, turn, mask=mask)
+    return _decode(model, net, state, inputs, encode(state, inputs, turn, mask=mask))
+
+
+def _decode(model, net, state, inputs, board):
     legal = inputs["legal_actions"]
     embeddings = net.embed(board) if legal else None
 
@@ -187,3 +218,51 @@ def reference(descriptor, state, inputs, turn, *, mask=None):
 
     trace = []
     return dict(propose(state, inputs, model, scorer=score, trace=trace), trace=trace)
+
+
+def _native_macs(net, board, scores):
+    """Dense and attention multiply-accumulates in one Godot decode."""
+    def weights(module):
+        return sum(w.numel() for w in module.parameters() if w.ndim == 2)
+
+    work = len(board.cells) * (weights(net.project) + weights(net.convs))
+    work += len(board.options) * weights(net.option) + scores * weights(net.head)
+    if net.qkv is not None:
+        tokens = len(board.entities) + 2
+        actors = sum(entity.own for entity in board.entities)
+        work += tokens * (weights(net.qkv) + 2 * WIDTH * actors)
+    return work
+
+
+@torch.no_grad()
+def compare_attention(corpus, cnn, hybrid):
+    """Compare retained proposals on identical internal holdout decisions, without search."""
+    report = dict(decisions=0, changed_ids=[])
+    models = {}
+    for name, descriptor in (("cnn", cnn), ("hybrid", hybrid)):
+        model, net = _load(descriptor)
+        controls = {k: v for k, v in model.items()
+                    if k not in ("weights", "loss_before_step", "attention", "parameters")}
+        parameters = sum(p.numel() for p in net.parameters())
+        if (model["attention"] != (name == "hybrid") or model["parameters"] != parameters
+                or controls != report.setdefault("controls", controls)
+                or controls["corpus_sha256"] != corpus.sha256
+                or controls["train_ids_sha256"] != digest(corpus.manifest["splits"]["train"][:model["rows"]])):
+            raise ValueError("unmatched attention comparison")
+        models[name] = model, net
+        report[name] = dict(sha256=descriptor["sha256"], parameters=parameters,
+                            attention=model["attention"], native_macs=0)
+
+    for row in corpus.rows("holdout"):
+        board = encode(row["state"], row["inputs"], row["turn"])
+        orders = {}
+        for name, (model, net) in models.items():
+            result = _decode(model, net, row["state"], row["inputs"], board)
+            report[name]["native_macs"] += _native_macs(net, board, len(result["trace"]))
+            orders[name] = {a["unit_id"]: a for a in result["actions"]}
+        report["decisions"] += 1
+        if orders["cnn"] != orders["hybrid"]:
+            report["changed_ids"].append(row["row_id"])
+    if not report["decisions"]:
+        raise ValueError("empty attention holdout")
+    return report
