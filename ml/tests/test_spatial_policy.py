@@ -1,4 +1,5 @@
 """Synthetic replay through the shared corpus and training decoder."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -70,11 +71,57 @@ class TrainingTest(unittest.TestCase):
             return reference(self.first, state, inputs, 1, mask=mask)
 
         alone = predict()
+        actor["effects"] = [dict(kind="Stun", duration=2)]
+        self.assertNotEqual(alone["score"], predict()["score"])
+        del actor["effects"]
         self.assertEqual(alone["actions"], [rest])
         enemy["units"].append(dict(unit_id=2, cell=[6, 0], health=3))
         caps["2"] = dict(sight_range=1, actions={})
         self.assertEqual(alone, predict())
+        enemy["units"][0]["cell"] = actor["cell"]
+        together = predict()
+        actor["health"] += 1
+        self.assertNotEqual(together["score"], predict()["score"])
+        enemy["units"][0]["cell"] = [6, 0]
+        actor["health"] -= 1
         ability["recharge"] = 2
         self.assertNotEqual(alone["score"], predict()["score"])
         with self.assertRaises(ValueError):
             reference(dict(self.first, format="unknown"), state, inputs, 1)
+
+    def test_native_export_scores_and_orders_match_for_both_seats(self):
+        from proposal_parity import check
+        report = check(os.environ["GODOT"], self.first)
+        self.assertEqual(set(report), {"terran", "zerg"})
+        for seat in report.values():
+            self.assertEqual(seat["sha256"], self.first["sha256"])
+            self.assertGreater(seat["scores_checked"], 3)
+            self.assertTrue(seat["early"]["early_submit"])
+
+    def test_replay_preserves_checkpoint_and_separate_phase_timings(self):
+        from proposal_comparison import rehearse, verify_pair
+        folder = self.folder / "replay"
+        godot = os.environ["GODOT"]
+        plan, attempt = rehearse(folder, godot, self.first)
+        self.assertEqual(plan["checkpoint"], self.first)
+        self.assertEqual(verify_pair(plan, folder, godot, 30), attempt)
+        for game in json.loads((folder / "rehearse.json").read_bytes())["games"]:
+            turn, = game["history"]
+            timings = turn["proposal_timing_usec"]
+            self.assertEqual(set(timings), {"load", "encoding", "inference", "search"})
+            self.assertTrue(all(value > 0 for value in timings.values()))
+            self.assertLessEqual(sum(timings.values()), turn["work"][game["challenger_group"]]["completed_usec"])
+
+    def test_invalid_retained_identity_or_architecture_refused_before_play(self):
+        from proposal_comparison import rehearse
+        path = self.folder / "bad.json"
+        model = json.loads(Path(self.first["path"]).read_bytes())
+        for descriptor in (dict(self.first, sha256="0"*64), dict(self.first, corpus_sha256="0"*64)):
+            with self.assertRaisesRegex(ValueError, "checkpoint"):
+                rehearse(self.folder / "invalid", os.environ["GODOT"], descriptor)
+        for change in (dict(format="unsupported"), dict(attention=True), dict(hex_width=99),
+                       dict(weights={**model["weights"], "project.weight": [[0]]})):
+            path.write_text(json.dumps(model | change))
+            descriptor = dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+            with self.assertRaisesRegex(ValueError, "checkpoint"):
+                rehearse(self.folder / "invalid", os.environ["GODOT"], descriptor)
