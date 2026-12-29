@@ -100,3 +100,28 @@ class Analysis(unittest.TestCase):
         self.assertEqual(capped["primary"]["mean"], .75)
         self.assertEqual(capped["caps_as_losses"]["mean"], .5)
         self.assertTrue(games([("win", "draw")]*20)["recommend"])
+
+    def test_export_limits_public_data_to_fit_statistics_and_contrasts(self):
+        import csv
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from phase1_schedules import export
+
+        fits = []
+        for (n, opt, seed), curve in matrix().items():
+            for step, point in curve.items():
+                for key in ("train_factions", "factions"):
+                    point[key] = {side: dict(loss=1., actors=count, correct=10)
+                                  for side, count in (("terran", 45), ("zerg", 54))}
+                point.update(sampled_rows=n, draws=int(step)*16, path="private")
+            fits.append(dict(tier=n, optimizer=opt, seed=seed, curve=curve, seconds=123))
+        with TemporaryDirectory() as tmp:
+            target = Path(tmp) / "export"
+            export(fits, target)
+            rows = list(csv.DictReader((target/"checkpoints.csv").read_text().splitlines()))
+            self.assertEqual(len(rows), 100)
+            self.assertEqual(rows[0]["held_zerg_actors"], "54")
+            self.assertNotIn("path", rows[0])
+            self.assertNotIn("batch_sha256", rows[0])
+            self.assertEqual(len((target/"contrasts.csv").read_text().splitlines()), 37)
+            self.assertEqual((target/"fits.csv").read_text().count("miss"), 20)

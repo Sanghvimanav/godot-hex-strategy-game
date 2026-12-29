@@ -95,3 +95,59 @@ def games(pairs):
     return dict(overall=total, terran=counts([t for t, _ in pairs]), zerg=counts([z for _, z in pairs]),
                 primary=primary, caps_as_losses=sensitivity, pending=20-len(pairs),
                 recommend=len(pairs) == 20 and total["cap"] <= 8 and primary["interval"][0] > .5)
+
+
+def export(fits, target):
+    """Regenerate public tables from the verified aggregate in a new directory."""
+    import csv
+
+    indexed = {(r["tier"], r["optimizer"], r["seed"]): r for r in fits}
+    if len(indexed) != len(fits):
+        raise ValueError("duplicate fit")
+    result = analyze({key: r["curve"] for key, r in indexed.items()})
+    checkpoints, timings, contrasts = [], [], []
+    for fit in result["fits"]:
+        keys = {k: fit[k] for k in ("tier", "optimizer", "seed")}
+        record = indexed[fit["tier"], fit["optimizer"], fit["seed"]]
+        first = fit["competence"] or dict(update="miss", seconds=None)
+        timings.append(dict(keys, charged_seconds=record["seconds"], first_update=first["update"],
+                            first_seconds=first["seconds"], best_loss_update=fit["best_loss_update"],
+                            best_hits_update=fit["best_accuracy_update"]))
+        for step in STEPS:
+            point = record["curve"][str(step)]
+            row = dict(keys, update=step, sampled_rows=point["sampled_rows"],
+                       draws=point["draws"], elapsed_seconds=point["seconds"])
+            for split, factions in (("train", "train_factions"), ("held", "factions")):
+                for side in ("all", "terran", "zerg"):
+                    metrics = point[split] if side == "all" else point[factions][side]
+                    for metric in ("loss", "correct", "actors"):
+                        row[f"{split}_{side}_{metric}"] = metrics[metric]
+            checkpoints.append(row)
+    for contrast in result["contrasts"]:
+        row = {k: contrast[k] for k in ("contrast", "tier", "optimizer", "update")}
+        row["joint_gains"] = contrast.get("joint_gains")
+        for metric in ("train_loss", "train_accuracy", "held_loss", "held_hits"):
+            stats = contrast[metric]
+            for key in ("mean", "sd"):
+                row[f"{metric}_{key}"] = stats[key]
+            for seed, value in zip(SEEDS, stats["values"]):
+                row[f"{metric}_{seed}"] = value
+        contrasts.append(row)
+    target.mkdir()
+    for name, rows in (("checkpoints", checkpoints), ("fits", timings), ("contrasts", contrasts)):
+        with (target / f"{name}.csv").open("x", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+
+
+if __name__ == "__main__":
+    import argparse
+    import json
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description=export.__doc__)
+    parser.add_argument("aggregate", type=Path)
+    parser.add_argument("target", type=Path)
+    args = parser.parse_args()
+    export(json.loads(args.aggregate.read_text())["fits"], args.target)
