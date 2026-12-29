@@ -204,7 +204,10 @@ def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None, attention=
 def reference(descriptor, state, inputs, turn, *, mask=None):
     """Return the decoded team plus both sweeps and final-team scores in parity order."""
     model, net = _load(descriptor)
-    board = encode(state, inputs, turn, mask=mask)
+    return _decode(model, net, state, inputs, encode(state, inputs, turn, mask=mask))
+
+
+def _decode(model, net, state, inputs, board):
     legal = inputs["legal_actions"]
     embeddings = net.embed(board) if legal else None
 
@@ -215,3 +218,51 @@ def reference(descriptor, state, inputs, turn, *, mask=None):
 
     trace = []
     return dict(propose(state, inputs, model, scorer=score, trace=trace), trace=trace)
+
+
+def _native_macs(net, board, scores):
+    """Dense and attention multiply-accumulates in one Godot decode."""
+    def weights(module):
+        return sum(w.numel() for w in module.parameters() if w.ndim == 2)
+
+    work = len(board.cells) * (weights(net.project) + weights(net.convs))
+    work += len(board.options) * weights(net.option) + scores * weights(net.head)
+    if net.qkv is not None:
+        tokens = len(board.entities) + 2
+        actors = sum(entity.own for entity in board.entities)
+        work += tokens * (weights(net.qkv) + 2 * WIDTH * actors)
+    return work
+
+
+@torch.no_grad()
+def compare_attention(corpus, cnn, hybrid):
+    """Compare retained proposals on identical internal holdout decisions, without search."""
+    report = dict(decisions=0, changed_ids=[])
+    models = {}
+    for name, descriptor in (("cnn", cnn), ("hybrid", hybrid)):
+        model, net = _load(descriptor)
+        controls = {k: v for k, v in model.items()
+                    if k not in ("weights", "loss_before_step", "attention", "parameters")}
+        parameters = sum(p.numel() for p in net.parameters())
+        if (model["attention"] != (name == "hybrid") or model["parameters"] != parameters
+                or controls != report.setdefault("controls", controls)
+                or controls["corpus_sha256"] != corpus.sha256
+                or controls["train_ids_sha256"] != digest(corpus.manifest["splits"]["train"][:model["rows"]])):
+            raise ValueError("unmatched attention comparison")
+        models[name] = model, net
+        report[name] = dict(sha256=descriptor["sha256"], parameters=parameters,
+                            attention=model["attention"], native_macs=0)
+
+    for row in corpus.rows("holdout"):
+        board = encode(row["state"], row["inputs"], row["turn"])
+        orders = {}
+        for name, (model, net) in models.items():
+            result = _decode(model, net, row["state"], row["inputs"], board)
+            report[name]["native_macs"] += _native_macs(net, board, len(result["trace"]))
+            orders[name] = {a["unit_id"]: a for a in result["actions"]}
+        report["decisions"] += 1
+        if orders["cnn"] != orders["hybrid"]:
+            report["changed_ids"].append(row["row_id"])
+    if not report["decisions"]:
+        raise ValueError("empty attention holdout")
+    return report
