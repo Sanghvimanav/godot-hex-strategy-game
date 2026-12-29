@@ -13,7 +13,7 @@ from tactical_corpus import build_corpus
 
 
 def synthetic_sources(folder, godot, log):
-    seeds = [10201, 10202]
+    seeds = [10201, 10203]
     paths = []
     hashes = []
     for seed in seeds:
@@ -37,7 +37,7 @@ def reserve(pools):
 def synthetic_corpus(folder, godot, log):
     pairs, target, pools = synthetic_sources(folder, godot, log)
     return build_corpus(pairs, target, godot, log, reservation=reserve(pools),
-                        splits={10201: "train", 10202: "holdout"})
+                        splits={10201: "train", 10203: "holdout"})
 
 
 @unittest.skipUnless(os.getenv("GODOT"), "set GODOT after project import")
@@ -48,7 +48,7 @@ class CorpusTest(unittest.TestCase):
         cls.godot = os.environ["GODOT"]
         cls.log = cls.enterClassContext((folder / "verify.log").open("w"))
         cls.pairs, cls.target, cls.pools = synthetic_sources(folder, cls.godot, cls.log)
-        cls.options = dict(reservation=reserve(cls.pools), splits={10201: "train", 10202: "holdout"})
+        cls.options = dict(reservation=reserve(cls.pools), splits={10201: "train", 10203: "holdout"})
 
     def build(self, pairs, **changes):
         return build_corpus(pairs, self.target, self.godot, self.log, **(self.options | changes))
