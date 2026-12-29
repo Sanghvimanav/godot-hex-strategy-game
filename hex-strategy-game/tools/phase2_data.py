@@ -14,7 +14,11 @@ def verified(train, held, reservation):
         traces = []
         for trace, replay in pairs:
             request = trace["request"]
-            case = opening(request["seed"])
+            # Godot serializes JSON numbers as floats. Keep both replay records intact.
+            seed = request["seed"]
+            if type(seed) is float and seed.is_integer():
+                seed = int(seed)
+            case = opening(seed)
             initial = trace["initial"]
             family = reservation.require("training", initial)
             cells = [u["cell"] for u in case["initial"]["groups"][0]["units"]]

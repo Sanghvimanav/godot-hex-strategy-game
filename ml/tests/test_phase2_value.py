@@ -43,6 +43,19 @@ class ValueTest(unittest.TestCase):
         pools["training"] = [opening(i)["initial"] for i in range(10201, 10207)]
         cls.reservation = reserve_openings(pools, dict(rehearsal=[], calibration=[], comparison=[], reserved=[]))
 
+    def test_godot_seed_must_be_an_exact_catalogue_integer(self):
+        from phase2_data import verified
+        train, held = pair(10202), pair(10201)
+        for trace in train:
+            trace["request"]["seed"] = 10202.0
+        verified([train], [held], self.reservation)
+        self.assertIs(type(train[0]["request"]["seed"]), float)
+        for invalid in (True, 10202.5, 1000000.0, "10202", float("inf")):
+            for trace in train:
+                trace["request"]["seed"] = invalid
+            with self.subTest(seed=invalid), self.assertRaises(ValueError):
+                verified([train], [held], self.reservation)
+
     def test_only_replayed_reference_games_in_separate_training_families(self):
         from phase2_data import verified
         train, held = pair(10202), pair(10201)
