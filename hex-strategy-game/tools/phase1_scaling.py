@@ -1,8 +1,25 @@
 """Development-only E04-B. Use replay-verified phase1_generation snapshots."""
+import re
+
 from full_game_dev import digest
 from tactical_audit import decision_id
 
 TIERS = (178, 1000, 5000, 20000)
+
+
+def source_seed(row):
+    """Accept a generated decision or a historical tactical pair, never both."""
+    source = row.get("source")
+    if isinstance(source, dict):
+        if "seed" in source and "game_id" not in source:
+            seed = source["seed"]
+            if type(seed) is int and seed > 0:
+                return seed
+        elif "seed" not in source and isinstance(source.get("game_id"), str):
+            match = re.fullmatch(r"[a-z_]+-s([1-9][0-9]*)-challenger-(terran|zerg)", source["game_id"])
+            if match:
+                return int(match[1])
+    raise ValueError("invalid opening source")
 
 
 def freeze(rows, held, training_seeds, *, prefix=()):
@@ -11,13 +28,18 @@ def freeze(rows, held, training_seeds, *, prefix=()):
     The caller supplies the approved training allocation and untransformed
     snapshots. Reject unexpected provenance and overlap even if targets differ.
     """
-    excluded = {digest([r["state"], r["inputs"]]) for r in held}
+    excluded = set()
+    for row in held:
+        if source_seed(row) in training_seeds:
+            raise ValueError("held-out seed in training allocation")
+        excluded.add(digest([row["state"], row["inputs"]]))
     unique = {}
     for row in rows:
+        seed = source_seed(row)
         source = row["source"]
         if (set(row) != {"state", "inputs", "turn", "source", "labels", "row_id"}
                 or set(source) != {"seed", "turn", "arm", "perspective_group"}
-                or source["seed"] not in training_seeds or source["arm"] not in ("reference", "explore")
+                or seed not in training_seeds or source["arm"] not in ("reference", "explore")
                 or digest([row["state"], row["inputs"]]) in excluded):
             raise ValueError("unexpected or held-out source")
         key = decision_id(row)

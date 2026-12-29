@@ -46,6 +46,7 @@ def load_model(directory, arm):
 def load_split(directory, arm="e02adam"):
     from full_game_dev import digest
     from tactical_corpus import _Corpus
+    from phase1_scaling import source_seed
 
     frozen = json.loads((directory / f"{arm}-predeclared.json").read_bytes())["frozen_conditions"]
     data = json.loads((directory / "corpus.json").read_bytes())
@@ -54,7 +55,7 @@ def load_split(directory, arm="e02adam"):
         raise ValueError("Unexpected corpus manifest")
     train, held = [], []
     for row in corpus.rows():
-        if any(f"-s{seed}-" in row["source"]["game_id"] for seed in frozen["holdout"]):
+        if source_seed(row) in frozen["holdout"]:
             held.append(row)
         elif team(row):
             train.append(row)
