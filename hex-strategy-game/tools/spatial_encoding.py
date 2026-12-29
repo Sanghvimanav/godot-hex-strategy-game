@@ -101,7 +101,7 @@ def encode(state, inputs, turn, *, mask=None, rotation=0, reflected=False):
             raise ValueError("observation outside board mask")
         return indices[tuple(point)]
 
-    entities, actors, own = [], {}, set()
+    entities, actors, own, enemy = [], {}, set(), set()
     for group in sorted(state["groups"], key=lambda group: group["name"] != side):
         allied = group["name"] == side
         for unit in group["units"]:
@@ -109,8 +109,7 @@ def encode(state, inputs, turn, *, mask=None, rotation=0, reflected=False):
             if uid in actors:
                 raise ValueError("duplicate observed unit")
             actors[uid] = len(entities)
-            if allied:
-                own.add(tuple(unit["cell"]))
+            (own if allied else enemy).add(tuple(unit["cell"]))
             capability = inputs["capabilities"][str(uid)]
             condition = {k: deepcopy(v) for k, v in unit.items() if k not in {"unit_id", "def_path", "cell"}}
             abilities = {key: {k: deepcopy(v) for k, v in config.items() if k not in {"key", "name", "color"}}
@@ -137,7 +136,7 @@ def encode(state, inputs, turn, *, mask=None, rotation=0, reflected=False):
     for cell in original:
         visibility = visible[cell]
         channels.append(tuple(map(int, (visibility == "unseen", visibility == "empty",
-                                        cell in own, visibility == "occupied" and cell not in own,
+                                        cell in own, cell in enemy,
                                         cell == home, cell == goal))))
         q, r = transform(cell)
         neighbors.append(tuple(transformed.get((q+dq, r+dr), -1) for dq, dr in DIRECTIONS))
