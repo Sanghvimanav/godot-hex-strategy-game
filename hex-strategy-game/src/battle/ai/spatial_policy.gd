@@ -170,7 +170,7 @@ func embed(view: Dictionary, inputs: Dictionary, model: Dictionary) -> void:
 		var target := _cell(order.end_point)
 		var action: Dictionary = inputs.capabilities[str(int(order.unit_id))].actions[order.action_key]
 		var area := HexGrid.get_aoe_tiles(source, target, action.get("area_of_effect", {}))
-		area = area.filter(cells.has)
+		area = area.filter(func(point): return cells.has(point))
 		var x: PackedFloat64Array = cells[source].duplicate()
 		x.append_array(cells[target])
 		x.append_array(_pool(cells, order.path.map(_cell)))
