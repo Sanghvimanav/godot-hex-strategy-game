@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from full_game_dev import digest
-from proposal_model import verify_parent
+from handwritten_arena import clean_revision
 from tactical_training import verify_pair
 
 
@@ -16,7 +16,13 @@ class Audit:
 
 
 def audit_generation(pairs, plan_path, godot, log, *, checkpoint=None, remaining_seconds=30):
-    """Reconstruct the registered pairs. remaining_seconds applies per replay."""
+    """Reconstruct every registered pair, allowing remaining_seconds per replay.
+
+    Supply (bundle, folder) tuples as for proposal_model.train, in any order.
+    For the original fresh-start pilot, put the clean frozen checkout's tools
+    first on PYTHONPATH so its verifier and Godot project supply the replay.
+    Keep both report and pairs private. Only the report omits raw histories.
+    """
     raw = Path(plan_path).read_bytes()
     plan = json.loads(raw)
     plan_digest = hashlib.sha256(raw).hexdigest()
@@ -25,7 +31,10 @@ def audit_generation(pairs, plan_path, godot, log, *, checkpoint=None, remaining
     seeds = [bundle["training_export"]["seed"] for bundle, _ in ordered]
     if not seeds or seeds != sorted(dataset["seeds"]) or len(set(seeds)) != len(seeds):
         raise ValueError("require every registered pair exactly once")
+    # The original fresh-start exporter predates the clean-checkout guard.
+    revision = clean_revision()
     if checkpoint:
+        from proposal_model import verify_parent
         record = plan["record"]
         parent = record["frozen_conditions"]["challenger"]["model_or_checkpoint"]
         training = record["pipeline"]["training_source_ids"]
@@ -41,6 +50,8 @@ def audit_generation(pairs, plan_path, godot, log, *, checkpoint=None, remaining
             raise ValueError("generation plan changed during replay")
         verified.append(pair)
         sources.append(dict(pair["training_export"], **summarize_decisions(pair["rows"])))
+    if clean_revision() != revision:
+        raise ValueError("frozen exporter revision changed")
     report = summarize_decisions(row for pair in verified for row in pair["rows"])
     return Audit(dict(report, sources=sources), verified)
 
