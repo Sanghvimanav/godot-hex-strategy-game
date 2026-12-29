@@ -9,15 +9,31 @@ hardware and time limit before any comparison. Keep all evidence private.
 
 ## Supervised interface
 
-1. Exclude previous allocations using the [opening ledger](tactical-openings.md).
-   The adapter rejects training seeds, fixture 20001 and calibration 20201–20202.
-   The operator remains responsible for other prior uses and checkpoint ancestry.
+V2.1 records retain their original plans for replay at the recorded revision.
+They cannot authorize a new comparison. The synthetic
+`rehearse(folder, godot, checkpoint)` uses exposed seed 20001 only and
+requires no fresh allocation.
+
+1. Prepare the complete private [opening ledger](tactical-openings.md)
+   for [V2.2A reservations](../../hex-strategy-game/tools/tactical_reservations.py).
+   Set `allocation = dict(pool=pool, pools=pools, history=history)`.
+   Choose `development`, `diagnostic` or `selection` for `pool`. Map each of
+   those names plus `training` and `v22` to a nonempty list of initial states
+   in `pools`. Map `rehearsal`, `calibration`, `comparison` and `reserved` to
+   lists of previously used or allocated initial states in `history`.
+   Include empty lists for categories without prior use. The operator
+   supplies all local history and verifies checkpoint ancestry.
 2. From a clean imported checkout, call
-   `plan = preflight(godot, seeds, seconds_cap, checkpoint)` with
+   `plan = preflight(godot, seeds, seconds_cap, checkpoint, **allocation)` with
    `checkpoint = {"path": str(private_absolute_path), "sha256": retained_digest}`.
-   Bind the plan to the Experiment record. The local path is private.
+   Each seed must belong to the chosen pool. Public formations, known
+   exposures, prior reservations and independent V2.2 openings stay excluded
+   across rotations, reflections and relabeling. Bind the plan, including the
+   pool and allocation digest, to the Experiment record. Keep paths private.
 3. Only under separate activation and admission, reserve two games before
-   each `run_pair(plan, seed, folder, godot, remaining_seconds, authorized=True)`.
+   each `run_pair(plan, seed, folder, godot, remaining_seconds, authorized=True, **allocation)`.
+   Supply the current ledger. Any change to the frozen allocation or prior
+   history blocks dispatch and requires a new preflight.
    Use a new absolute Path outside the checkout. The controller owns unique
    dispatch, cumulative costs, monitoring and the external hard timeout.
    Each run includes full replay. Charge failures and retain partial output.
