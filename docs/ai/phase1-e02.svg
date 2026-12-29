@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 350" font-family="system-ui, sans-serif" font-size="14" fill="#172842">
+<title>Conditional C0 scores at the six recorded updates</title>
+<rect width="920" height="350" fill="#fafbfc"/>
+<text x="60" y="33" font-size="18" font-weight="bold">Cross-entropy (nats)</text>
+<path stroke="#ccd6e0" d="M60 255h360"/><text x="52" y="260" text-anchor="end">0</text>
+<path stroke="#ccd6e0" d="M60 205h360"/><text x="52" y="210" text-anchor="end">1</text>
+<path stroke="#ccd6e0" d="M60 155h360"/><text x="52" y="160" text-anchor="end">2</text>
+<path stroke="#ccd6e0" d="M60 105h360"/><text x="52" y="110" text-anchor="end">3</text>
+<path stroke="#ccd6e0" d="M60 55h360"/><text x="52" y="60" text-anchor="end">4</text>
+<text x="60" y="279" text-anchor="middle">0</text>
+<text x="132" y="279" text-anchor="middle">3</text>
+<text x="204" y="279" text-anchor="middle">25</text>
+<text x="276" y="279" text-anchor="middle">50</text>
+<text x="348" y="279" text-anchor="middle">100</text>
+<text x="420" y="279" text-anchor="middle">200</text>
+<polyline points="60,133.16 132,133.17 204,133.23 276,133.34 348,133.94 420,166.5" stroke="#07689b" stroke-width="2.5" fill="none" />
+<circle cx="60" cy="133.16" r="3.5" fill="#07689b"/>
+<circle cx="132" cy="133.17" r="3.5" fill="#07689b"/>
+<circle cx="204" cy="133.23" r="3.5" fill="#07689b"/>
+<circle cx="276" cy="133.34" r="3.5" fill="#07689b"/>
+<circle cx="348" cy="133.94" r="3.5" fill="#07689b"/>
+<circle cx="420" cy="166.5" r="3.5" fill="#07689b"/>
+<path d="M100 322h42" stroke="#07689b" stroke-width="3" /><text x="152" y="327">SGD train</text>
+<polyline points="60,134.15 132,134.16 204,134.22 276,134.33 348,134.94 420,158.22" stroke="#07689b" stroke-width="2.5" fill="none" stroke-dasharray="6 4"/>
+<circle cx="60" cy="134.15" r="3.5" fill="#07689b"/>
+<circle cx="132" cy="134.16" r="3.5" fill="#07689b"/>
+<circle cx="204" cy="134.22" r="3.5" fill="#07689b"/>
+<circle cx="276" cy="134.33" r="3.5" fill="#07689b"/>
+<circle cx="348" cy="134.94" r="3.5" fill="#07689b"/>
+<circle cx="420" cy="158.22" r="3.5" fill="#07689b"/>
+<path d="M290 322h42" stroke="#07689b" stroke-width="3" stroke-dasharray="6 4"/><text x="342" y="327">SGD held</text>
+<polyline points="60,133.16 132,133.79 204,166.64 276,187.93 348,213.85 420,241.49" stroke="#aa430a" stroke-width="2.5" fill="none" />
+<circle cx="60" cy="133.16" r="3.5" fill="#aa430a"/>
+<circle cx="132" cy="133.79" r="3.5" fill="#aa430a"/>
+<circle cx="204" cy="166.64" r="3.5" fill="#aa430a"/>
+<circle cx="276" cy="187.93" r="3.5" fill="#aa430a"/>
+<circle cx="348" cy="213.85" r="3.5" fill="#aa430a"/>
+<circle cx="420" cy="241.49" r="3.5" fill="#aa430a"/>
+<path d="M480 322h42" stroke="#aa430a" stroke-width="3" /><text x="532" y="327">AdamW train</text>
+<polyline points="60,134.15 132,134.79 204,162.4 276,175.08 348,159.55 420,95.25" stroke="#aa430a" stroke-width="2.5" fill="none" stroke-dasharray="6 4"/>
+<circle cx="60" cy="134.15" r="3.5" fill="#aa430a"/>
+<circle cx="132" cy="134.79" r="3.5" fill="#aa430a"/>
+<circle cx="204" cy="162.4" r="3.5" fill="#aa430a"/>
+<circle cx="276" cy="175.08" r="3.5" fill="#aa430a"/>
+<circle cx="348" cy="159.55" r="3.5" fill="#aa430a"/>
+<circle cx="420" cy="95.25" r="3.5" fill="#aa430a"/>
+<path d="M670 322h42" stroke="#aa430a" stroke-width="3" stroke-dasharray="6 4"/><text x="722" y="327">AdamW held</text>
+<text x="520" y="33" font-size="18" font-weight="bold">Top-1 accuracy</text>
+<path stroke="#ccd6e0" d="M520 255h360"/><text x="512" y="260" text-anchor="end">0%</text>
+<path stroke="#ccd6e0" d="M520 205h360"/><text x="512" y="210" text-anchor="end">25%</text>
+<path stroke="#ccd6e0" d="M520 155h360"/><text x="512" y="160" text-anchor="end">50%</text>
+<path stroke="#ccd6e0" d="M520 105h360"/><text x="512" y="110" text-anchor="end">75%</text>
+<path stroke="#ccd6e0" d="M520 55h360"/><text x="512" y="60" text-anchor="end">100%</text>
+<text x="520" y="279" text-anchor="middle">0</text>
+<text x="592" y="279" text-anchor="middle">3</text>
+<text x="664" y="279" text-anchor="middle">25</text>
+<text x="736" y="279" text-anchor="middle">50</text>
+<text x="808" y="279" text-anchor="middle">100</text>
+<text x="880" y="279" text-anchor="middle">200</text>
+<polyline points="520,232.71 592,231.43 664,222.52 736,217.42 808,204.68 880,187.48" stroke="#07689b" stroke-width="2.5" fill="none" />
+<circle cx="520" cy="232.71" r="3.5" fill="#07689b"/>
+<circle cx="592" cy="231.43" r="3.5" fill="#07689b"/>
+<circle cx="664" cy="222.52" r="3.5" fill="#07689b"/>
+<circle cx="736" cy="217.42" r="3.5" fill="#07689b"/>
+<circle cx="808" cy="204.68" r="3.5" fill="#07689b"/>
+<circle cx="880" cy="187.48" r="3.5" fill="#07689b"/>
+<polyline points="520,240.86 592,240.86 664,218.64 736,210.56 808,196.41 880,192.37" stroke="#07689b" stroke-width="2.5" fill="none" stroke-dasharray="6 4"/>
+<circle cx="520" cy="240.86" r="3.5" fill="#07689b"/>
+<circle cx="592" cy="240.86" r="3.5" fill="#07689b"/>
+<circle cx="664" cy="218.64" r="3.5" fill="#07689b"/>
+<circle cx="736" cy="210.56" r="3.5" fill="#07689b"/>
+<circle cx="808" cy="196.41" r="3.5" fill="#07689b"/>
+<circle cx="880" cy="192.37" r="3.5" fill="#07689b"/>
+<polyline points="520,232.71 592,195.13 664,189.39 736,147.36 808,106.59 880,73.47" stroke="#aa430a" stroke-width="2.5" fill="none" />
+<circle cx="520" cy="232.71" r="3.5" fill="#aa430a"/>
+<circle cx="592" cy="195.13" r="3.5" fill="#aa430a"/>
+<circle cx="664" cy="189.39" r="3.5" fill="#aa430a"/>
+<circle cx="736" cy="147.36" r="3.5" fill="#aa430a"/>
+<circle cx="808" cy="106.59" r="3.5" fill="#aa430a"/>
+<circle cx="880" cy="73.47" r="3.5" fill="#aa430a"/>
+<polyline points="520,240.86 592,188.33 664,188.33 736,168.13 808,172.17 880,158.03" stroke="#aa430a" stroke-width="2.5" fill="none" stroke-dasharray="6 4"/>
+<circle cx="520" cy="240.86" r="3.5" fill="#aa430a"/>
+<circle cx="592" cy="188.33" r="3.5" fill="#aa430a"/>
+<circle cx="664" cy="188.33" r="3.5" fill="#aa430a"/>
+<circle cx="736" cy="168.13" r="3.5" fill="#aa430a"/>
+<circle cx="808" cy="172.17" r="3.5" fill="#aa430a"/>
+<circle cx="880" cy="158.03" r="3.5" fill="#aa430a"/>
+</svg>
