@@ -5,8 +5,8 @@ from tactical_audit import decision_id
 TIERS = (178, 1000, 5000, 20000)
 
 
-def freeze(rows, held, training_seeds):
-    """Hash order gives one deterministic permutation before prefix sampling.
+def freeze(rows, held, training_seeds, *, prefix=()):
+    """Keep the frozen ID prefix intact, then order new decisions by hash.
 
     The caller supplies the approved training allocation and untransformed
     snapshots. Reject unexpected provenance and overlap even if targets differ.
@@ -24,7 +24,11 @@ def freeze(rows, held, training_seeds):
         if not key or key != row["row_id"] or not row["labels"]["proposal"]["plans"][0]["actions"]:
             raise ValueError("invalid generation example")
         unique.setdefault(key, row)
-    ordered = [unique[k] for k in sorted(unique)]
+    prior = set(prefix)
+    if len(prior) != len(prefix) or not prior.issubset(unique):
+        raise ValueError("missing or repeated frozen decision")
+    ordered = [unique[k] for k in prefix]
+    ordered.extend(unique[k] for k in sorted(unique.keys() - prior))
     return {n: ordered[:n] for n in TIERS if n <= len(ordered)}
 
 
