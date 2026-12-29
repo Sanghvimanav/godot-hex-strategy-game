@@ -26,26 +26,27 @@ def _example(item, side, turn, request):
     return dict(row, row_id=decision_id(row))
 
 
-def compare(seeds, reservation, run):
+def compare(seeds, reservation, run, *, include_narrow=True):
     """run(request, replay) launches a fresh supervised Godot process each time.
 
     Abort on the first failure. Charge failures through the caller's controller.
     Never mix the narrow teacher into the full-root corpus.
     """
+    arms = ARMS if include_narrow else ("reference", "explore")
     cases = reserve(seeds, [])
     for case in cases:
         reservation.require("training", case["initial"])
     if not cases:
         raise ValueError("no training openings")
-    examples = {arm: {} for arm in ARMS}
-    positions = {arm: {} for arm in ARMS}
+    examples = {arm: {} for arm in arms}
+    positions = {arm: {} for arm in arms}
     elapsed = Counter()
-    terminations = {arm: Counter() for arm in ARMS}
+    terminations = {arm: Counter() for arm in arms}
     simulations = Counter()
     alternatives = Counter()
     for case in cases:
         cells = [u["cell"] for u in case["initial"]["groups"][0]["units"]]
-        for arm in ARMS:
+        for arm in arms:
             start = time.monotonic()
             request = dict(seed=case["seed"], cells=cells, arm=arm)
             trace = run(request, False)
@@ -77,7 +78,7 @@ def compare(seeds, reservation, run):
             elapsed[arm] += time.monotonic() - start
 
     report = {}
-    for arm in ARMS:
+    for arm in arms:
         common = positions[arm].keys() & positions["reference"].keys()
         matched = sum(positions[arm][k] == positions["reference"][k] for k in common)
         by_side = Counter(r["source"]["perspective_group"] for r in examples[arm].values())

@@ -103,3 +103,11 @@ class ComparisonTest(unittest.TestCase):
         self.assertEqual(report["narrow"]["matched_targets"], 2)
         self.assertEqual(report["narrow"]["common_positions"], 4)
         self.assertEqual(len(examples), 4)
+
+        def full_only(request, replay):
+            self.assertNotEqual(request["arm"], "narrow")
+            return run(request, replay)
+
+        full, snapshot = compare([10201], self.reservation, full_only, include_narrow=False)
+        self.assertEqual(set(full), {"reference", "explore"})
+        self.assertEqual(snapshot, examples)
