@@ -31,6 +31,14 @@ def measure(model, batch):
 
 def fit(rows, holdout, poll, *, steps, optimizer, rate, rotate=False, demos=(), seed=225,
         scaling=False, sampler_seed=None, checkpoints=None, checkpoint=None):
+    """Train continuously, measuring at the update numbers in checkpoints.
+
+    With scaling=True, checkpoint(step, weights) receives an independent
+    snapshot at each measurement. seed initializes the model and sampler_seed
+    optionally sets a separate seed for drawing minibatches.
+    """
+    if checkpoint is not None and not scaling:
+        raise ValueError("checkpoint callback requires scaling=True")
     started = time.monotonic()
     families = defaultdict(list)
     for row in demos:

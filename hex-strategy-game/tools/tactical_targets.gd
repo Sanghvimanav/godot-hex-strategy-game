@@ -38,16 +38,17 @@ static func capture(row: Dictionary, side: String, other: String, choice: Dictio
 		if row.insertion.before.size() != row.insertion.after.size() \
 				or row.insertion.before.size() > choice.settings.own_max_plans:
 			return false
-	if row.has("models"):
-		# Both seats use learned proposals. Replay verifies each directly.
+	if choice.settings.has("proposal_checkpoint"):
 		var model: Dictionary = diagnostics.get("learned_proposal", {})
 		if model.get("sha256") != choice.settings.proposal_checkpoint.sha256:
 			return false
-		row.models[side] = model
-	elif choice.settings.has("proposal_checkpoint"):
-		row.learned = diagnostics.get("learned_proposal", {})
-		if row.learned.get("sha256") != choice.settings.proposal_checkpoint.sha256:
-			return false
+		if row.has("models"):
+			row.models[side] = model
+		else:
+			row.learned = model
+	elif row.has("models"):
+		return false
+	if row.has("learned") and choice.settings.has("proposal_checkpoint"):
 		if diagnostics.has("proposal_timing_usec"):
 			# Replay verifies orders and work independently of machine speed.
 			var times = diagnostics.proposal_timing_usec if saved.is_empty() else saved.get("proposal_timing_usec")

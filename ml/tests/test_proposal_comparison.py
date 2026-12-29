@@ -244,4 +244,14 @@ class ComparisonTest(unittest.TestCase):
                 limits.append(settings)
             self.assertEqual(*limits)
         self.assertEqual(comparison.verify_pair(plan, self.folder, self.godot, 30), attempt)
-        self.assertEqual(comparison.report(plan, [self.folder])["games"], 2)
+        report = comparison.report(plan, [self.folder])
+        self.assertEqual(report["games"], 2)
+        self.assertNotIn("matched_control", report["timing"])
+        for row in [report, *report["by_game"]]:
+            for key in ("paired_decisions", "candidate_changes", "order_changes", "first_change"):
+                self.assertNotIn(key, row)
+        for seat in ("learned", "control"):
+            overall = report[seat]["overall"]
+            self.assertNotIn("score", overall)
+            self.assertIsNone(overall["resolved_only_score"])
+            self.assertEqual(overall["caps"], 2)

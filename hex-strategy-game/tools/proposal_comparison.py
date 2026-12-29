@@ -63,7 +63,8 @@ def _conditions(godot, seeds, seconds_cap, checkpoint, control):
     suite = _Comparison(checkpoint, _resolve_checkpoint(godot, control) if control is not None else None)
     plan = calibration.preflight(godot, seeds, seconds_cap)
     return dict(plan, purpose="proposal_comparison", checkpoint=checkpoint, roster=suite._roster(),
-                suite=suite.identity, timing="wall seconds including matched control searches and replay",
+                suite=suite.identity, timing=("wall seconds including replay" if control is not None else
+                                             "wall seconds including matched control searches and replay"),
                 **suite.extra)
 
 
@@ -157,17 +158,18 @@ def team_digest(actions):
     return digest(sorted(actions, key=lambda a: a["unit_id"]))
 
 
-def _game(seed, game, side, timings):
+def _game(seed, game, side, timings, head_to_head):
     if game["challenger_group"] != side:
         raise ValueError("incorrect faction swap")
     other = game["champion_group"]
     row = dict(seed=seed, sentinel=side, winner=game["winner_group"], reason=game["termination_reason"],
-               paired_decisions=len(game["history"]), replacements=0, candidate_changes=0,
-               order_changes=0, learned_selected=0, first_change=None)
+               replacements=0, learned_selected=0)
+    if not head_to_head:
+        row.update(paired_decisions=len(game["history"]), candidate_changes=0, order_changes=0, first_change=None)
     for turn in game["history"]:
         timings["learned"].append(turn["decision_times_ms"][side])
         timings["control"].append(turn["decision_times_ms"][other])
-        if "models" in turn:
+        if head_to_head:
             model = turn["models"][side]
             row["replacements"] += model["replaced"]
             row["learned_selected"] += team_digest(turn[side + "_actions"]) == team_digest(model["actions"])
@@ -194,7 +196,12 @@ def _timing(samples):
 def report(plan, folders):
     pending = set(plan["seeds"])
     failures, games = {}, []
-    timings = dict(control=[], learned=[], matched_control=[])
+    head_to_head = "control" in plan
+    timings = dict(control=[], learned=[])
+    metrics = ["replacements", "learned_selected"]
+    if not head_to_head:
+        timings["matched_control"] = []
+        metrics.extend(("paired_decisions", "candidate_changes", "order_changes"))
     elapsed = 0
     for folder in folders:
         attempt, pair = _read(plan, folder)
@@ -208,12 +215,11 @@ def report(plan, folders):
             failures[seed] = attempt["failure"]
         else:
             for game, side in zip(pair["games"], calibration.SIDES, strict=True):
-                games.append(_game(seed, game, side, timings))
-    counts = {key: sum(g[key] for g in games)
-              for key in ("paired_decisions", "replacements", "candidate_changes", "order_changes", "learned_selected")}
+                games.append(_game(seed, game, side, timings, head_to_head))
+    counts = {key: sum(g[key] for g in games) for key in metrics}
     if plan["purpose"] == "fixture" or failures or pending or elapsed > plan["seconds_cap"]:
         verdict, why = "inconclusive", "Fixture, incomplete sample or exceeded allocation."
-    elif "control" in plan:
+    elif head_to_head:
         verdict, why = "observed", "Head-to-head games recorded. Assess paired scores across initializations."
     elif counts["order_changes"]:
         verdict, why = "observed", "At least one matched search changed orders. Strength remains untested statistically."
@@ -221,9 +227,17 @@ def report(plan, folders):
         verdict, why = "negative", "Candidate sets changed but search selected the same orders throughout."
     else:
         verdict, why = "negative", "No distinct candidate set or selected orders on these observations."
+
+    def scores(learned):
+        result = calibration._scores(games, learned)
+        if head_to_head:
+            for row in result.values():
+                row["resolved_only_score"] = row.pop("score")
+        return result
+
     return dict(plan_sha256=digest(plan), checkpoint_sha256=plan["checkpoint"]["sha256"],
                 game_charges=len(games)+2*len(failures), games=len(games), failures=failures,
                 elapsed_seconds=elapsed, pending=sorted(pending), training_rows=0, incremental_usd=0,
-                learned=calibration._scores(games, True), control=calibration._scores(games, False),
+                learned=scores(True), control=scores(False),
                 timing={k: _timing(v) for k, v in timings.items()}, by_game=games,
                 verdict=verdict, explanation=why, **counts)

@@ -27,6 +27,12 @@ class Schedules(unittest.TestCase):
         self.assertTrue(any(not torch.equal(v, second[k]) for k, v in first.items()))
         self.assertNotEqual(draws, run(225, 226, "SGD")[0])
 
+    def test_snapshots_require_scaling(self):
+        rows = decisions()
+        with self.assertRaisesRegex(ValueError, "scaling"):
+            fit(rows, rows[:2], lambda: None, steps=1, optimizer="SGD", rate=.1,
+                checkpoints=(1,), checkpoint=lambda step, weights: None)
+
     def test_snapshots_match_uninterrupted_adamw_and_report_factions(self):
         rows = decisions()
         saved = {}
@@ -86,20 +92,65 @@ class Analysis(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             analyze(fits)
 
+    def comparison(self, outcomes):
+        from full_game_dev import digest
+        from tactical_openings import opening
+
+        starts = list(range(20021, 20041))
+        initializations = list(range(225, 230))*4
+        pools = {name: [opening(seed)["initial"]] for name, seed in
+                 zip(("training", "diagnostic", "selection", "v22"), (10201, 20012, 20013, 20014))}
+        pools["development"] = [opening(seed)["initial"] for seed in starts]
+        history = dict(rehearsal=[], calibration=[], comparison=[], reserved=[], practice=[])
+        allocation = dict(pool="development", pools=pools, history=history)
+        protocol = dict(openings=starts, initializations=initializations, allocation_sha256=digest(allocation))
+        frozen = {str(seed): dict(pool="development", seeds=starts[i::5],
+                                  reservation_sha256=digest([pools, history]),
+                                  control=dict(sha256=digest([seed, 200])),
+                                  checkpoint=dict(sha256=digest([seed, 500])))
+                  for i, seed in enumerate(range(225, 230))}
+        pairs = [dict(attempt=dict(seed=starts[i], failure=None, plan_sha256=digest(frozen[str(initializations[i])])),
+                      outcomes=result) for i, result in enumerate(outcomes)]
+        return dict(pairs=pairs, protocol=protocol, allocation=allocation, frozen=frozen)
+
+    def test_games_bind_swaps_to_reserved_openings_and_both_frozen_models(self):
+        from phase1_schedules import games
+
+        for invalid in ("duplicate", "order", "allocation", "control", "checkpoint", "failed", "seed"):
+            args = self.comparison([("win", "win")]*20)
+            pairs = args["pairs"]
+            if invalid == "duplicate":
+                pairs[-1] = pairs[4]
+            elif invalid == "order":
+                pairs.reverse()
+            elif invalid == "allocation":
+                args["allocation"]["pools"]["development"].pop()
+            elif invalid == "failed":
+                pairs[-1]["attempt"]["failure"] = "TimeoutError"
+            elif invalid == "seed":
+                args["protocol"]["initializations"].reverse()
+            else:
+                args["frozen"]["229"][invalid]["sha256"] = "a"*64
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                games(**args)
+
     def test_games_bootstrap_whole_openings_and_require_complete_evidence(self):
         from phase1_schedules import games
 
-        split = games([("win", "loss")]*20)
+        def score(results):
+            return games(**self.comparison(results))
+
+        split = score([("win", "loss")]*20)
         self.assertEqual(split["primary"]["interval"], [.5, .5])
         self.assertEqual(split["terran"]["win"], 20)
         self.assertFalse(split["recommend"])
-        self.assertEqual(games([("win", "win")]*19)["pending"], 1)
-        self.assertFalse(games([("win", "win")]*19)["recommend"])
-        capped = games([("win", "cap")]*20)
+        self.assertEqual(score([("win", "win")]*19)["pending"], 1)
+        self.assertFalse(score([("win", "win")]*19)["recommend"])
+        capped = score([("win", "cap")]*20)
         self.assertFalse(capped["recommend"])
         self.assertEqual(capped["primary"]["mean"], .75)
         self.assertEqual(capped["caps_as_losses"]["mean"], .5)
-        self.assertTrue(games([("win", "draw")]*20)["recommend"])
+        self.assertTrue(score([("win", "draw")]*20)["recommend"])
 
     def test_export_limits_public_data_to_fit_statistics_and_contrasts(self):
         import csv

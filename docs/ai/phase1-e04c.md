@@ -16,6 +16,8 @@ Freeze the selected schedule and all five checkpoint/control pairs before play. 
 
 Score wins as 1, draws and turn limits as ½, losses as 0. Report turn limits separately and repeat with limits scored as losses. Give faction results and a 95% percentile interval on the mean opening score from 10,000 bootstrap resamples of whole opening pairs with replacement using Random(225). Recommend changing the development schedule only for complete results with ≥80% games resolved before the turn limit and a primary lower bound above ½. Otherwise retain the control.
 
+For head-to-head play, the per-initialization comparison reports label the score excluding turn limits as `resolved_only_score`. They omit same-observation search diagnostics because each model plays its own seat. Use `phase1_schedules.games` for the primary score and recommendation. It checks the ordered pair receipts against the reserved development openings and the five frozen plans, each binding both exported checkpoint hashes. The operator verifies replay and checkpoint provenance before aggregation.
+
 ## Limits
 
 Allow 600 worker seconds per fit (12,000 total) and 3,600 worker seconds for games (40 games plus 40 replays). Apply the stricter shared daily limits, AC power, zero incremental spend and controller admission throughout. Stop on failed verification, unsafe conditions, insufficient budget or a binding cap. Mark unfinished comparisons pending. No automatic retries, campaign activation or promotion.

@@ -2,9 +2,13 @@
 from itertools import product
 import math
 import random
+import re
 from statistics import fmean, stdev
 
+from full_game_dev import digest
 from phase1_scaling import summarize
+from tactical_openings import reserve
+from tactical_reservations import reserve_openings
 
 SEEDS = range(225, 230)
 TIERS = (178, 1000)
@@ -72,10 +76,48 @@ def analyze(curves):
                 selected=min(eligible)[1] if eligible else None)
 
 
-def games(pairs):
-    """Verified (Terran, Zerg) results from the longer checkpoint's perspective."""
+def games(pairs, *, protocol, allocation, frozen):
+    """Score ordered verified receipts against the pre-play E04-C game manifest.
+
+    The operator verifies replays and exports before supplying each attempt
+    with its (Terran, Zerg) outcomes from the longer checkpoint's perspective.
+    """
+    starts = protocol["openings"]
+    order = list(SEEDS)*4
+    if (len(starts) != 20 or protocol["initializations"] != order or set(frozen) != set(map(str, SEEDS))
+            or allocation["pool"] != "development" or digest(allocation) != protocol["allocation_sha256"]):
+        raise ValueError("expected frozen E04-C opening and initialization schedule")
+    pools, history = allocation["pools"], allocation["history"]
+    reservation = reserve_openings(pools, history)
+    for case in reserve([], starts):
+        reservation.require("development", case["initial"])
+    key = digest([pools, history])
+    plans = {}
+    models = set()
+    for index, seed in enumerate(SEEDS):
+        plan = frozen[str(seed)]
+        if (plan["pool"] != "development" or plan["reservation_sha256"] != key
+                or plan["seeds"] != starts[index::5]):
+            raise ValueError("comparison differs from reserved schedule")
+        for seat in ("control", "checkpoint"):
+            model = plan.get(seat, {}).get("sha256", "")
+            if not re.fullmatch("[a-f0-9]{64}", model) or model in models:
+                raise ValueError("expected five distinct checkpoint and control pairs")
+            models.add(model)
+        plans[seed] = digest(plan)
+    if len(pairs) > len(starts):
+        raise ValueError("unexpected extra opening")
+    for i, pair in enumerate(pairs):
+        receipt = pair["attempt"]
+        if (receipt["failure"] is not None or receipt["seed"] != starts[i]
+                or receipt["plan_sha256"] != plans[order[i]]):
+            raise ValueError("failed or mismatched comparison receipt")
+    return _score([pair["outcomes"] for pair in pairs])
+
+
+def _score(pairs):
     scores = dict(win=1, draw=.5, loss=0, cap=.5)
-    if len(pairs) > 20 or any(len(pair) != 2 or set(pair)-scores.keys() for pair in pairs):
+    if any(len(pair) != 2 or set(pair)-scores.keys() for pair in pairs):
         raise ValueError("expected up to 20 complete faction swaps")
 
     def interval(points):
