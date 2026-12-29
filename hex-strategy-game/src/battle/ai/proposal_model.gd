@@ -1,6 +1,7 @@
 extends RefCounted
 ## Native CPU inference with one legal team decoder across checkpoint formats.
 const Inputs = preload("res://src/battle/ai/proposal_inputs.gd")
+const Spatial = preload("res://src/battle/ai/spatial_policy.gd")
 const LINEAR := "tactical_orders_v1"
 const SYNTHETIC := "synthetic_move_v1"
 
@@ -18,7 +19,7 @@ static func load_checkpoint(descriptor: Dictionary) -> Dictionary:
 	if hash.finish().hex_encode() != descriptor.sha256:
 		return {}
 	var model = JSON.parse_string(raw.get_string_from_utf8())
-	if not model is Dictionary or model.get("format") not in [LINEAR, SYNTHETIC]:
+	if not model is Dictionary or model.get("format") not in [LINEAR, SYNTHETIC, Spatial.FORMAT]:
 		return {}
 	# The original Epoch 3 export predates explicit input versioning.
 	if model.format == LINEAR and not model.has("input_schema"):
@@ -36,6 +37,8 @@ static func load_checkpoint(descriptor: Dictionary) -> Dictionary:
 	for field in ["epoch", "rows"]:
 		if not model.get(field) is float or model[field] < 1 or model[field] != floorf(model[field]):
 			return {}
+	if model.format == Spatial.FORMAT:
+		return model if Spatial.prepare(model) else {}
 	if model.format == SYNTHETIC:
 		return model if _valid_weight(model.get("move_bonus")) else {}
 	if not model.get("weights") is Array or model.weights.size() != 19:
@@ -59,6 +62,10 @@ static func _valid_weight(weight: Variant) -> bool:
 
 
 static func propose(view: Dictionary, inputs: Dictionary, model: Dictionary, trace: Variant = null) -> Dictionary:
+	var spatial: Spatial
+	if model.format == Spatial.FORMAT:
+		spatial = Spatial.new()
+		spatial.embed(view, inputs, model)
 	var choices := {}
 	for action in inputs.legal_actions:
 		if not choices.has(action.unit_id):
@@ -70,13 +77,13 @@ static func propose(view: Dictionary, inputs: Dictionary, model: Dictionary, tra
 		for uid in choices:
 			var best := -INF
 			for option in choices[uid]:
-				var score := _score(view, inputs, model, option, team, trace)
+				var score := _score(view, inputs, model, option, team, trace, spatial)
 				if score > best:
 					team[uid] = option
 					best = score
 	var total := 0.0
 	for order in team.values():
-		total += _score(view, inputs, model, order, team, trace)
+		total += _score(view, inputs, model, order, team, trace, spatial)
 	return {"format": model.format, "input_schema": model.input_schema,
 		"actions": team.values(), "legal_count": inputs.legal_actions.size(), "score": total}
 
@@ -85,7 +92,9 @@ static func _distance(a: Array, b: Array) -> int:
 	return HexGrid.hex_distance(a[0], a[1], b[0], b[1])
 
 
-static func _score(view: Dictionary, inputs: Dictionary, model: Dictionary, order: Dictionary, team: Dictionary, trace: Variant) -> float:
+static func _score(view: Dictionary, inputs: Dictionary, model: Dictionary, order: Dictionary, team: Dictionary, trace: Variant, spatial: Spatial) -> float:
+	if spatial:
+		return spatial.score(order, team, trace)
 	if model.format == SYNTHETIC:
 		var moving := int(not order.path.is_empty())
 		var bonus: float = moving * model.move_bonus

@@ -92,14 +92,19 @@ def verify(checkpoint, seats, *, scorers=SCORERS):
     identity = dict(format=model["format"], input_schema=model.get("input_schema", "proposal_inputs_v1"))
     if any(checkpoint.get(key, value) != value for key, value in identity.items()):
         raise ValueError("incompatible checkpoint")
-    if model["format"] not in scorers:
+    if model["format"] not in scorers and model["format"] != "tactical_hex_v1":
         raise ValueError("missing training scorer for checkpoint")
     report = {}
     for side in ("terran", "zerg"):
         row = seats[side]
         legal = row["inputs"]["legal_actions"]
-        trace = []
-        expected = propose(row["view"], row["inputs"], model, scorer=scorers[model["format"]], trace=trace)
+        if model["format"] == "tactical_hex_v1":
+            from spatial_policy import reference
+            expected = reference(checkpoint, row["view"], row["inputs"], 1)
+            trace = expected["trace"]
+        else:
+            trace = []
+            expected = propose(row["view"], row["inputs"], model, scorer=scorers[model["format"]], trace=trace)
         if len(trace) != len(row["trace"]):
             raise ValueError(f"{side} score count")
         for index, (train, cpu) in enumerate(zip(trace, row["trace"])):
