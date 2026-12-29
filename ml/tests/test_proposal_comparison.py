@@ -255,3 +255,95 @@ class ComparisonTest(unittest.TestCase):
             self.assertNotIn("score", overall)
             self.assertIsNone(overall["resolved_only_score"])
             self.assertEqual(overall["caps"], 2)
+
+    def _value(self):
+        path = self.root / "value.json"
+        path.write_text(json.dumps(dict(format="tactical_position_value_v1",
+            weights=[i/10 for i in range(12)], train_sha256="a"*64)))
+        return dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_value_requires_same_policy_and_valid_local_checkpoint_before_play(self):
+        import proposal_comparison as comparison
+        value = self._value()
+        def plan(control, descriptor):
+            return comparison.preflight(self.godot, [20013], 30, self.checkpoint,
+                                        control=control, value=descriptor, **self._allocation())
+        with self.assertRaises(ValueError):
+            plan(None, value)
+        matched = plan(self.checkpoint, value)
+        self.assertEqual(matched["value"], value)
+        settings = matched["roster"]["learned"]["settings"].copy()
+        self.assertEqual(settings.pop("value_checkpoint"), value)
+        self.assertEqual(settings, matched["roster"]["vanguard_sentinel"]["settings"])
+        for broken in (dict(value, sha256="f"*64), self.checkpoint):
+            with self.assertRaises(ValueError):
+                plan(self.checkpoint, broken)
+
+    def test_value_inference_on_actual_successor_replays_and_matches_python(self):
+        import proposal_comparison as comparison
+        import phase2_value
+        value = self._value()
+        plan, attempt = comparison.rehearse(self.folder, self.godot, self.checkpoint,
+                                           control=self.checkpoint, value=value)
+        self.assertFalse(attempt["failure"])
+        pair = json.loads((self.folder / "rehearse.json").read_bytes())
+        for game in pair["games"]:
+            turn, = game["history"]
+            trace = turn["value"]
+            self.assertEqual(trace["sha256"], value["sha256"])
+            work = turn["work"][game["challenger_group"]]
+            self.assertGreater(trace["evaluations"], work["root_simulations"])
+            self.assertLessEqual(trace["evaluations"], work["simulations"])
+            sample = trace["sample"].copy()
+            self.assertEqual(sample["state"]["observer_group"], game["challenger_group"])
+            self.assertEqual(sample["turn"], 2)
+            prediction = sample.pop("prediction")
+            self.assertAlmostEqual(prediction, phase2_value.predict(json.loads(Path(value["path"]).read_bytes()),
+                                                                   **sample))
+        self.assertEqual(comparison.verify_pair(plan, self.folder, self.godot, 30), attempt)
+        report = comparison.report(plan, [self.folder])
+        self.assertEqual(report["paired"]["primary"]["mean"], .5)
+        self.assertEqual(report["paired"]["caps_as_losses"]["mean"], 0)
+
+    def test_live_value_failure_has_legal_rest_but_no_measured_decision(self):
+        from tactical_six import initial_from_cells
+        source = self.root / "opening.json"
+        source.write_text(json.dumps(dict(initial=initial_from_cells([(1, 0), (3, 0), (5, 0)]))))
+        result = self.root / "fallback.json"
+        project = Path(__file__).resolve().parents[2] / "hex-strategy-game"
+        subprocess.run([self.godot, "--headless", "--log-file", self.root / "fixture.log",
+                        "--path", project, "res://tests/proposal_arena.tscn", "--", source, result,
+                        self.checkpoint["path"], self.checkpoint["sha256"], "invalid_value"],
+                       check=True, timeout=30)
+        for seat in json.loads(result.read_bytes()).values():
+            self.assertEqual(seat["fallback"], "rest")
+            self.assertTrue(seat["legal"])
+            self.assertFalse(seat["valid_for_measurement"])
+
+
+class CommandReportTest(unittest.TestCase):
+    def test_rush_boundary_death_and_matched_failure_by_faction(self):
+        from phase2_comparison import commands, paired
+
+        def state(occupants):
+            return dict(command_hexes={"terran": [1, 0], "zerg": [-1, 0]},
+                        groups=[dict(name="terran", units=[]), dict(name="zerg", units=[
+                            dict(unit_id=i, health=1, cell=[1, 0]) for i in occupants])])
+
+        def game(held):
+            history = [dict(turn=i, state_before=state([]), state_after=state([4] if i == 5 else []))
+                       for i in range(1, 6)]
+            history.append(dict(turn=6, state_before=state([4]), state_after=state([4] if held else [])))
+            return commands(history)
+
+        lost, stopped = game(True), game(False)
+        self.assertEqual(lost["arrival"], 5)
+        self.assertEqual(lost["leader"], "zerg")
+        self.assertTrue(lost["rush"])
+        self.assertEqual(stopped["events"][0]["result"], "killed")
+        rows = [dict(seed=1, sentinel="terran", winner="zerg", reason="command_hex_capture", command=lost),
+                dict(seed=1, sentinel="zerg", winner="", reason="turn_limit", command=stopped)]
+        summary = paired(rows)
+        self.assertEqual(summary["primary"]["mean"], .25)
+        self.assertEqual(summary["caps_as_losses"]["mean"], 0)
+        self.assertEqual(summary["critical_reviews"], [dict(seed=1, defender="terran")])

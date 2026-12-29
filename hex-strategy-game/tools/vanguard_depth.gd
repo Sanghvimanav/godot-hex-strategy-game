@@ -52,6 +52,10 @@ static func refine(view: Dictionary, side: String, other: String, base: Dictiona
 	# Add ordinary intent-diverse replies alongside the worst cases (which
 	# can include a ForecastFire replacement). Freeze before any branch.
 	var settings := Strength.settings()
+	if base.settings.has("value_checkpoint"):
+		settings.value_checkpoint = base.settings.value_checkpoint
+		work.value_evaluations = 0
+		work.value_sample = {}
 	if base.settings.get("confirmed_losses", false):
 		settings.confirmed_losses = true
 	settings.own_max_plans = maxi(8, base.settings.own_max_plans)
@@ -117,6 +121,13 @@ static func _extend(view: Dictionary, side: String, other: String, own: Array, r
 		if follow.diagnostics.get("strength_interrupted", false):
 			return {}
 		return {"error": "depth_followup_failed"}
+	if settings.has("value_checkpoint"):
+		var trace: Dictionary = follow.diagnostics.get("value", {})
+		if trace.get("sha256") != settings.value_checkpoint.sha256:
+			return {"error": "missing_followup_value"}
+		if work.value_evaluations == 0 and trace.evaluations > 0:
+			work.value_sample = trace.sample
+		work.value_evaluations += trace.evaluations
 	work.followups += 1
 	# Do not reward losing sight of a unit as if it had been killed.
 	# Carry forward the modeled value plus only the gain from the new
