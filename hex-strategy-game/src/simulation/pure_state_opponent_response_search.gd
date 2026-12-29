@@ -319,6 +319,28 @@ static func search(
 	var hold := _hold_candidate(game_state, group_name, opponent_group_name, own_candidates, survive_hold) if retain_hold else {}
 	if not hold.is_empty():
 		own_candidates[1] = hold
+	# The model sees every legal order independently of the bounded beam.
+	# Replace only an own row, after the modeled replies have been frozen.
+	var learned := {}
+	if tactical_settings.has("proposal_checkpoint"):
+		const Model = preload("res://src/battle/ai/proposal_model.gd")
+		const Inputs = preload("res://src/battle/ai/proposal_inputs.gd")
+		var descriptor = tactical_settings.proposal_checkpoint
+		invalid.error = "invalid_proposal_checkpoint"
+		if not descriptor is Dictionary or game_state.get("observer_group") != group_name \
+				or game_state.groups.size() != 2 or evaluator_mode != EVALUATOR_HANDWRITTEN \
+				or not game_state.get("command_hexes", {}).has_all([group_name, opponent_group_name]):
+			return invalid
+		var model := Model.load_checkpoint(descriptor)
+		if model.is_empty():
+			return invalid
+		learned = Model.propose(game_state, Inputs.from_view(game_state), model)
+		learned.sha256 = descriptor.sha256
+		learned.replaced = not own_candidates.any(func(row): return row.actions == learned.actions)
+		if learned.replaced:
+			own_candidates[-1] = {"actions": learned.actions, "proposal_score": learned.score,
+				"intent": PureStatePlanIntents.classify_plan(game_state, group_name, learned.actions)}
+		invalid.error = ""
 	var race := TRIALS.measured_guard.Guard.race_runner(game_state, group_name, own_candidates, opponent_candidates) if preserve_race else {}
 	var shot_race := TRIALS.lead_shot.shot_race(game_state, group_name, own_candidates, opponent_candidates) if race_shot else {}
 	var return_home := _early_home(game_state, group_name, opponent_candidates) if early_return else {}
@@ -674,6 +696,8 @@ static func search(
 		"best_worst_recording": (best_full.get("worst_recording", {}) as Dictionary).duplicate(true),
 		"ranked_results": ranked,
 	}
+	if not learned.is_empty():
+		diagnostics.learned_proposal = learned
 	if widening:
 		diagnostics.strength_width = own_max_plans
 	if retain_hold:

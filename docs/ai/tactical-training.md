@@ -92,3 +92,77 @@ Run the synthetic checks after importing Godot.
 ```sh
 GODOT=godot python3.11 -m unittest -v ml.tests.test_tactical_training
 ```
+
+## Shared proposal checkpoint (#208)
+
+The first learner is a conditional linear model shared across factions. Each
+example predicts a unit's selected order from **all** legal orders, conditioned
+on the other selected orders from that search plan. It learns from completed
+search, including refinement, without treating a partially evaluated plan as
+an exact score. It does not estimate game value. The model uses observable
+unit and action capabilities, visible contacts, Command distances and team
+target relationships. No faction or unit identity is a feature. Godot supplies
+legal orders and simulates the joint plan.
+
+From Python 3.11 with CPU PyTorch and `hex-strategy-game/tools` on the import
+path, pass the full generation in registration order. Keep all files private
+and outside the checkout.
+
+```python
+from proposal_model import train
+from tactical_training import export_pair
+
+pairs = [(export_pair(folder, plan_path, godot, log, checkpoint=parent,
+                      remaining_seconds=seconds_left()), folder)
+         for folder in folders]
+reports = train(pairs, plan_path, godot, log, output_dir, epochs=3,
+                checkpoint=parent, remaining_seconds=seconds_left())
+```
+
+Here `parent` is None or a retained JSON file path. The caller supplies an
+open log stream and `seconds_left()` from the authorized run's deadline.
+Keep an external hard timeout. The learner checks remaining time between
+rows, before training steps and before writing and passes it to each replay.
+It calls `verify_pair` on every pair. Each epoch uses the same examples,
+one full-batch CPU gradient step of size 0.25, and reports the resulting mean
+conditional cross entropy (`loss`). Compare these training diagnostics separately
+from held-out play. No optimizer history, shuffle or sampling is involved.
+
+Each report contains `epoch`, `rows` (supervised seat decisions), `loss`,
+absolute `path`, file `sha256` and generation `parent` digest or null.
+Retain reports alongside their files and record the assessment and status
+separately. The JSON file is both resumable state and native CPU export.
+Use `resume=reports[0]` with the identical plan, pairs and parent to continue
+through the requested total epoch in a directory without conflicting files.
+Only newly completed epochs are returned. For a **new generation**, use
+`checkpoint` with a fresh plan, new source and openings. Preserve the parent's
+training registry entries exactly and prepend
+`{"sha256": report["sha256"], "sources": [parent_source_id], "parent": report["parent"]}`
+to the parent's ancestry.
+
+### Gameplay and Arena
+
+Add `proposal_checkpoint = {"path": path, "sha256": digest}` to Sentinel
+settings for a two-sided tactical Command game. Use a trusted digest from the
+retention record. An independent hash from an arbitrary download cannot
+establish provenance. The default profile is unchanged. Use GameplayAI's
+usual live seat or call `GameplayAI.choose_actions` on a seat observation.
+A completed root has `diagnostics.learned_proposal` with `sha256`, `actions`,
+`score`, `legal_count` and `replaced`. A distinct team takes the last own
+slot after reply selection, before simulation and pruning. The handwritten
+evaluator, reply logic and simulation limits remain in force. Always reject
+invalid decisions, rest fallbacks without a completed root or digest
+mismatches as evidence of checkpoint play.
+
+For parity checks, pass only `state` and `inputs` from a verified row to
+`proposal_model.propose(state, inputs, json.loads(path.read_bytes()))`.
+Its Godot counterpart in `res://src/battle/ai/proposal_model.gd` accepts
+the same arguments after `load_checkpoint(descriptor)` returns a nonempty
+dictionary. Both select in legal enumeration order and revisit each order
+once with the team present. The reported score sums final conditional logits.
+
+Run `GODOT=godot python3.11 -m unittest -v ml.tests.test_proposal_model`
+after importing the project. The one-turn headless Arena fixture can also
+load a retained JSON file. Pass the generated opening JSON, new result path,
+checkpoint path and retained digest in that order after `--` to
+`res://tests/proposal_arena.tscn`. This synthetic check does not measure strength.
