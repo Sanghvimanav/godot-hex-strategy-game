@@ -51,6 +51,8 @@ def _validate(state, inputs, turn):
         _fields(group.get("resources", {}), "")
         for unit in group["units"]:
             _unit(unit)
+            if str(unit["unit_id"]) in present:
+                raise ValueError("duplicate observed unit")
             present.add(str(unit["unit_id"]))
             if group["name"] == state["observer_group"]:
                 own_ids.add(str(unit["unit_id"]))
@@ -126,7 +128,7 @@ def project(state, inputs, turn):
                 cells[q, r] = "empty" if visible else "unseen"
     for unit in units:
         cell = tuple(unit["cell"])
-        if cells.get(cell) != "empty":
+        if cells.get(cell) not in ("empty", "occupied"):
             raise ValueError("invalid or hidden occupant")
         cells[cell] = "occupied"
     sightings = {int(uid): turn - seen["turn"] for uid, seen in state["last_seen"].items()}
