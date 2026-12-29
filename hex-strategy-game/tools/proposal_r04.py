@@ -121,4 +121,29 @@ def rehearse_r04(record, godot, folder, corpus):
             raise TimeoutError(f"{name} slot rehearsal exceeded budget")
         models[name] = model
     validate(record, r04_plan())
-    return dict(experiment_id=record["experiment_id"], corpus_sha256=corpus.sha256, models=models)
+    return dict(experiment_id=record["experiment_id"], record_sha256=digest(record),
+                corpus_sha256=corpus.sha256, models=models)
+
+
+def slot_references(root, record, rehearsal):
+    """Resolve only the three fixture replays in a private simulation directory."""
+    frozen = validate(record, r04_plan())["frozen_conditions"]
+    names = frozen["controls"]["models"]
+    if (rehearsal["experiment_id"] != record["experiment_id"] or rehearsal["record_sha256"] != digest(record)
+            or set(rehearsal["models"]) != set(names)):
+        raise ValueError("unmatched slot record")
+    links = {}
+    for name in names:
+        model = rehearsal["models"][name]
+        path = root / f"slot-{name}" / "rehearse.json"
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+            raise ValueError("missing private replay")
+        raw = path.read_bytes()
+        sha = hashlib.sha256(raw).hexdigest()
+        if model["replay"] != dict(path=str(path), sha256=sha):
+            raise ValueError("changed private replay")
+        checkpoint = json.loads(raw)["roster"]["learned"]["settings"]["proposal_checkpoint"]
+        if checkpoint["sha256"] != model["checkpoint_sha256"]:
+            raise ValueError("unmatched replay checkpoint")
+        links[name] = dict(checkpoint=checkpoint["sha256"], replay_sha256=sha)
+    return links
