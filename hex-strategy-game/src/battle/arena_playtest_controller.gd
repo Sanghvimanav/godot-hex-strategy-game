@@ -61,6 +61,10 @@ static func configure_map_for_scenario(hex_map: Node, units: Node, scenario: Dic
 		hex_map.call_deferred("_refresh_fog")
 
 
+func _interruptible() -> bool:
+	return _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW or _arena_config.has("proposal_checkpoint")
+
+
 func setup(scenario: Dictionary, units: UnitsContainer, hex_map: Node) -> bool:
 	var config_variant = scenario.get("arena_playtest", {})
 	if not (config_variant is Dictionary):
@@ -68,6 +72,7 @@ func setup(scenario: Dictionary, units: UnitsContainer, hex_map: Node) -> bool:
 	_arena_config = (config_variant as Dictionary).duplicate(true)
 	if not bool(_arena_config.get("enabled", false)):
 		return false
+	_arena_config.policy_revision = ArenaPlaytestData.policy_revision()
 	_units = units
 	_hex_map = hex_map
 	_human_group = _find_group_name(scenario, false)
@@ -90,12 +95,14 @@ func setup(scenario: Dictionary, units: UnitsContainer, hex_map: Node) -> bool:
 		_arena_config["llm_prompt_version"] = llm_settings.planning_prompt_version
 	else:
 		var evaluator := GameplayAI.EVALUATOR_NEURAL if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_NEURAL else GameplayAI.EVALUATOR_HANDWRITTEN
-		_ai_settings = PureStateArenaSuite.agent_settings(
+		_ai_settings = ArenaPlaytestScenario.search_settings(
 			str(_arena_config.get("agent_profile", "fast")),
 			evaluator
 		)
 		if _ai_settings.is_empty():
 			return false
+		if not _arena_config.get("proposal_checkpoint", {}).is_empty():
+			_ai_settings.proposal_checkpoint = _arena_config.proposal_checkpoint
 		if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_NEURAL:
 			var checkpoint_path := str(_arena_config.get("neural_checkpoint_path", PureStateNeuralEvaluator.DEFAULT_CHECKPOINT_PATH))
 			if checkpoint_path.is_empty() or not FileAccess.file_exists(checkpoint_path):
@@ -117,14 +124,14 @@ func setup(scenario: Dictionary, units: UnitsContainer, hex_map: Node) -> bool:
 	]
 
 	EventBus.planning_started.connect(_on_planning_started)
-	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+	if _interruptible():
 		# Subscribe after this controller so the immutable Arena state is ready first.
 		var offline := preload("res://src/battle/offline_match.gd").new()
 		get_parent().add_child(offline)
 		_units.offline_match = offline
 		_units.multiplayer_my_group = _human_group
 		offline.setup(_units, _ai_settings, _arena_config.budget_ms, func(): return _pending_state_before)
-		offline.turn_resolved.connect(_resolve_preview)
+		offline.turn_resolved.connect(_resolve_offline)
 	else:
 		EventBus.planning_complete.connect(_on_planning_complete)
 	EventBus.turn_changed.connect(_on_turn_changed)
@@ -152,7 +159,7 @@ func _on_planning_started() -> void:
 	# hidden choice. The LLM batch path may be restarted by UnitsContainer, but its
 	# snapshot is still the same untouched start-of-turn scene.
 	if live_turn == _planned_turn_number:
-		if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+		if _interruptible():
 			return
 		if _ai_variant != ArenaPlaytestScenario.AI_VARIANT_LLM and not _pending_ai_decision.is_empty():
 			_apply_ai_actions_to_scene(_pending_ai_decision.get("actions", []) as Array)
@@ -166,7 +173,7 @@ func _on_planning_started() -> void:
 	_pending_state_before["command_hexes"] = _command_hexes.duplicate(true)
 	_pending_ai_decision.clear()
 
-	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+	if _interruptible():
 		_update_hud(live_turn)
 		return
 
@@ -218,7 +225,7 @@ func _on_planning_complete() -> void:
 	_simulate_submission()
 
 
-func _resolve_preview(turn: int, _state: Dictionary, actions: Dictionary, decision: Dictionary, _outcome: Dictionary) -> void:
+func _resolve_offline(turn: int, _state: Dictionary, actions: Dictionary, decision: Dictionary, _outcome: Dictionary) -> void:
 	if _finished or turn != _planned_turn_number:
 		return
 	_pending_ai_decision = decision.duplicate(true)
@@ -253,6 +260,8 @@ func _commit_pending_turn() -> void:
 		return
 	_pending_ready = false
 	var state_after: Dictionary = (_pending_simulation.get("next_state", {}) as Dictionary).duplicate(true)
+	if not _interruptible():
+		PureStateGameRollout.deliver_feedback(_planner, _pending_ai_decision, _pending_simulation)
 	var capture: Dictionary = _pending_simulation.capture
 	var human_actions: Array = (_pending_player_actions.get(_human_group, []) as Array).duplicate(true)
 	var ai_actions: Array = (_pending_ai_decision.get("actions", []) as Array).duplicate(true)
@@ -273,9 +282,17 @@ func _commit_pending_turn() -> void:
 		"ai_settings": (_pending_ai_decision.get("settings", {}) as Dictionary).duplicate(true),
 		"ai_diagnostics": (_pending_ai_decision.get("diagnostics", {}) as Dictionary).duplicate(true),
 	}
-	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
-		for field in ["budget_ms", "early_submit", "completed_stage", "completed_usec", "fallback"]:
+	if _pending_ai_decision.has("observation"):
+		turn_record.ai_observation = ArenaPlaytestData.observation_evidence(
+			_pending_ai_decision.observation, turn_record.execution.died_ids)
+	if _interruptible():
+		for field in ["budget_ms", "elapsed_usec", "early_submit", "completed_stage", "completed_usec", "fallback"]:
 			turn_record[field] = _pending_ai_decision[field]
+	if _arena_config.has("proposal_checkpoint"):
+		if turn_record.completed_stage == 0:
+			turn_record.ai_variant = "rest_fallback"
+		elif turn_record.ai_diagnostics.has("learned_proposal"):
+			turn_record.ai_variant = "proposal"
 	_history.append(turn_record)
 	_current_state = state_after
 
@@ -338,7 +355,7 @@ func _finish_session(status: String, winner: String, termination_reason: String,
 	if _finished:
 		return
 	_finished = true
-	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
+	if _interruptible():
 		_units.offline_match.outcome = {"winner": winner, "termination_reason": termination_reason}
 	var artifacts := ArenaPlaytestData.build_artifacts(
 		_game_id,
@@ -385,6 +402,17 @@ func _llm_settings_metadata(settings: RefCounted) -> Dictionary:
 
 
 func _opponent_label() -> String:
+	if _arena_config.has("proposal_checkpoint"):
+		var label := "Sentinel · 5 s"
+		if _ai_settings.has("proposal_checkpoint"):
+			label += " + " + _ai_settings.proposal_checkpoint.sha256.left(12)
+		if not _history.is_empty() and _history.back().completed_stage == 0:
+			label += " · last turn used Rest"
+		return label
+	if _arena_config.get("agent_profile") == ArenaPlaytestScenario.SENTINEL:
+		var pin := ArenaPlaytestScenario.policy_identity(ArenaPlaytestScenario.SENTINEL)
+		return "%s · %s · synchronous · %d ms refinement cutoff" % [
+			pin.agent_profile.capitalize(), pin.policy_revision.left(7), pin.refinement_ms]
 	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
 		return "Selective preview · %d ms" % _arena_config.budget_ms
 	if _ai_variant == ArenaPlaytestScenario.AI_VARIANT_LLM:
@@ -473,7 +501,7 @@ func _show_finish_overlay(status: String, winner: String, termination_reason: St
 	if status == "terminal" and winner == _human_group:
 		title.text = "Human Victory"
 	elif status == "terminal" and winner == _ai_group:
-		title.text = "%s AI Victory" % _ai_variant.capitalize()
+		title.text = "AI Victory" if _arena_config.has("proposal_checkpoint") else "%s AI Victory" % _ai_variant.capitalize()
 	elif status == "terminal":
 		title.text = "Draw"
 	elif status == "turn_limit":
@@ -485,18 +513,25 @@ func _show_finish_overlay(status: String, winner: String, termination_reason: St
 	detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail.text = "Reason: %s\nTurns: %d" % [termination_reason.replace("_", " "), _history.size()]
+	if _arena_config.get("agent_profile") == ArenaPlaytestScenario.SENTINEL:
+		detail.text += "\n" + _opponent_label()
 	vbox.add_child(detail)
 	var data_label := Label.new()
 	data_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if bool(write_result.get("ok", false)):
-		data_label.text = "Saved training/evaluation data to:\n%s\n%d human-policy examples • %d value examples" % [
-			str(write_result.get("absolute_path", write_result.get("path", ""))),
-			int(write_result.get("human_policy_example_count", 0)),
-			int(write_result.get("value_example_count", 0)),
-		]
+		if _arena_config.get("agent_profile") == ArenaPlaytestScenario.SENTINEL:
+			data_label.text = "Private diagnostic saved locally. Excluded from training and evaluation."
+		else:
+			data_label.text = "Saved training/evaluation data to:\n%s\n%d human-policy examples • %d value examples" % [
+				str(write_result.get("absolute_path", write_result.get("path", ""))),
+				int(write_result.get("human_policy_example_count", 0)),
+				int(write_result.get("value_example_count", 0)),
+			]
 	else:
 		data_label.text = "Could not write playtest data: %s" % str(write_result.get("error", "unknown error"))
 	vbox.add_child(data_label)
+	if _arena_config.has("proposal_checkpoint"):
+		preload("res://src/battle/tactical_review.gd").attach(vbox, _history)
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
 	buttons.add_theme_constant_override("separation", 12)
@@ -504,11 +539,19 @@ func _show_finish_overlay(status: String, winner: String, termination_reason: St
 	var rematch := Button.new()
 	rematch.text = "Rematch"
 	buttons.add_child(rematch)
-	rematch.pressed.connect(func() -> void: get_tree().reload_current_scene())
+	rematch.pressed.connect(func() -> void:
+		if _ai_settings.has("proposal_checkpoint") and ArenaPlaytestScenario.Proposal.load_checkpoint(_ai_settings.proposal_checkpoint).is_empty():
+			rematch.disabled = true
+			data_label.text = "Rematch unavailable. The checkpoint is missing or has changed."
+			return
+		get_tree().reload_current_scene()
+	)
 	var back := Button.new()
-	back.text = "Arena Picker"
+	var tactical := _arena_config.has("proposal_checkpoint")
+	back.text = "Tactical 3v3" if tactical else "Arena Picker"
 	buttons.add_child(back)
-	back.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://src/battle/arena_playtest_picker.tscn"))
+	var path := "res://src/battle/tactical_picker.tscn" if tactical else "res://src/battle/arena_playtest_picker.tscn"
+	back.pressed.connect(func() -> void: get_tree().change_scene_to_file(path))
 
 
 func _cell_to_vector2(value: Variant) -> Vector2:

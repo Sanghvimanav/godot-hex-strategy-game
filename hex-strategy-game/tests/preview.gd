@@ -24,11 +24,10 @@ func _run() -> void:
 	Scenarios.select_scenario("default")
 	var picker = preload("res://src/battle/scenario_picker.tscn").instantiate()
 	add_child(picker)
-	picker.find_child("offline_opponent").button_pressed = true
 	var variant := picker.find_child("offline_variant") as OptionButton
 	var budget := picker.find_child("offline_budget") as OptionButton
-	if variant == null or budget == null or variant.selected != 0 or budget.selected != 1:
-		return _fail("Expected Balanced Normal default")
+	if variant == null or budget == null or variant.selected != 2 or not budget.disabled or budget.get_selected_id() != 5000:
+		return _fail("Expected Sentinel Expert default")
 	var balanced := PureStateArenaSuite.agent_settings("balanced")
 	for preview in [false, true]:
 		balanced.selective_depth = preview
@@ -67,6 +66,10 @@ func _run() -> void:
 		return _fail("Budget or settings failed")
 	if not await _arena():
 		return _fail("Arena preview failed")
+	if not await _rollback():
+		return _fail("Could not restore Balanced from the pickers")
+	if not await _tactical():
+		return _fail("Tactical checkpoint selection failed")
 	if network_requested:
 		return _fail("Attempted LLM planning")
 	print("PASS preview")
@@ -136,8 +139,19 @@ func _arena() -> bool:
 	var picker = preload("res://src/battle/arena_playtest_picker.tscn").instantiate()
 	add_child(picker)
 	var variants := picker.find_children("*", "OptionButton", true, false)
-	if variants.size() != 5 or variants[2].get_item_text(0) != "Handwritten" or variants[3].selected != 0:
+	if variants.size() != 5 or variants[2].get_item_text(0) != "Handwritten" or variants[3].get_item_metadata(variants[3].selected) != "vanguard_sentinel":
 		return false
+	var sentinel: int = variants[3].selected
+	for variant in [1, 2]:
+		_select(variants[2], 0)
+		_select(variants[3], sentinel)
+		if variants[2].selected != 0 or variants[3].selected != sentinel:
+			push_error("Expected Handwritten Sentinel before switching to " + variants[2].get_item_text(variant))
+			return false
+		_select(variants[2], variant)
+		if variants[3].get_item_metadata(variants[3].selected) != "fast":
+			push_error("Expected Fast after switching from Sentinel to " + variants[2].get_item_text(variant))
+			return false
 	_select(variants[2], 3)
 	var budget: OptionButton = variants[4]
 	if budget.selected != 1 or budget.item_count != 4 or not variants[3].disabled:
@@ -207,3 +221,196 @@ func _arena() -> bool:
 		battle.free()
 		Scenarios.available_scenarios.pop_back()
 	return true
+
+
+func _rollback() -> bool:
+	# Keep this runner alive across both real Start button transitions.
+	var tree := get_tree()
+	tree.current_scene = null
+	Scenarios.select_scenario("default")
+	var picker = preload("res://src/battle/scenario_picker.tscn").instantiate()
+	tree.root.add_child(picker)
+	tree.current_scene = picker
+	var offline := picker.find_child("offline_opponent") as CheckButton
+	if not offline.button_pressed:
+		return false
+	var variant := picker.find_child("offline_variant") as OptionButton
+	var budget := picker.find_child("offline_budget") as OptionButton
+	if not Scenarios.get_selected_scenario().offline_sentinel or budget.get_selected_id() != 5000:
+		return false
+	_select(variant, 0)
+	if budget.disabled or budget.get_selected_id() != 500:
+		return false
+	picker.find_child("start_btn").pressed.emit()
+	await tree.scene_changed
+	var selected := Scenarios.get_selected_scenario()
+	if not selected.offline_opponent or selected.offline_preview or selected.offline_sentinel or selected.budget_ms != 500:
+		return false
+	if tree.current_scene.units.offline_match == null:
+		return false
+	print("PASS rollback Default Offline AI Balanced Normal")
+	for seat in ["terran", "zerg"]:
+		if not await _launch_arena(seat, "vanguard_sentinel"):
+			return false
+	if not await _launch_arena("terran", "balanced"):
+		return false
+	print("PASS rollback Arena Handwritten Balanced")
+	return true
+
+
+func _launch_arena(seat: String, expected_profile: String) -> bool:
+	var tree := get_tree()
+	tree.change_scene_to_file("res://src/battle/arena_playtest_picker.tscn")
+	await tree.scene_changed
+	var picker := tree.current_scene
+	var options := picker.find_children("*", "OptionButton", true, false)
+	var profile: OptionButton = options[3]
+	if options[2].selected != 0 or profile.get_item_metadata(profile.selected) != "vanguard_sentinel":
+		return false
+	if seat == "zerg":
+		_select(options[1], 1)
+	if expected_profile == "balanced":
+		if not profile.is_visible_in_tree() or profile.disabled or profile.get_item_text(1) != "Balanced":
+			return false
+		_select(profile, 1)
+	for button in picker.find_children("*", "Button", true, false):
+		if button.text == "Start Arena Match":
+			button.pressed.emit()
+			await tree.scene_changed
+			var config: Dictionary = Scenarios.get_selected_scenario().arena_playtest
+			if config.ai_variant != "handwritten" or config.agent_profile != expected_profile or config.budget_ms != 0:
+				return false
+			var battle := tree.current_scene
+			return battle.has_node("ArenaPlaytestController") and battle.units.offline_match == null \
+				and battle.units.multiplayer_my_group == seat
+	return false
+
+
+func _tactical() -> bool:
+	var weights := []
+	weights.resize(19)
+	weights.fill(0.0)
+	var path := "user://fixture.json"
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(JSON.stringify({"format": "tactical_orders_v1", "epoch": 2, "rows": 1,
+		"weights": weights, "source_id": "fixture", "datasets": {"fixture": {}},
+		"ancestry": [], "parent": null, "plan_sha256": "a".repeat(64)}))
+	file.close()
+	var digest := FileAccess.get_sha256(path)
+	var synthetic := "user://move.json"
+	var model: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+	model.erase("weights")
+	model.format = "synthetic_move_v1"
+	model.input_schema = "proposal_inputs_v1"
+	model.move_bonus = 2
+	file = FileAccess.open(synthetic, FileAccess.WRITE)
+	file.store_string(JSON.stringify(model))
+	file.close()
+	var move_digest := FileAccess.get_sha256(synthetic)
+	file = FileAccess.open("user://retained.json", FileAccess.WRITE)
+	file.store_string(JSON.stringify([{"path": path, "sha256": digest},
+		{"path": synthetic, "sha256": move_digest, "format": model.format, "input_schema": model.input_schema},
+		{"path": path, "sha256": digest, "format": model.format},
+		{"path": path, "sha256": digest, "input_schema": "future"},
+		{"path": path, "sha256": "b".repeat(64)}, {"path": "user://missing", "sha256": digest}]))
+	file.close()
+	var tree := get_tree()
+	tree.change_scene_to_file("res://src/battle/scenario_picker.tscn")
+	await tree.scene_changed
+	var link := tree.current_scene.find_child("Tactical", true, false) as Button
+	if not link:
+		return false
+	link.pressed.emit()
+	await tree.scene_changed
+	var picker := tree.current_scene
+	var options := picker.find_children("*", "OptionButton", true, false)
+	var profile: OptionButton = options[2]
+	var reports := picker.find_children("*", "FileDialog", true, false)
+	if reports.is_empty():
+		return false
+	reports[0].file_selected.emit("user://retained.json")
+	if options[0].item_count != 6 or profile.item_count != 3 or model.format not in profile.get_item_text(2) or not "Sentinel" in profile.text:
+		return false
+	_select(profile, 1)
+	if not digest.left(12) in profile.text:
+		return false
+	for button in picker.find_children("*", "Button", true, false):
+		if button.text == "Start Arena Match":
+			button.pressed.emit()
+			Scenarios.available_scenarios.back().arena_playtest.max_turns = 2
+			await tree.scene_changed
+			var config: Dictionary = Scenarios.get_selected_scenario().arena_playtest
+			if config.initial_state != preload("res://tools/tactical_six.gd").opening(1) \
+					or config.proposal_checkpoint.sha256 != digest or config.budget_ms != 5000:
+				return false
+			return await _play_tactical(tree.current_scene, config.initial_state, digest)
+	return false
+
+
+func _play_tactical(battle: Node, world: Dictionary, digest: String) -> bool:
+	var units: UnitsContainer = battle.units
+	if not units.offline_match:
+		return false
+	var turns := []
+	units.offline_match.turn_resolved.connect(func(_turn, _state, actions, decision, _outcome):
+		turns.append([actions.duplicate(true), decision.duplicate(true)])
+	)
+	for turn in [1, 2]:
+		for step in range(10):
+			var unit := units.current_unit
+			if not unit:
+				break
+			EventBus.action_key_selected.emit(unit.def.get_move_action_keys_resolved().back())
+		if turn == 2:
+			var deadline := Time.get_ticks_msec() + 5500
+			while not units.offline_match.planning_finished() and Time.get_ticks_msec() < deadline:
+				await get_tree().process_frame
+		EventBus.execute_turn_requested.emit()
+		for frame in 400:
+			await get_tree().process_frame
+			if turns.size() == turn:
+				break
+		if turns.size() != turn:
+			return false
+		var choice: Dictionary = turns.back()[1]
+		if turn == 1 and (not choice.early_submit or choice.actions.size() != 3):
+			return false
+		if turn == 2 and choice.diagnostics.get("learned_proposal", {}).get("sha256") != digest:
+			return false
+		if turn == 1 and battle.find_child("DecisionReview", true, false):
+			return false
+	var review := battle.find_child("DecisionReview", true, false) as RichTextLabel
+	var selector := battle.find_child("ReviewTurn", true, false) as OptionButton
+	if not review or not selector or selector.item_count != 2:
+		return false
+	_select(selector, 1)
+	for phrase in [digest, "Alternative", "Predicted counter", "Your orders", "Outcome"]:
+		if phrase not in review.text:
+			return false
+	for folder in DirAccess.get_directories_at("user://arena_playtests"):
+		var trace = JSON.parse_string(FileAccess.get_file_as_string("user://arena_playtests/" + folder + "/trace.json"))
+		if trace.source.map_profile == "tactical_six_v1":
+			var replay := PureStateGameRollout.replay_turns(world, "terran", "zerg",
+				trace.turns.map(func(row): return row.submitted_actions))
+			if not _stale_rematch_blocked(battle):
+				return false
+			return replay.valid and trace.source.training_allowed == false and trace.source.evaluation_allowed == false \
+				and trace.source.policy_identity.proposal_sha256 == digest \
+				and trace.source.policy_identity.get("proposal_format") == "tactical_orders_v1" \
+				and trace.source.policy_identity.get("proposal_input_schema") == "proposal_inputs_v1" \
+				and trace.turns[0].ai_variant == "rest_fallback" and trace.turns[0].fallback == "rest" \
+				and trace.turns[0].early_submit and trace.turns[1].ai_variant == "proposal" and trace.turns[1].ai_diagnostics.learned_proposal.sha256 == digest \
+				and JSON.parse_string(JSON.stringify(replay.final_state)) == trace.final_state
+	return false
+
+
+
+func _stale_rematch_blocked(battle: Node) -> bool:
+	var file := FileAccess.open("user://fixture.json", FileAccess.WRITE)
+	file.store_string("{}")
+	file.close()
+	for button in battle.find_children("*", "Button", true, false):
+		if button.text == "Rematch":
+			button.pressed.emit()
+			return button.disabled and battle.is_inside_tree()
+	return false

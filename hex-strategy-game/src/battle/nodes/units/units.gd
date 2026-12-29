@@ -1582,7 +1582,7 @@ func _execute_planned_actions() -> void:
 	var recording := TurnExecutionCore.execute_turn(game_state, player_actions)
 	await play_resolved_turn(recording, game_state)
 	if offline_match != null:
-		offline_match.resolve(game_state, player_actions)
+		offline_match.resolve(game_state, player_actions, recording)
 	for u in get_all_units():
 		if is_instance_valid(u) and u is Unit and u.is_active:
 			u.tick_effects()

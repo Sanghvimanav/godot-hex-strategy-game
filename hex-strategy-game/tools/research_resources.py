@@ -7,6 +7,7 @@ from threading import Lock, Thread
 from time import monotonic
 from zoneinfo import ZoneInfo
 
+import research_meter
 from research_controller import DAILY_GAMES, EXPERIMENT_SECONDS, Controller
 
 PROBE_TIMEOUT_SECONDS = 1
@@ -29,10 +30,11 @@ class Request:
     games: int
     incremental_usd: int
 
-    def invalid_reason(self):
+    def invalid_reason(self, *, compute_only=False):
         if type(self.incremental_usd) is not int or self.incremental_usd != 0:
             return "unverified_cost"
-        if not all(type(x) is int and x > 0 for x in (self.seconds, self.games)):
+        if (type(self.seconds) is not int or self.seconds <= 0 or type(self.games) is not int
+                or (self.games != 0 if compute_only else self.games <= 0)):
             return "invalid_budget"
         if not all(isinstance(x, str) and x.strip() == x and x for x in (self.experiment, self.attempt)):
             return "invalid_id"
@@ -64,7 +66,8 @@ class _Ledger:
                 request = Request(event["experiment"], event["attempt"], event["seconds"],
                                   event["games"], event["incremental_usd"])
                 since = datetime.fromisoformat(event["since"])
-                if (request.invalid_reason() or request.attempt in self.rows
+                compute_only = event.get("compute_only") is True and "training" in event
+                if (request.invalid_reason(compute_only=compute_only) or request.attempt in self.rows
                         or since.utcoffset() is None
                         or event["day"] != since.astimezone(PACIFIC).date().isoformat()):
                     raise ValueError("invalid_accounting")
@@ -115,8 +118,8 @@ class _Ledger:
                 stale.add(attempt)
         return sorted(stale)
 
-    def check(self, request):
-        if reason := request.invalid_reason():
+    def check(self, request, *, compute_only=False):
+        if reason := request.invalid_reason(compute_only=compute_only):
             return reason
         if request.attempt in self.rows:
             return "duplicate_attempt"
@@ -128,12 +131,13 @@ class _Ledger:
         end = self.now + timedelta(seconds=request.seconds)
         if end.astimezone(PACIFIC).date().isoformat() != self.day:
             return "crosses_midnight"
+        return next(self.daily_limits(request.seconds, request.games), None)
+
+    def daily_limits(self, seconds=1, games=1):
         report = self.report()
-        if request.seconds > report["seconds"]["remaining"]:
-            return "daily_seconds"
-        if request.games > report["games"]["remaining"]:
-            return "daily_games"
-        return None
+        for key, requested in (("seconds", seconds), ("games", games)):
+            if requested > report[key]["remaining"]:
+                yield "daily_" + key
 
 
 class Admission:
@@ -145,28 +149,37 @@ class Admission:
 
     def report(self):
         with self.controller.locked_status() as state:
-            return _Ledger(state["events"], self.clock()).report()
+            ledger = _Ledger(state["events"], self.clock())
+            report = ledger.report()
+            if "meter" in state:
+                report["weekly_meter"] = research_meter.status(state, ledger.now)
+            return report
 
     def finish(self, attempt, *, seconds, games, failed=False, settle_overrun=False):
         with self.controller.locked_status() as state:
-            ledger = _Ledger(state["events"], self.clock())
-            row = ledger.rows.get(attempt)
-            if not row or "failed" in row:
-                raise ValueError("invalid_completion")
-            if _valid_usage(row, seconds, games, failed, settle_overrun):
-                if seconds > row["seconds"]:
-                    state.pause("worker_overrun")
-                    state.append("finish", "charged actual overrun", attempt=attempt,
-                                 seconds=seconds, games=games, failed=True, overrun=True)
-                    return
-                state.append("finish", "worker accounting", attempt=attempt,
-                             seconds=seconds, games=games, failed=failed)
-                if failed and ledger.failures >= 2:
-                    state.pause("repeated_infrastructure_failures")
+            if self._finish_locked(state, attempt, seconds, games, failed, settle_overrun):
                 return
-            state.pause("invalid_usage")
         # Raise outside the transaction so the safety pause commits.
         raise ValueError("invalid_usage")
+
+    def _finish_locked(self, state, attempt, seconds, games, failed, settle_overrun, **details):
+        ledger = _Ledger(state["events"], self.clock())
+        row = ledger.rows.get(attempt)
+        if not row or "failed" in row:
+            raise ValueError("invalid_completion")
+        if _valid_usage(row, seconds, games, failed, settle_overrun):
+            if seconds > row["seconds"]:
+                state.pause("worker_overrun")
+                state.append("finish", "charged actual overrun", attempt=attempt,
+                             seconds=seconds, games=games, failed=True, overrun=True, **details)
+                return True
+            state.append("finish", "worker accounting", attempt=attempt,
+                         seconds=seconds, games=games, failed=failed, **details)
+            if failed and ledger.failures >= 2:
+                state.pause("repeated_infrastructure_failures")
+            return True
+        state.pause("invalid_usage")
+        return False
 
     def check(self, request):
         return self._admit(request, reserve=False)
@@ -190,9 +203,25 @@ class Admission:
                 state.append("usage", "worker game count", attempt=attempt, games=games)
             if reason := self._blocked(state, ledger, sample, attempt):
                 return reason
+            if "training" in row:
+                from research_learning import training_blocker
+                if reason := training_blocker(self.controller.root, state, row["training"], ledger):
+                    return reason
+            # A late receipt or returning predecessor invalidates this assignment.
+            ancestor = attempt
+            for event in reversed(state["events"]):
+                if event["action"] == "queue" and event.get("attempt_id") == ancestor and "replaces" in event:
+                    from research_recovery import _summary
+                    ancestor = event["replaces"]
+                    source = _summary(state, ancestor.split(":")[0])
+                    if not source["acknowledged_failure"] or source["pending"] != event["games"]:
+                        state.pause("reconciliation_required")
+                        return "reconciliation_required"
+            if reason := research_meter.blocker(state, ledger.now, row["experiment"], attempt):
+                return reason
             if ledger.expired(row):
                 return "attempt_seconds"
-            if games == row["games"]:
+            if games == row["games"] and not row.get("compute_only"):
                 return "attempt_games"
             return None
 
@@ -225,58 +254,89 @@ class Admission:
 
     @staticmethod
     def _blocked(state, ledger, sample, attempt=None):
-        if state["mode"] not in ("idle", "running"):
-            return state["mode"]
-        if any(datetime.fromisoformat(r["since"]) > ledger.now for r in ledger.rows.values()):
-            state.pause("unverified_clock")
-            return "unverified_clock"
-        if schedule := state.get("schedule"):
-            if schedule["expired"] or ledger.now >= datetime.fromisoformat(schedule["end"]):
-                return "campaign_expired"
-            if ledger.now < datetime.fromisoformat(schedule["checked"]):
-                return "unverified_clock"
+        state.expire_meter(ledger.now)
         conditions, deadline = sample
-        if monotonic() >= deadline or not isinstance(conditions, Conditions) or not all(
-                type(value) is bool for value in asdict(conditions).values()):
-            state.pause("unverified_conditions")
-            return "unverified_conditions"
-        if not conditions.storage_safe:
-            state.pause("unsafe_storage")
-            return "unsafe_storage"
-        if not conditions.awake:
-            return "sleep"
-        if conditions.on_battery:
-            return "battery"
-        if not conditions.idle and ledger.open and ledger.open[0]["attempt"] != attempt:
-            return "active_use"
-        return None
+        if monotonic() >= deadline:
+            conditions = None
+        reason = next(_blockers(state, ledger, conditions, attempt), None)
+        if reason in {"unverified_clock", "unverified_conditions", "unsafe_storage"}:
+            state.pause(reason)
+        return reason
 
     def _admit(self, request, *, reserve):
         sample = self._sample()
         with self.controller.locked_status() as state:
-            ledger = _Ledger(state["events"], self.clock())
-            if state.get("simulation") and not state.get("schedule"):
-                return "campaign_uninitialized"
-            reason = self._blocked(state, ledger, sample)
-            if state["experiments"].get(request.experiment, {}).get("offline"):
-                return "duplicate_attempt"
-            if not reason and any(request.experiment in event["decision"].get("closed_arms", [])
-                                  for event in state["events"] if event["action"] == "iteration"):
-                return "comparison_closed"
-            if not reason and ledger.stale_attempts(state):
-                return "reconciliation_required"
-            reason = reason or ledger.check(request)
-            if not reason and (schedule := state.get("schedule")):
-                if ledger.now + timedelta(seconds=request.seconds) > datetime.fromisoformat(schedule["end"]):
-                    return "campaign_expired"
-                reason = ledger.campaign_limit(request.seconds, request.games)
-            if not reason and any(e["action"] == "recovery" and e["experiment_id"] == request.experiment
-                                  and e["data"]["kind"] == "acknowledged_failure" for e in state["events"]):
-                return "failed_attempt_closed"
-            if not reason and reserve:
-                state.append("reserve", "simulated local worker", day=ledger.day,
-                             since=ledger.now.isoformat(), **asdict(request))
-            return reason
+            return self._admit_locked(state, request, sample, reserve=reserve)
+
+    def _admit_locked(self, state, request, sample, *, reserve, **details):
+        """Keep scoped replacement authorization and reservation atomic."""
+        ledger = _Ledger(state["events"], self.clock())
+        if state.get("simulation") and not state.get("schedule"):
+            return "campaign_uninitialized"
+        reason = self._blocked(state, ledger, sample)
+        if state["experiments"].get(request.experiment, {}).get("offline"):
+            return "duplicate_attempt"
+        if not reason and any(request.experiment in event["decision"].get("closed_arms", [])
+                              for event in state["events"] if event["action"] == "iteration"):
+            return "comparison_closed"
+        if not reason and ledger.stale_attempts(state):
+            return "reconciliation_required"
+        reason = reason or ledger.check(request, compute_only=details.get("compute_only", False))
+        reason = reason or research_meter.blocker(state, ledger.now, request.experiment, request.attempt)
+        if not reason and (schedule := state.get("schedule")):
+            if ledger.now + timedelta(seconds=request.seconds) > datetime.fromisoformat(schedule["end"]):
+                return "campaign_expired"
+            reason = ledger.campaign_limit(request.seconds, request.games)
+        if not reason and any(e["action"] == "recovery" and e["experiment_id"] == request.experiment
+                              and e["data"]["kind"] == "acknowledged_failure" for e in state["events"]):
+            return "failed_attempt_closed"
+        if not reason and "training" in details:
+            from research_learning import training_blocker
+            reason = training_blocker(self.controller.root, state, details["training"], ledger, request)
+        if not reason and reserve:
+            state.append("reserve", "simulated local worker", day=ledger.day,
+                         since=ledger.now.isoformat(), **asdict(request), **details)
+        return reason
+
+
+def _blockers(state, ledger, conditions, attempt=None):
+    if state["mode"] not in ("idle", "running"):
+        yield state["mode"]
+    if any(datetime.fromisoformat(r["since"]) > ledger.now for r in ledger.rows.values()):
+        yield "unverified_clock"
+    if schedule := state.get("schedule"):
+        if schedule["expired"] or ledger.now >= datetime.fromisoformat(schedule["end"]):
+            yield "campaign_expired"
+        if ledger.now < datetime.fromisoformat(schedule["checked"]):
+            yield "unverified_clock"
+    if not isinstance(conditions, Conditions) or not all(
+            type(value) is bool for value in asdict(conditions).values()):
+        yield "unverified_conditions"
+        return
+    if not conditions.storage_safe:
+        yield "unsafe_storage"
+    if not conditions.awake:
+        yield "sleep"
+    if conditions.on_battery:
+        yield "battery"
+    if not conditions.idle and ledger.open and ledger.open[0]["attempt"] != attempt:
+        yield "active_use"
+
+
+def resource_blockers(state, now, conditions):
+    """List request-independent blockers without probing, pausing or reserving."""
+    ledger = _Ledger(state["events"], now)
+    reasons = list(_blockers(state, ledger, conditions))
+    if state.get("simulation") and not state.get("schedule"):
+        reasons.append("campaign_uninitialized")
+    if state.get("schedule") and (reason := ledger.campaign_limit()):
+        reasons.append(reason)
+    if ledger.stale_attempts(state):
+        reasons.append("reconciliation_required")
+    reasons.extend(ledger.daily_limits())
+    if reason := research_meter.status(state, ledger.now)["blocker"]:
+        reasons.append(reason)
+    return list(dict.fromkeys(reasons))
 
 
 def budget_summary(events, now):

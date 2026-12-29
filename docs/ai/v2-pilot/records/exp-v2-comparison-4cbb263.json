@@ -1,0 +1,753 @@
+{
+  "amendments": [],
+  "authorship": {
+    "hypothesis": "agent",
+    "interpretation": "agent",
+    "next_decision": "agent"
+  },
+  "controlled_change": "Replace only the final own candidate when a distinct learned proposal exists. Preserve the handwritten evaluator, replies, time and root limits.",
+  "created_at": "2026-12-29T00:30:49.078721+00:00",
+  "data_sources": [
+    {
+      "role": "unfamiliar_evaluation",
+      "source_id": "v2-comparison"
+    }
+  ],
+  "evidence_quality": "reproducible_raw_output",
+  "experiment_id": "exp-v2-comparison-4cbb263",
+  "frozen_conditions": {
+    "allow_retry": false,
+    "budget": {
+      "compute_seconds": 3600,
+      "games": 12,
+      "usd": 0
+    },
+    "challenger": {
+      "configuration": "vanguard_sentinel with proposal_checkpoint epoch 3",
+      "identifier": "v2-shared-proposal",
+      "kind": "learned",
+      "model_or_checkpoint": "da9554aacad38f876eca82756b04f569924f607b31e56ff9e72a964d8f215c9e"
+    },
+    "code_revision": "git:4cbb2635139d2ca51030357e4e2c30846742ff52",
+    "comparison_plan_sha256": "da95c30537a0011410d79b0ea89dc521769334af4d8a3826b9c154877f995636",
+    "control": "vanguard_sentinel",
+    "engine": "4.6.stable.official.89cea1439",
+    "execution": {
+      "decision_time_budget_ms": 5000,
+      "hardware": "macOS-26.7.3-arm64-arm-64bit arm Apple M1 Pro",
+      "runner_type": "local",
+      "worker_count": 1
+    },
+    "fixture_or_seed_source": "v2-comparison",
+    "generation": 1,
+    "generation_record": "exp-v2-training-ccb439a",
+    "handwritten_evaluator": {
+      "configuration": "default",
+      "identifier": "handwritten-evaluator-v1"
+    },
+    "max_turns": 60,
+    "openings_sha256": "0ed2f53a864c81612e2462d8e6162df6a69fe28db16c375435f1beaa94eaeb07",
+    "phase": "comparison",
+    "rules_version": "4cbb2635139d2ca51030357e4e2c30846742ff52",
+    "seeds": [
+      20301,
+      20302,
+      20303,
+      20304,
+      20307,
+      20308
+    ],
+    "suite": {
+      "arena_suite_version": 1,
+      "benchmark": "learning_tactical_command",
+      "map_profile": "proposal_comparison_v1"
+    },
+    "teacher": {
+      "identity": {
+        "agent_profile": "vanguard_sentinel",
+        "deadline_ms": 5000,
+        "policy_revision": "e3090005f6d838e31d9dbb7f00b474f67f7323a9",
+        "refinement_ms": 4500,
+        "root_simulations": 16
+      },
+      "settings": {
+        "cache_cover_fire": true,
+        "cache_formation": true,
+        "confirmed_losses": true,
+        "coordinated_plans": true,
+        "cover_fire": true,
+        "defensive_threat": true,
+        "distinct_threats": false,
+        "evaluator": "handwritten",
+        "evaluator_settings": {},
+        "exploration_profile": "greedy",
+        "exploration_seed": 0,
+        "fast_intercept": true,
+        "fixed_other_group_actions": {},
+        "forecast_fire": true,
+        "hidden_fire": true,
+        "hidden_home": true,
+        "hidden_memory": true,
+        "joint_edits": false,
+        "lead_shot": true,
+        "measured_guard": true,
+        "opponent_max_actions_per_unit": 8,
+        "opponent_max_plans": 4,
+        "own_max_actions_per_unit": 8,
+        "own_max_plans": 4,
+        "policy": "opponent_response",
+        "preserve_race": true,
+        "race_shot": true,
+        "safe_exit": true,
+        "secure_entry": true,
+        "selective_depth": false,
+        "spread_out": true,
+        "stage_support": true,
+        "supported_hold": true,
+        "tactical_trade": true,
+        "vanguard_depth": true,
+        "vary_paths": true
+      }
+    }
+  },
+  "hypothesis": "The retained proposal changes at least one team order against the same-observation Sentinel counterfactual in six paired validation openings.",
+  "interpretation": "The retained model affected selected orders. Six openings provide a diagnostic of influence only. No independent strength verdict follows.",
+  "measurements": [
+    {
+      "measurement_id": "comparison",
+      "raw_metrics": {
+        "by_game": [
+          {
+            "candidate_changes": 7,
+            "first_change": 3,
+            "learned_selected": 4,
+            "order_changes": 2,
+            "paired_decisions": 10,
+            "reason": "simultaneous_command_hex_capture",
+            "replacements": 7,
+            "seed": 20301,
+            "sentinel": "terran",
+            "winner": ""
+          },
+          {
+            "candidate_changes": 9,
+            "first_change": 2,
+            "learned_selected": 3,
+            "order_changes": 4,
+            "paired_decisions": 9,
+            "reason": "command_hex_capture",
+            "replacements": 9,
+            "seed": 20301,
+            "sentinel": "zerg",
+            "winner": "terran"
+          },
+          {
+            "candidate_changes": 7,
+            "first_change": 1,
+            "learned_selected": 4,
+            "order_changes": 3,
+            "paired_decisions": 9,
+            "reason": "simultaneous_command_hex_capture",
+            "replacements": 7,
+            "seed": 20302,
+            "sentinel": "terran",
+            "winner": ""
+          },
+          {
+            "candidate_changes": 11,
+            "first_change": 2,
+            "learned_selected": 3,
+            "order_changes": 5,
+            "paired_decisions": 11,
+            "reason": "command_hex_capture",
+            "replacements": 11,
+            "seed": 20302,
+            "sentinel": "zerg",
+            "winner": "zerg"
+          },
+          {
+            "candidate_changes": 8,
+            "first_change": 2,
+            "learned_selected": 5,
+            "order_changes": 4,
+            "paired_decisions": 13,
+            "reason": "command_hex_capture",
+            "replacements": 8,
+            "seed": 20303,
+            "sentinel": "terran",
+            "winner": "terran"
+          },
+          {
+            "candidate_changes": 11,
+            "first_change": 6,
+            "learned_selected": 5,
+            "order_changes": 5,
+            "paired_decisions": 14,
+            "reason": "command_hex_capture",
+            "replacements": 11,
+            "seed": 20303,
+            "sentinel": "zerg",
+            "winner": "zerg"
+          },
+          {
+            "candidate_changes": 5,
+            "first_change": 2,
+            "learned_selected": 8,
+            "order_changes": 3,
+            "paired_decisions": 18,
+            "reason": "command_hex_capture",
+            "replacements": 5,
+            "seed": 20304,
+            "sentinel": "terran",
+            "winner": "zerg"
+          },
+          {
+            "candidate_changes": 13,
+            "first_change": 2,
+            "learned_selected": 6,
+            "order_changes": 7,
+            "paired_decisions": 14,
+            "reason": "command_hex_capture",
+            "replacements": 13,
+            "seed": 20304,
+            "sentinel": "zerg",
+            "winner": "zerg"
+          },
+          {
+            "candidate_changes": 5,
+            "first_change": null,
+            "learned_selected": 5,
+            "order_changes": 0,
+            "paired_decisions": 13,
+            "reason": "command_hex_capture",
+            "replacements": 5,
+            "seed": 20307,
+            "sentinel": "terran",
+            "winner": "terran"
+          },
+          {
+            "candidate_changes": 8,
+            "first_change": 4,
+            "learned_selected": 0,
+            "order_changes": 2,
+            "paired_decisions": 15,
+            "reason": "command_hex_capture",
+            "replacements": 8,
+            "seed": 20307,
+            "sentinel": "zerg",
+            "winner": "terran"
+          },
+          {
+            "candidate_changes": 6,
+            "first_change": 1,
+            "learned_selected": 4,
+            "order_changes": 2,
+            "paired_decisions": 8,
+            "reason": "command_hex_capture",
+            "replacements": 6,
+            "seed": 20308,
+            "sentinel": "terran",
+            "winner": "terran"
+          },
+          {
+            "candidate_changes": 7,
+            "first_change": 1,
+            "learned_selected": 3,
+            "order_changes": 5,
+            "paired_decisions": 9,
+            "reason": "command_hex_capture",
+            "replacements": 7,
+            "seed": 20308,
+            "sentinel": "zerg",
+            "winner": "zerg"
+          }
+        ],
+        "candidate_changes": 97,
+        "changed_turns": [
+          {
+            "changed_units": 1,
+            "seed": 20301,
+            "selected_learned": false,
+            "side": "terran",
+            "turn": 3
+          },
+          {
+            "changed_units": 3,
+            "seed": 20301,
+            "selected_learned": true,
+            "side": "terran",
+            "turn": 8
+          },
+          {
+            "changed_units": 1,
+            "seed": 20301,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 2
+          },
+          {
+            "changed_units": 1,
+            "seed": 20301,
+            "selected_learned": false,
+            "side": "zerg",
+            "turn": 5
+          },
+          {
+            "changed_units": 1,
+            "seed": 20301,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 6
+          },
+          {
+            "changed_units": 1,
+            "seed": 20301,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 7
+          },
+          {
+            "changed_units": 2,
+            "seed": 20302,
+            "selected_learned": true,
+            "side": "terran",
+            "turn": 1
+          },
+          {
+            "changed_units": 3,
+            "seed": 20302,
+            "selected_learned": true,
+            "side": "terran",
+            "turn": 2
+          },
+          {
+            "changed_units": 3,
+            "seed": 20302,
+            "selected_learned": true,
+            "side": "terran",
+            "turn": 3
+          },
+          {
+            "changed_units": 1,
+            "seed": 20302,
+            "selected_learned": false,
+            "side": "zerg",
+            "turn": 2
+          },
+          {
+            "changed_units": 3,
+            "seed": 20302,
+            "selected_learned": false,
+            "side": "zerg",
+            "turn": 4
+          },
+          {
+            "changed_units": 1,
+            "seed": 20302,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 6
+          },
+          {
+            "changed_units": 3,
+            "seed": 20302,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 7
+          },
+          {
+            "changed_units": 3,
+            "seed": 20302,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 11
+          },
+          {
+            "changed_units": 2,
+            "seed": 20303,
+            "selected_learned": true,
+            "side": "terran",
+            "turn": 2
+          },
+          {
+            "changed_units": 2,
+            "seed": 20303,
+            "selected_learned": false,
+            "side": "terran",
+            "turn": 3
+          },
+          {
+            "changed_units": 2,
+            "seed": 20303,
+            "selected_learned": true,
+            "side": "terran",
+            "turn": 10
+          },
+          {
+            "changed_units": 1,
+            "seed": 20303,
+            "selected_learned": true,
+            "side": "terran",
+            "turn": 12
+          },
+          {
+            "changed_units": 2,
+            "seed": 20303,
+            "selected_learned": false,
+            "side": "zerg",
+            "turn": 6
+          },
+          {
+            "changed_units": 1,
+            "seed": 20303,
+            "selected_learned": false,
+            "side": "zerg",
+            "turn": 8
+          },
+          {
+            "changed_units": 1,
+            "seed": 20303,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 9
+          },
+          {
+            "changed_units": 1,
+            "seed": 20303,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 11
+          },
+          {
+            "changed_units": 2,
+            "seed": 20303,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 12
+          },
+          {
+            "changed_units": 2,
+            "seed": 20304,
+            "selected_learned": true,
+            "side": "terran",
+            "turn": 2
+          },
+          {
+            "changed_units": 3,
+            "seed": 20304,
+            "selected_learned": true,
+            "side": "terran",
+            "turn": 3
+          },
+          {
+            "changed_units": 1,
+            "seed": 20304,
+            "selected_learned": false,
+            "side": "terran",
+            "turn": 5
+          },
+          {
+            "changed_units": 2,
+            "seed": 20304,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 2
+          },
+          {
+            "changed_units": 2,
+            "seed": 20304,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 3
+          },
+          {
+            "changed_units": 3,
+            "seed": 20304,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 4
+          },
+          {
+            "changed_units": 2,
+            "seed": 20304,
+            "selected_learned": false,
+            "side": "zerg",
+            "turn": 6
+          },
+          {
+            "changed_units": 3,
+            "seed": 20304,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 11
+          },
+          {
+            "changed_units": 2,
+            "seed": 20304,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 13
+          },
+          {
+            "changed_units": 1,
+            "seed": 20304,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 14
+          },
+          {
+            "changed_units": 1,
+            "seed": 20307,
+            "selected_learned": false,
+            "side": "zerg",
+            "turn": 4
+          },
+          {
+            "changed_units": 3,
+            "seed": 20307,
+            "selected_learned": false,
+            "side": "zerg",
+            "turn": 6
+          },
+          {
+            "changed_units": 1,
+            "seed": 20308,
+            "selected_learned": true,
+            "side": "terran",
+            "turn": 1
+          },
+          {
+            "changed_units": 2,
+            "seed": 20308,
+            "selected_learned": true,
+            "side": "terran",
+            "turn": 2
+          },
+          {
+            "changed_units": 2,
+            "seed": 20308,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 1
+          },
+          {
+            "changed_units": 3,
+            "seed": 20308,
+            "selected_learned": false,
+            "side": "zerg",
+            "turn": 4
+          },
+          {
+            "changed_units": 3,
+            "seed": 20308,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 5
+          },
+          {
+            "changed_units": 2,
+            "seed": 20308,
+            "selected_learned": true,
+            "side": "zerg",
+            "turn": 6
+          },
+          {
+            "changed_units": 1,
+            "seed": 20308,
+            "selected_learned": false,
+            "side": "zerg",
+            "turn": 9
+          }
+        ],
+        "charged_games": 12,
+        "charged_seconds": 420,
+        "checkpoint_sha256": "da9554aacad38f876eca82756b04f569924f607b31e56ff9e72a964d8f215c9e",
+        "control": {
+          "overall": {
+            "caps": 0,
+            "caps_as_losses": 0.3333333333333333,
+            "draws": 2,
+            "losses": 7,
+            "score": 0.3333333333333333,
+            "terminations": {
+              "command_hex_capture": 10,
+              "simultaneous_command_hex_capture": 2
+            },
+            "wins": 3
+          },
+          "terran": {
+            "caps": 0,
+            "caps_as_losses": 0.3333333333333333,
+            "draws": 0,
+            "losses": 4,
+            "score": 0.3333333333333333,
+            "terminations": {
+              "command_hex_capture": 6
+            },
+            "wins": 2
+          },
+          "zerg": {
+            "caps": 0,
+            "caps_as_losses": 0.3333333333333333,
+            "draws": 2,
+            "losses": 3,
+            "score": 0.3333333333333333,
+            "terminations": {
+              "command_hex_capture": 4,
+              "simultaneous_command_hex_capture": 2
+            },
+            "wins": 1
+          }
+        },
+        "diagnostics": {
+          "learned_interrupted": 0,
+          "learned_simulations": 35767,
+          "matched_simulations": 35167,
+          "pruned_distinct": 46,
+          "selected_distinct": 29,
+          "simulation_usec": 46193
+        },
+        "elapsed_seconds": 419.5761418743059,
+        "explanation": "At least one matched search changed orders. Strength remains untested statistically.",
+        "failures": {},
+        "game_charges": 12,
+        "games": 12,
+        "incremental_usd": 0,
+        "learned": {
+          "overall": {
+            "caps": 0,
+            "caps_as_losses": 0.6666666666666666,
+            "draws": 2,
+            "losses": 3,
+            "score": 0.6666666666666666,
+            "terminations": {
+              "command_hex_capture": 10,
+              "simultaneous_command_hex_capture": 2
+            },
+            "wins": 7
+          },
+          "terran": {
+            "caps": 0,
+            "caps_as_losses": 0.6666666666666666,
+            "draws": 2,
+            "losses": 1,
+            "score": 0.6666666666666666,
+            "terminations": {
+              "command_hex_capture": 4,
+              "simultaneous_command_hex_capture": 2
+            },
+            "wins": 3
+          },
+          "zerg": {
+            "caps": 0,
+            "caps_as_losses": 0.6666666666666666,
+            "draws": 0,
+            "losses": 2,
+            "score": 0.6666666666666666,
+            "terminations": {
+              "command_hex_capture": 6
+            },
+            "wins": 4
+          }
+        },
+        "learned_selected": 50,
+        "learning": {
+          "checkpoint": "da9554aacad38f876eca82756b04f569924f607b31e56ff9e72a964d8f215c9e",
+          "replay_sha256": "678fbb8a87096c9fde7a30e97e780fd3c5d4ad2882830ecf794e923521d9338a",
+          "retention": "active",
+          "sentinel_score": 0.6666666666666666,
+          "validated": false
+        },
+        "order_changes": 42,
+        "paired_decisions": 143,
+        "pending": [],
+        "plan_sha256": "da95c30537a0011410d79b0ea89dc521769334af4d8a3826b9c154877f995636",
+        "replacements": 97,
+        "timing": {
+          "control": {
+            "decisions": 143,
+            "maximum_ms": 1498.081,
+            "p95_ms": 1120.156,
+            "total_ms": 68245.51200000003
+          },
+          "learned": {
+            "decisions": 143,
+            "maximum_ms": 1322.822,
+            "p95_ms": 1028.385,
+            "total_ms": 67582.57099999998
+          },
+          "matched_control": {
+            "decisions": 143,
+            "maximum_ms": 1529.828,
+            "p95_ms": 1022.767,
+            "total_ms": 65728.86700000001
+          }
+        },
+        "timing_note": "Background engineering tests may affect latency. The matched control replays the same observation offline. The live control plays the opposing faction.",
+        "training_rows": 0,
+        "verdict": "observed"
+      },
+      "recorded_at": "2026-12-29T00:38:15.566042+00:00"
+    }
+  ],
+  "next_decision": "Review decision traces and timing before V2.2. Leave defaults unchanged.",
+  "pipeline": {
+    "candidate_pipeline_elapsed_seconds": 0,
+    "cycles": [
+      {
+        "cycle_id": "local",
+        "data_volume": {
+          "games": 12
+        },
+        "diagnostics": {
+          "charged_seconds": 420
+        },
+        "elapsed_seconds": 420,
+        "ended_at": "2026-12-29T00:38:15.566042+00:00",
+        "interim_result": "At least one matched search changed orders. Strength remains untested statistically.",
+        "started_at": "2026-12-29T00:31:15.745209+00:00"
+      }
+    ],
+    "ended_at": "2026-12-29T00:38:15.566042+00:00",
+    "final_evaluation_elapsed_seconds": 420,
+    "started_at": "2026-12-29T00:31:15.745209+00:00",
+    "total_experiment_elapsed_seconds": 420,
+    "training_source_ids": []
+  },
+  "promotion_gate": {
+    "eligibility_assessment": {
+      "blocking_reasons": [
+        "This one-off pilot cannot establish promotion eligibility."
+      ],
+      "checks": [
+        {
+          "check_id": "purpose",
+          "detail": "This one-off pilot cannot establish promotion eligibility.",
+          "passed": false
+        }
+      ],
+      "eligible": false,
+      "outcome_checks": [
+        {
+          "check_id": "sample",
+          "detail": "All planned pairs completed.",
+          "passed": true
+        }
+      ]
+    },
+    "gate_version": "phase-1-v1",
+    "snapshot": {
+      "fixture": "proposal_comparison_v1"
+    },
+    "state": "diagnostic_only"
+  },
+  "raw_evidence": [
+    {
+      "description": "Local evidence manifest and private receipt hashes",
+      "reference": "evidence/exp-v2-comparison-4cbb263.json",
+      "sha256": "7483a5c20717c96f35c74a24e068f4e950adbe9d32670ae1a5d2e2f9de15c7b8"
+    }
+  ],
+  "record_schema_version": 1,
+  "status": "completed"
+}

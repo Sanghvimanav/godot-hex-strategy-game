@@ -12,6 +12,30 @@ const POLICY_SCHEMA_VERSION := 1
 const DEFAULT_OUTPUT_ROOT := "user://arena_playtests"
 
 
+## Source compatibility, independent of the branch name or unrelated commits.
+static func policy_revision() -> String:
+	var revision := preload("res://src/battle/mistake_report.gd").revision()
+	for path in ["res://src/battle/arena_playtest_controller.gd", "res://src/battle/offline_match.gd",
+			"res://src/server/server_turn_executor.gd", "res://src/battle/arena_playtest_scenario.gd"]:
+		if not FileAccess.file_exists(path):
+			return ""
+		revision += FileAccess.get_sha256(path)
+	return revision.sha256_text()
+
+
+## A loss is visible if the enemy was in sight before the submitted turn.
+## The spotter need not survive. This is evidence only, never a world update.
+static func observation_evidence(view: Dictionary, deaths: Array) -> Dictionary:
+	var confirmed := []
+	for side in view.groups:
+		if side.name != view.observer_group:
+			for unit in side.units:
+				if unit.unit_id in deaths:
+					confirmed.append(int(unit.unit_id))
+	confirmed.sort()
+	return {"view": JSON.stringify(view).sha256_text(), "confirmed": confirmed}
+
+
 static func build_artifacts(
 	game_id: String,
 	human_group: String,
@@ -25,6 +49,19 @@ static func build_artifacts(
 ) -> Dictionary:
 	var draw := status == "terminal" and winner.is_empty()
 	var source := build_source_metadata(human_group, ai_group, arena_config)
+	var diagnostic: bool = source.ai_agent_profile == ArenaPlaytestScenario.SENTINEL
+	if diagnostic:
+		source.policy_identity = ArenaPlaytestScenario.policy_identity(source.ai_agent_profile)
+		source.delivery = "arena_synchronous"
+		if arena_config.has("proposal_checkpoint"):
+			source.delivery = "arena_interruptible"
+			if not arena_config.proposal_checkpoint.is_empty():
+				source.policy_identity.proposal_sha256 = arena_config.proposal_checkpoint.sha256
+				source.policy_identity.proposal_format = arena_config.proposal_checkpoint.format
+				source.policy_identity.proposal_input_schema = arena_config.proposal_checkpoint.input_schema
+				source.ai_variant = "proposal"
+		source.training_allowed = false
+		source.evaluation_allowed = false
 	var rollout := {
 		"valid": true,
 		"status": status,
@@ -36,7 +73,7 @@ static func build_artifacts(
 		"history": history.duplicate(true),
 		"final_state": final_state.duplicate(true),
 	}
-	var value_result := PureStateTrainingData.build_examples_from_rollout(
+	var value_result := {} if diagnostic else PureStateTrainingData.build_examples_from_rollout(
 		rollout,
 		human_group,
 		ai_group,
@@ -44,7 +81,7 @@ static func build_artifacts(
 		source
 	)
 	var value_examples: Array = (value_result.get("examples", []) as Array).duplicate(true)
-	var policy_examples := _build_human_policy_examples(
+	var policy_examples := [] if diagnostic else _build_human_policy_examples(
 		game_id,
 		human_group,
 		ai_group,
@@ -68,6 +105,10 @@ static func build_artifacts(
 		"turns": history.duplicate(true),
 		"final_state": final_state.duplicate(true),
 	}
+	# Replay-only evidence stays out of exported training examples.
+	trace.source.policy_revision = arena_config.get("policy_revision", "")
+	trace.source.max_turns = arena_config.get("max_turns", 0)
+	trace.source.budget_ms = arena_config.get("budget_ms", 0)
 	var manifest := {
 		"manifest_schema_version": MANIFEST_SCHEMA_VERSION,
 		"game_id": game_id,

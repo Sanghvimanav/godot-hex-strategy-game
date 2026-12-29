@@ -6,7 +6,9 @@
 
 ## GitHub review
 
-[Program specification](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/101) · [V1 Tactical](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/102) · [V2 Strategic](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/103) · [V3 Learning](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/104) · [V4 Adaptive](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/105) · [V5 Discovery](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/106)
+Follow the [V2 engineering checkpoints](v2-learning.md#engineering-checkpoints) for the current backlog.
+
+[Program specification](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/101) · [V1 Tactical](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/102) · [V2 Learning](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/103) · [V3 Generalization](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/104) · [V4 Strategic](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/105) · [V5 Discovery](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/106)
 
 The tables record original scope and dependencies. Check the linked tickets for status and the [revision map](revision-map.md) for historical experiments.
 
@@ -37,6 +39,8 @@ Local baseline inspected at `4550cd3`, 12 commits ahead of the tracked main bran
 - The existing collector still contains the old gate. Preserve historical verdicts, require the revised gate for new reviews and first verify support for handwritten-versus-handwritten comparisons.
 
 ## V1 · Tactical
+
+Use the [six mirrored tactical formations](tactical-six.md) to check combat, Command capture and defense, and elimination without resource tiles or starting stores. Keep these public cases out of training. Economy work moves to [V4 Strategic](#v4-resource-management-and-spawning).
 
 Initial engineering allocation is roughly 70% playing strength and 30% research infrastructure. This is a priority guide, not a split of the spending ceiling. Carry one small change through replay, live play and independent evaluation before scaling training. Each row links to its live ticket, with a concrete test or demonstration. A dash means no ticket blocker.
 
@@ -89,6 +93,8 @@ Add bounded autonomous research alongside release review. Follow the [operating 
 | [T20 · #126](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/126) | Screen tactical regressions and specialist opponents | [T11](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/117) | Test unseen variants of predictive fire, objective rush and retreat punishes alongside earlier tactical checks. Preserve a separate sealed sample. Report results per faction and family. |
 | [T21 · #127](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/127) | Confirm a frozen candidate independently | [T15](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/121), [T19](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/125), [T20](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/126) | Freeze identity, rules, device, compute, decision limits and sample plan. Run sealed mirrored games once under the predeclared protocol. Produce evidence and a verdict, including inconclusive when appropriate. |
 | [T22 · #128](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/128) | Prepare the V1 review and rollback | [T17](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/123), [T18](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/124), [T21](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/127) | Deliver a playable build, comparison report, creator playtest, preference and usability notes, known failures and verified rollback. Record separate owner decisions on promotion and release. A failed gate leaves the default unchanged. |
+
+**T22 outcome.** The [owner approved Sentinel as the local default](t22.md) by one-time exception and separately authorized merging into main and releasing V1 Tactical v1.0.0. The full-game gate remains blocked. See the [V1 exit evidence](t22.md#v1-exit-evidence).
 
 **Review:** decide whether to keep testing, ship an optional preview, or promote and release. No human-parity claim from bot games or a single playtester. A default change also requires the roadmap's player preference and playability checks.
 
@@ -144,18 +150,27 @@ Require independent specification and implementation reviews, test-first changes
 
 Bounded experimentation starts in V1.4. Diagnose a weakness, state a testable question, freeze a change on an isolated research branch, compare matched games and record regressions as well as gains. Keep the playing default unchanged. The owner approves spending, major architecture changes and promotion. V5 extends this process to strategy discovery.
 
-In V2, verify that observations and decision records can reproduce training inputs without leaking hidden orders. Benchmark games per hour and separate training data from diagnostic, validation, sealed and human evaluation games.
+### V2 Learning
 
-In V3, run successive training generations with fresh self-play and an opponent league. Compare epoch checkpoints on the same training data within a generation. Track performance against fixed opponents across generations, retain the strongest validated checkpoints and record their lineage. Evaluate on unfamiliar openings before a promotion review. V4 adds adaptive play and trained exploiters.
+The [V2 specification](v2-learning.md) consolidates the design and [seven engineering checkpoints](v2-learning.md#engineering-checkpoints). Start with a reproducible 3v3 baseline and a complete search-guided learning cycle. Demonstrate improvement before widening the curriculum. Test [recovery after balance changes](v2-learning.md#recovery-test) and apply the [creator stopping rule](v2-learning.md#creator-test) separately from promotion.
 
-| Milestone | First demonstrable slice | Exit evidence |
-|---|---|---|
-| V2 Strategic | Choose between a profitable attack and preventing a command capture. Then add production timing, investment, scouting and longer plans. | Objective and economy gains on unfamiliar games with tactical skills retained. Compare selective search with simultaneous tree search. |
-| V3 Learning | Let a shared model propose four plans while the handwritten evaluator stays fixed. Then test response prediction, value ranking and local CPU export separately. | Better coverage and match strength per unit of work, hidden-state isolation, export parity and fair teacher ablations. |
-| V4 Adaptive | Test one calculated mixed strategy against a repeatable exploiter. Add within-match memory, beliefs and a trained opponent league. | Lower exploitability across held-out opponents, replayable choices, match reset and no private information leaks. |
-| V5 Discovery | Run one bounded research cycle from a replay failure to a retained result and a human-readable report. | Reproducible strategy discoveries, independent checks, spend enforcement and safe stop/recovery. Human control over rules, promotion and releases. |
+### Beyond V2
+
+| Milestone | Capability |
+|---|---|
+| V3 Generalization | Learn unfamiliar units and abilities efficiently and repeat recovery tests across more balance changes. |
+| V4 Strategic | Coordinate scouting, longer plans and [production](#v4-resource-management-and-spawning) with larger armies. Retain tactical skills. |
+| V5 Discovery | Discover strategies and counters autonomously within approved limits. Show designers reproducible examples of interactions and potential balance problems. |
 
 Human testing starts with the creator in V1. Plan a pilot with six experienced players, four unfamiliar openings each and both factions per opening (48 games against one frozen version). Use practice games, concealed labels, balanced side order and repeated encounters. Compare versions in a separate balanced study if needed. Report uncertainty by player. This pilot is a proposal, not a powered certification of parity.
+
+### V4 resource management and spawning
+
+Extend the shared planner once tactical learning and generalization have been demonstrated. Compare selective continuation with simultaneous tree search.
+
+1. **Gather or defend.** Compare gathering with stopping a Command capture. Verify the defense in the simulator first. An attacker can complete a hold while sharing the hex with a defender. Replay paired cases with and without an immediate threat and check whether the planner considers both legal alternatives.
+2. **Save or spawn.** Compare keeping people in reserve with having a Fester spawn a Zergling or Shardling. Vary stores, Fester health and distance to the fight. Record the alternatives, costs, spawn outcome and first turn the reinforcement can help. Verify legal orders, shared spending and resulting health and inventory against the canonical simulator, including insufficient stores and competing orders.
+3. **Verify transfer.** Freeze the planner and compare it with the prior policy at equal budgets on unfamiliar mirrored economy openings for both factions. Report match score, uncertainty, caps, Command and elimination outcomes, timing and replayed decisions by faction. Require gains on economy games and tactical retention under the [existing gate](../../AI_ROADMAP.md#promotion-gates). Track gathering and spawn counts for diagnosis only. Keep public tactical checks and [historical comparisons](command-results.md) separate from fresh evidence.
 
 ## Original sequencing proposal and review boundaries
 

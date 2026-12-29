@@ -1,0 +1,286 @@
+{
+  "accounting_receipt_sha256": "4baaaef944902050d79a377d44f21d456a8fdd14640da23fb024271c98a16dbe",
+  "attempt": "exp-v2-calibration-5a755af:1",
+  "experiment_id": "exp-v2-calibration-5a755af",
+  "frozen_conditions": {
+    "allow_retry": false,
+    "budget": {
+      "compute_seconds": 600,
+      "games": 4,
+      "usd": 0
+    },
+    "calibration": {
+      "code_revision": "5a755afd5bf510e011546694a74c29556f6da465",
+      "engine": "4.6.stable.official.89cea1439",
+      "game_cap": 4,
+      "hardware": "macOS-26.7.3-arm64-arm-64bit arm Apple M1 Pro",
+      "incremental_usd": 0,
+      "max_turns": 60,
+      "openings_sha256": "173a4084be0b0233871a2a49941fc0c29d18c5eb7e9b7fde5e573fdf59112bb3",
+      "purpose": "development_calibration",
+      "roster": {
+        "balanced": {
+          "identity": {
+            "agent_profile": "balanced",
+            "deadline_ms": 5000,
+            "policy_revision": "e3090005f6d838e31d9dbb7f00b474f67f7323a9",
+            "refinement_ms": 0,
+            "root_simulations": 16
+          },
+          "settings": {
+            "distinct_threats": false,
+            "evaluator": "handwritten",
+            "evaluator_settings": {},
+            "exploration_profile": "greedy",
+            "exploration_seed": 0,
+            "fixed_other_group_actions": {},
+            "joint_edits": false,
+            "opponent_max_actions_per_unit": 8,
+            "opponent_max_plans": 4,
+            "own_max_actions_per_unit": 8,
+            "own_max_plans": 4,
+            "policy": "opponent_response",
+            "selective_depth": false
+          }
+        },
+        "vanguard_sentinel": {
+          "identity": {
+            "agent_profile": "vanguard_sentinel",
+            "deadline_ms": 5000,
+            "policy_revision": "e3090005f6d838e31d9dbb7f00b474f67f7323a9",
+            "refinement_ms": 4500,
+            "root_simulations": 16
+          },
+          "settings": {
+            "cache_cover_fire": true,
+            "cache_formation": true,
+            "confirmed_losses": true,
+            "coordinated_plans": true,
+            "cover_fire": true,
+            "defensive_threat": true,
+            "distinct_threats": false,
+            "evaluator": "handwritten",
+            "evaluator_settings": {},
+            "exploration_profile": "greedy",
+            "exploration_seed": 0,
+            "fast_intercept": true,
+            "fixed_other_group_actions": {},
+            "forecast_fire": true,
+            "hidden_fire": true,
+            "hidden_home": true,
+            "hidden_memory": true,
+            "joint_edits": false,
+            "lead_shot": true,
+            "measured_guard": true,
+            "opponent_max_actions_per_unit": 8,
+            "opponent_max_plans": 4,
+            "own_max_actions_per_unit": 8,
+            "own_max_plans": 4,
+            "policy": "opponent_response",
+            "preserve_race": true,
+            "race_shot": true,
+            "safe_exit": true,
+            "secure_entry": true,
+            "selective_depth": false,
+            "spread_out": true,
+            "stage_support": true,
+            "supported_hold": true,
+            "tactical_trade": true,
+            "vanguard_depth": true,
+            "vary_paths": true
+          }
+        }
+      },
+      "rules_version": "5a755afd5bf510e011546694a74c29556f6da465",
+      "seconds_cap": 600,
+      "seeds": [
+        20201,
+        20202
+      ],
+      "suite": {
+        "arena_suite_version": 1,
+        "benchmark": "learning_tactical_command",
+        "map_profile": "tactical_generated_v1"
+      },
+      "timing": "monotonic wall seconds including replay and example export",
+      "version": 1,
+      "worker_count": 1
+    },
+    "challenger": {
+      "configuration": "{\"cache_cover_fire\": true, \"cache_formation\": true, \"confirmed_losses\": true, \"coordinated_plans\": true, \"cover_fire\": true, \"defensive_threat\": true, \"distinct_threats\": false, \"evaluator\": \"handwritten\", \"evaluator_settings\": {}, \"exploration_profile\": \"greedy\", \"exploration_seed\": 0, \"fast_intercept\": true, \"fixed_other_group_actions\": {}, \"forecast_fire\": true, \"hidden_fire\": true, \"hidden_home\": true, \"hidden_memory\": true, \"joint_edits\": false, \"lead_shot\": true, \"measured_guard\": true, \"opponent_max_actions_per_unit\": 8, \"opponent_max_plans\": 4, \"own_max_actions_per_unit\": 8, \"own_max_plans\": 4, \"policy\": \"opponent_response\", \"preserve_race\": true, \"race_shot\": true, \"safe_exit\": true, \"secure_entry\": true, \"selective_depth\": false, \"spread_out\": true, \"stage_support\": true, \"supported_hold\": true, \"tactical_trade\": true, \"vanguard_depth\": true, \"vary_paths\": true}",
+      "identifier": "vanguard_sentinel",
+      "kind": "handwritten",
+      "model_or_checkpoint": "none"
+    },
+    "code_revision": "git:5a755afd5bf510e011546694a74c29556f6da465",
+    "control": "balanced",
+    "execution": {
+      "decision_time_budget_ms": 5000,
+      "hardware": "macOS-26.7.3-arm64-arm-64bit arm Apple M1 Pro",
+      "runner_type": "local",
+      "worker_count": 1
+    },
+    "fixture_or_seed_source": "v2-calibration",
+    "generation": 1,
+    "handwritten_evaluator": {
+      "configuration": "default",
+      "identifier": "handwritten-evaluator-v1"
+    },
+    "phase": "calibration",
+    "rules_version": "5a755afd5bf510e011546694a74c29556f6da465"
+  },
+  "measurements": {
+    "balanced": {
+      "overall": {
+        "caps": 0,
+        "caps_as_losses": 0.75,
+        "draws": 0,
+        "losses": 1,
+        "score": 0.75,
+        "terminations": {
+          "command_hex_capture": 3,
+          "elimination": 1
+        },
+        "wins": 3
+      },
+      "terran": {
+        "caps": 0,
+        "caps_as_losses": 0.5,
+        "draws": 0,
+        "losses": 1,
+        "score": 0.5,
+        "terminations": {
+          "command_hex_capture": 1,
+          "elimination": 1
+        },
+        "wins": 1
+      },
+      "zerg": {
+        "caps": 0,
+        "caps_as_losses": 1.0,
+        "draws": 0,
+        "losses": 0,
+        "score": 1.0,
+        "terminations": {
+          "command_hex_capture": 2
+        },
+        "wins": 2
+      }
+    },
+    "charged_games": 4,
+    "charged_seconds": 25,
+    "elapsed_seconds": 24.54220424965024,
+    "example_export_seconds": 0.005028916522860527,
+    "failures": {},
+    "game_charges": 4,
+    "games": 4,
+    "games_per_worker_hour": 586.7443630376118,
+    "incremental_usd": 0,
+    "pairs": [
+      {
+        "games": [
+          {
+            "planning_ms": 5802.527999999999,
+            "reason": "command_hex_capture",
+            "sentinel": "terran",
+            "simulation_usec": 3402,
+            "turns": 11,
+            "usable_examples": 22,
+            "winner": "zerg"
+          },
+          {
+            "planning_ms": 2310.065,
+            "reason": "elimination",
+            "sentinel": "zerg",
+            "simulation_usec": 2463,
+            "turns": 8,
+            "usable_examples": 16,
+            "winner": "zerg"
+          }
+        ],
+        "seed": "20201"
+      },
+      {
+        "games": [
+          {
+            "planning_ms": 6480.3679999999995,
+            "reason": "command_hex_capture",
+            "sentinel": "terran",
+            "simulation_usec": 3021,
+            "turns": 9,
+            "usable_examples": 18,
+            "winner": "zerg"
+          },
+          {
+            "planning_ms": 4891.468000000001,
+            "reason": "command_hex_capture",
+            "sentinel": "zerg",
+            "simulation_usec": 2953,
+            "turns": 9,
+            "usable_examples": 18,
+            "winner": "terran"
+          }
+        ],
+        "seed": "20202"
+      }
+    ],
+    "pending": [],
+    "plan_sha256": "14ea418726da92c4e4cc3f9c57a2d40303e3d34cbbe0dd3dcff655fc47170291",
+    "planning_seconds": 19.484429,
+    "simulation_seconds": 0.011839,
+    "training_rows": 0,
+    "usable_examples": 74,
+    "usable_examples_per_worker_hour": 10854.770716195819,
+    "vanguard_sentinel": {
+      "overall": {
+        "caps": 0,
+        "caps_as_losses": 0.25,
+        "draws": 0,
+        "losses": 3,
+        "score": 0.25,
+        "terminations": {
+          "command_hex_capture": 3,
+          "elimination": 1
+        },
+        "wins": 1
+      },
+      "terran": {
+        "caps": 0,
+        "caps_as_losses": 0.0,
+        "draws": 0,
+        "losses": 2,
+        "score": 0.0,
+        "terminations": {
+          "command_hex_capture": 2
+        },
+        "wins": 0
+      },
+      "zerg": {
+        "caps": 0,
+        "caps_as_losses": 0.5,
+        "draws": 0,
+        "losses": 1,
+        "score": 0.5,
+        "terminations": {
+          "command_hex_capture": 1,
+          "elimination": 1
+        },
+        "wins": 1
+      }
+    },
+    "worker_hours": 0.0068172789582361774
+  },
+  "planned_record_sha256": "c9cf23184f70a99023e27d5cef82f8ad81359a9a73df8e304eb70c014357af48",
+  "schema_version": 1,
+  "sha256": {
+    "20201/attempt.json": "236bf43e557748ecfb4b8803c1f765e51057ac5668663d60143178e5cb6889b6",
+    "20201/play.json": "c9d81ae31e3d5cf94bc8277755b840fc08a6205d8128524a056247c86edfd9e1",
+    "20201/replay.json": "348f299cf43d57826c76c5ef7c8ccc37668b45161b857d4ef09f7125f3381be9",
+    "20201/validation.jsonl": "17bbe2c9aa312050d469336ceb5487e3f77327005913c33f0a6887cdc8ef379b",
+    "20202/attempt.json": "18c53446fe826a9e9b0c6c1837d22c3f149a978e9485e86009aa3c04d84a3b86",
+    "20202/play.json": "f1757a7afb538fea5f35f3afc6dee15195c3d6f276735e4355e83e8f92110eff",
+    "20202/replay.json": "348f299cf43d57826c76c5ef7c8ccc37668b45161b857d4ef09f7125f3381be9",
+    "20202/validation.jsonl": "147421a2219a906c1cc7364fd6b94fb0836ca32583e39fa5ab8b661550f1f528"
+  },
+  "source": "local"
+}

@@ -1,6 +1,6 @@
 # Full-game promotion review (#125)
 
-**Pending owner approval for use.** No sealed games were played. A pass qualifies evidence for human review. It cannot promote a Challenger, change a default or authorize a release. Preserve phase-1-v1 verdicts and #93 snapshots as recorded. The Micro collector produces only that historical assessment. Use [full_game_gate.py](../../hex-strategy-game/tools/full_game_gate.py) for every new review.
+**Historical v1 contract.** No sealed games ran under v1. See the separate [Sentinel v2 adapter](economy-transfer.md) and [completed #127 assessment](sealed-results.md). A pass qualifies evidence for human review. It cannot promote a Challenger, change a default or authorize a release. Preserve phase-1-v1 verdicts and #93 snapshots as recorded. The Micro collector produces only that historical assessment. Use [full_game_gate.py](../../hex-strategy-game/tools/full_game_gate.py) for every new review.
 
 ## Reproduce locally
 
@@ -30,7 +30,7 @@ Malformed or incompatible evidence blocks assessment. Prior gates are diagnostic
 
 ## Private runner compatibility (#127)
 
-[confirmation.run](../../hex-strategy-game/tools/confirmation.py) is a library for handwritten search comparisons. **Live dispatch remains unavailable.** This checkout has no approved decisive suite adapter. The compact validation runner cannot supply one. No sealed evaluation, owner approval or promotion is part of this change.
+[confirmation.run](../../hex-strategy-game/tools/confirmation.py) is a library for handwritten search comparisons. **Independent approval is required for live dispatch.** The compact validation runner cannot supply one. No sealed evaluation, owner approval or promotion is part of this change.
 
 Run `python3 -m unittest -v ml.tests.test_confirmation ml.tests.test_full_game_gate ml.tests.test_handwritten_arena` from the repository root. The confirmation tests simulate the machine, revision, openings and games. Synthetic passes exercise the review interface only.
 
