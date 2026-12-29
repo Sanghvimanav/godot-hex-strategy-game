@@ -6,6 +6,27 @@ self-play or a training cycle. This adapter compares frozen Sentinel
 (development reference) with Balanced (benchmark champion) on generated
 validation openings. Neither promotion nor a training source is available.
 
+## First local calibration
+
+At `5a755af`, four games on two deep-wing openings took 24.54 worker
+seconds, charged as 25 seconds at USD 0 incremental cost. Both pairs
+replayed successfully. Sentinel lost both Terran games by Command capture.
+As Zerg it won once by elimination and lost once by Command capture.
+No games reached the turn cap.
+
+The worker produced 74 usable validation examples and zero training rows.
+That short run corresponds to 587 games and 10,855 usable examples per
+worker-hour. Planning took 19.48 seconds, turn resolution took 0.012 seconds
+and example export took 0.005 seconds. The rates include startup and replay.
+Two openings from one family cannot establish playing strength or predict
+self-play throughput. Keep seeds 20201 and 20202 out of training and fresh
+comparisons.
+
+The [Experiment record](v2-pilot/records/exp-v2-calibration-5a755af.json)
+and [evidence manifest](v2-pilot/evidence/exp-v2-calibration-5a755af.json)
+preserve the frozen settings and measurements. The plan, accounting receipt
+and eight evidence files matched their recorded hashes at consolidation.
+
 ## Controller interface
 
 Use `hex-strategy-game/tools/tactical_calibration.py` from an imported,
