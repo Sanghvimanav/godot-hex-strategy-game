@@ -62,13 +62,10 @@ def r01_plan():
                                  multiplicities=[2, 2], reference="synthetic epoch 3", issue=250))
 
 
-def rehearse_r01(record, godot, folder, corpus):
-    """Check the pipeline on synthetic_corpus only. Keep outputs in a temporary folder."""
+def validate_corpus(corpus, frozen):
+    """Check the replay-audited fixture against the frozen P1 sample."""
     from tactical_openings import opening
-    from proposal_parity import check
-    from proposal_refit import compare, differences, fit, replay
 
-    frozen = validate(record, r01_plan())["frozen_conditions"]
     manifest = corpus.manifest
     counts = {split: [manifest["multiplicities"][key] for key in ids]
               for split, ids in manifest["splits"].items()}
@@ -77,6 +74,16 @@ def rehearse_r01(record, godot, folder, corpus):
             or manifest["groups"] != {opening(frozen[s])["geometry_sha256"]: s for s in counts}
             or any(source["rules_version"] != frozen["rules_version"] for source in manifest["sources"])):
         raise ValueError("expected audited synthetic splits and multiplicities")
+    return counts
+
+
+def rehearse_r01(record, godot, folder, corpus):
+    """Check the pipeline on synthetic_corpus only. Keep outputs in a temporary folder."""
+    from proposal_parity import check
+    from proposal_refit import compare, differences, fit, replay
+
+    frozen = validate(record, r01_plan())["frozen_conditions"]
+    counts = validate_corpus(corpus, frozen)
 
     # An immutable, deliberately different Epoch 3 stand-in. Never load pilot data.
     raw = json.dumps(dict(format="tactical_orders_v1", weights=[2] + [0]*18, epoch=3,
