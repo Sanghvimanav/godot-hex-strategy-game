@@ -28,6 +28,26 @@ func _main() -> int:
 				"simulations": work.simulations, "stage": work.completed_stage,
 				"root": work.root_simulations, "stop": work.refinement_stop, "poll": work.deadline_poll,
 				"completed_usec": work.completed_usec, "elapsed_usec": row.decision_times_ms[side] * 1000}}
+		if model.format == Arena.Proposal.Tactical.FORMAT:
+			var world: Dictionary = pair.initial.duplicate(true)
+			var other: String = game.champion_group
+			world.player_actions = {other: row[other + "_actions"]}
+			var options := settings.duplicate(true)
+			options.fixed_other_group_actions = world.player_actions
+			var private_choice := GameplayAI.new().plan_turn(world, str(pair.seed), 1, side, other, options)
+			if not private_choice.valid or private_choice.observation != row.views[side]:
+				return 1
+			results[side].private_proposal = private_choice.diagnostics.learned_proposal
+			results[side].private_orders = private_choice.actions
+			# Hold the legal set fixed to isolate sensitivity to future movement speed.
+			var faster: Dictionary = row.inputs[side].duplicate(true)
+			for capability in faster.capabilities.values():
+				for action in capability.actions.values():
+					if action.type.ends_with("move"):
+						action.max_range += 3
+			var faster_trace := []
+			Arena.Proposal.propose(row.views[side], faster, model, faster_trace)
+			results[side].faster_trace = faster_trace
 		for mode in ["local", "early", "deadline"]:
 			var planner := Planner.new()
 			var budget := 100 if mode == "deadline" else Arena.EXPERT_MS
