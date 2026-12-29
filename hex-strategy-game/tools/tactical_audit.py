@@ -1,5 +1,8 @@
 """Read-only V2.1 self-play audit on the frozen exporter checkout."""
 from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path
 
 from full_game_dev import digest
 from tactical_training import verify_pair
@@ -13,11 +16,21 @@ class Audit:
 
 def audit_generation(pairs, plan_path, godot, log, *, checkpoint=None, remaining_seconds=30):
     """Reconstruct the registered pairs. remaining_seconds applies per replay."""
+    raw = Path(plan_path).read_bytes()
+    plan = json.loads(raw)
+    plan_digest = hashlib.sha256(raw).hexdigest()
+    dataset, = (d for d in plan["registry"]["datasets"] if d["source_id"] == plan["source_id"])
+    ordered = sorted(pairs, key=lambda item: item[0]["training_export"]["seed"])
+    seeds = [bundle["training_export"]["seed"] for bundle, _ in ordered]
+    if not seeds or seeds != sorted(dataset["seeds"]) or len(set(seeds)) != len(seeds):
+        raise ValueError("require every registered pair exactly once")
     verified = []
     sources = []
-    for bundle, folder in pairs:
+    for bundle, folder in ordered:
         pair = verify_pair(bundle, folder, plan_path, godot, log,
                            checkpoint=checkpoint, remaining_seconds=remaining_seconds)
+        if pair["training_export"]["plan_sha256"] != plan_digest:
+            raise ValueError("generation plan changed during replay")
         verified.append(pair)
         sources.append(dict(pair["training_export"], **summarize_decisions(pair["rows"])))
     report = summarize_decisions(row for pair in verified for row in pair["rows"])
