@@ -81,6 +81,13 @@ class LearningTest(unittest.TestCase):
         self.assertEqual((run["seconds"], run["games"], run["incremental_usd"]), (900, 20, 0))
         self.assertEqual(self.worker().report()["seconds"]["used"], 900)
 
+        self.controller.rebuild()
+        rebuilt, = self.dashboard()["runs"]
+        self.assertEqual(rebuilt, run)
+        self.assertEqual(run["limits"], dict(games=20, compute_seconds=900))
+        self.assertEqual(run["attempts"], 2)
+        self.assertEqual(run["resumed_from"], [first])
+
     def test_stale_or_duplicate_dispatch_never_reserves(self):
         self.approve()
         self.worker().dispatch(self.record, self.request)
@@ -169,6 +176,79 @@ class LearningTest(unittest.TestCase):
         run, = self.dashboard()["runs"]
         self.assertIsNone(run["score"])
         self.assertEqual(run["creator"]["total_games"], 20)
+
+    def test_two_record_reports_keep_question_decisions_separate_from_completion(self):
+        folder = self.root / "records"
+        folder.mkdir()
+        for family, parent, status in [("C0", None, "Negative"), ("C1", "b" * 64, "Inconclusive")]:
+            exp = "exp-" + family.lower()
+            self.record["experiment_id"] = exp
+            digest = self.checkpoint(family.encode())
+            config = dict(question_id="R04", family=family, design_parent="B", weight_parent=parent,
+                          parameters=32000, features=["hex"], history=3, objective="imitation",
+                          dataset="paired", split="dev", optimizer="adam", schedule="3 epochs",
+                          runtime="cpu", search="two-pass", private_notes="SECRET")
+            frozen = self.record["frozen_conditions"]
+            frozen.update(representation=config, seeds=[920011])
+            self.approve()
+            self.worker().dispatch(self.record, Request(exp, family, 60, 2, 0))
+            self.worker().settle(family, seconds=45, games=2, checkpoint=digest)
+            learning = dict(checkpoint=digest, rows=8, distinct_rows=4, interval=[0.2, 0.7],
+                            sentinel_score=0.4, curve=[dict(epoch=1, loss=1.2, trace="SECRET")],
+                            tactics=dict(intercepts=2, private_notes="SECRET"), latency_ms=dict(p95=44),
+                            replay_sha256="a" * 64)
+            decisions = [dict(date="2026-12-23", status="Deferred", reason="Awaiting cases", next_action="Audit"),
+                         dict(date="2026-12-25", status=status, reason="Late interception", next_action="Inspect")]
+            data = dict(self.record, status="completed", evidence_quality="recorded_summary",
+                        question_history=decisions, interpretation="Two misses", next_decision="Replay")
+            data["measurements"] = [dict(measurement_id="summary", recorded_at="2026-12-25T22:25:00Z",
+                                         raw_metrics=dict(learning=learning))]
+            data["raw_evidence"] = [dict(description="Fixture", reference="fixture", sha256="a" * 64)]
+            data["promotion_gate"].update(state="diagnostic_only", eligibility_assessment=dict(
+                eligible=False, blocking_reasons=["Synthetic"],
+                checks=[dict(check_id="purpose", passed=False, detail="Synthetic")],
+                outcome_checks=[dict(check_id="games", passed=True, detail="Done")]))
+            end = "2026-12-25T22:25:00Z"
+            data["pipeline"].update(ended_at=end, candidate_pipeline_elapsed_seconds=45,
+                                    final_evaluation_elapsed_seconds=0, total_experiment_elapsed_seconds=45,
+                                    cycles=[dict(cycle_id="a", started_at="2026-12-25T22:24:15Z", ended_at=end,
+                                                 elapsed_seconds=45, data_volume=dict(rows=8),
+                                                 diagnostics=dict(loss=1.2), interim_result="Two misses")])
+            (folder / (exp + ".json")).write_text(json.dumps(data))
+
+        self.controller.rebuild()
+        first, second = self.dashboard()["runs"]
+        self.assertEqual(first["report"]["config"]["weight_parent"], "Fresh start")
+        self.assertEqual(first["report"]["history"][-1]["status"], "Negative")
+        report = second["report"]
+        self.assertEqual(report["config"]["design_parent"], "B")
+        self.assertEqual(report["config"]["weight_parent"], "b" * 64)
+        self.assertEqual(report["config"]["family"], "C1")
+        self.assertEqual(report["question_id"], "R04")
+        self.assertEqual(report["history"], decisions)
+        self.assertEqual(report["record_status"], "completed")
+        self.assertEqual(report["interpretation"], "Two misses")
+        self.assertEqual(report["next_decision"], "Replay")
+        self.assertEqual(report["curve"], [dict(epoch=1, loss=1.2)])
+        self.assertEqual(report["interval"], [0.2, 0.7])
+        self.assertEqual(report["tactics"], dict(intercepts=2))
+        self.assertEqual(report["latency_ms"], dict(p95=44))
+        self.assertEqual(report["distinct_rows"], 4)
+        self.assertEqual(second["replay_sha256"], "a" * 64)
+        self.assertNotIn("SECRET", json.dumps(second))
+        self.assertNotIn("920011", json.dumps(second))
+
+        path = folder / "exp-c1.json"
+        learning["checkpoint"] = "9" * 64
+        path.write_text(json.dumps(data))
+        stale = self.dashboard()["runs"][1]
+        self.assertIsNone(stale["report"])
+        self.assertIsNone(stale["replay_sha256"])
+        self.assertEqual(stale["seconds"], 45)
+        learning["checkpoint"] = digest
+        data["hypothesis"] = "Changed after dispatch"
+        path.write_text(json.dumps(data))
+        self.assertIsNone(self.dashboard()["runs"][1]["report"])
 
     def test_learning_dashboard_is_available_on_existing_viewer(self):
         from http.client import HTTPConnection

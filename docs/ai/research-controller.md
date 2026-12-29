@@ -263,3 +263,49 @@ measurements remain unknown. Never include private orders or identifying data.
 
 Exercise this workflow without live work with
 `python3.11 -m unittest ml.tests.test_research_learning`.
+
+#### Compare two versions
+
+Open **Experiments → Compare versions** on the local viewer. Pick a reference
+and a comparison. The fragment `#experiments/exp-a/exp-b` restores the pair.
+Each question link selects its record as the reference. The report is rebuilt
+on refresh from the same private journal, verified checkpoint and versioned
+record as the training table. Keep summaries local. A replay SHA-256 identifies
+a private example without serving its contents.
+
+Before measurement include this optional object under
+`frozen_conditions.representation`. The following values are synthetic.
+
+```json
+{
+  "question_id": "R04", "family": "C1", "design_parent": "C0",
+  "weight_parent": null, "parameters": 32000, "features": ["hex", "coverage"],
+  "history": 0, "objective": "imitation", "dataset": "fixture-v1", "split": "dev-v1",
+  "optimizer": "adam", "schedule": "3 epochs", "runtime": "cpu", "search": "two-pass"
+}
+```
+
+Use an explicit null for fresh weights or the exact parent SHA-256 for inherited
+weights. Omission leaves ancestry unknown. A recovery checkpoint belongs to the
+same run. It never changes design or weight ancestry. Use stable identifiers
+for the ordered dataset, split and search settings. Save the full effective
+settings and seeds in frozen conditions. The dashboard compares fingerprints
+of the seed list and evaluator. Review the frozen records for additional
+controls before drawing conclusions.
+
+Extend the latest matching `raw_metrics.learning` aggregate as needed. Use
+`distinct_rows`, `curve` (an array of epoch and loss objects), `interval`
+(lower and upper Sentinel score fractions), and numeric maps `tactics` and
+`latency_ms` keyed by lowercase metric names. Include units in metric names
+where needed. Record the uncertainty method in the Experiment. The viewer
+does not infer estimates from game counts.
+
+Append dated entries to the record's optional `question_history` array, e.g.
+`{"date":"2026-12-25","status":"Inconclusive","reason":"Wide interval","next_action":"Review paired openings"}`.
+Use the [tracker](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/225)
+statuses. Name a replacement ID in the next action when superseding a question.
+Question decisions are independent of record lifecycle and promotion.
+Keep only shareable descriptions in these fields and in the hypothesis,
+controlled change, interpretation and next decision. The summary exports
+these fields for comparison records. Missing, stale or unverifiable reports
+do not erase settled usage.
