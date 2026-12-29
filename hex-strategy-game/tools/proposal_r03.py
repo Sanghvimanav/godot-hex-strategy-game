@@ -40,7 +40,7 @@ def fit_arms(frozen, folder, corpus, *, costs=None):
     settings = arm_settings()
     manifest = corpus.manifest
     if (frozen["controls"]["arms"] != settings or frozen["phase"] != "synthetic"
-            or any(s["map_profile"] != "tactical_self_play_fixture" for s in manifest["sources"])):
+            or any(s["map_profile"] != "tactical_self_play_v1" for s in manifest["sources"])):
         raise ValueError("expected synthetic fixtures and fixed arms")
 
     options = dict(seed=frozen["fit_seed"], epochs=frozen["epochs"])
