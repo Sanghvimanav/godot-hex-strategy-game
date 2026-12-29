@@ -30,3 +30,20 @@ class TacticalAuditTest(unittest.TestCase):
                          self.bundle["training_export"]["trace_sha256"])
         self.assertNotIn("legal_actions", json.dumps(result.report))
         self.assertEqual(result.pairs, [self.bundle])
+
+
+class DecisionTest(unittest.TestCase):
+    def test_conflicting_orders_are_visible_and_counted_separately(self):
+        from tactical_audit import summarize_decisions, decision_id
+
+        def row(action):
+            proposal = dict(selected_rank=1, plans=[{}, dict(actions=[action])])
+            return dict(state={"turn": 1}, inputs={}, labels=dict(proposal=proposal))
+
+        rows = [row("rest"), row("rest"), row("move")]
+        result = summarize_decisions(rows)
+        self.assertEqual(result["distinct"], 2)
+        self.assertEqual(result["supervised"], 3)
+        conflict, = result["conflicts"]
+        self.assertEqual(conflict["decisions"], sorted({decision_id(r) for r in rows}))
+        self.assertEqual(result, summarize_decisions(reversed(rows)))
