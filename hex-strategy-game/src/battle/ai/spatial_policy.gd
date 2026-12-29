@@ -11,6 +11,7 @@ const LAYERS := {
 const MECHANICS := ["min_range", "max_range", "damage", "energy_consumption",
 	"stun_duration", "heal_amount", "recharge", "self_damage"]
 
+var encoding_usec := 0
 var _weights: Dictionary
 var _embeddings := {}
 
@@ -162,8 +163,10 @@ static func _pool(cells: Dictionary, points: Array) -> PackedFloat64Array:
 
 func embed(view: Dictionary, inputs: Dictionary, model: Dictionary) -> void:
 	_weights = model.weights
+	var start := Time.get_ticks_usec()
 	var sources := {}
 	var board := _board(view, inputs, sources)
+	encoding_usec = Time.get_ticks_usec() - start
 	var cells := _convolve(board)
 	for order in inputs.legal_actions:
 		var source: Vector2i = sources[order.unit_id]

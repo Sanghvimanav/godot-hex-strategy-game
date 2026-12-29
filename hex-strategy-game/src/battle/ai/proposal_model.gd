@@ -61,7 +61,8 @@ static func _valid_weight(weight: Variant) -> bool:
 	return weight is float and is_finite(weight) and absf(weight) <= 1000
 
 
-static func propose(view: Dictionary, inputs: Dictionary, model: Dictionary, trace: Variant = null) -> Dictionary:
+static func propose(view: Dictionary, inputs: Dictionary, model: Dictionary, trace: Variant = null, timing: Variant = null) -> Dictionary:
+	var started := Time.get_ticks_usec()
 	var spatial: Spatial
 	if model.format == Spatial.FORMAT:
 		spatial = Spatial.new()
@@ -84,6 +85,9 @@ static func propose(view: Dictionary, inputs: Dictionary, model: Dictionary, tra
 	var total := 0.0
 	for order in team.values():
 		total += _score(view, inputs, model, order, team, trace, spatial)
+	if spatial and timing != null:
+		timing.encoding += spatial.encoding_usec
+		timing.inference = Time.get_ticks_usec() - started - spatial.encoding_usec
 	return {"format": model.format, "input_schema": model.input_schema,
 		"actions": team.values(), "legal_count": inputs.legal_actions.size(), "score": total}
 
