@@ -29,7 +29,7 @@ class Recovery(unittest.TestCase):
                                   overrides=dict(optimizer="AdamW", rate=.003))
 
     def train(self, run, until, **options):
-        return recovery.fit_c0(self.rows, self.held, self.allocation, lambda: None,
+        return recovery.fit_c0(self.rows, self.held, self.allocation, options.pop("poll", lambda: None),
                                plan=self.plan, seed=225, root=self.root,
                                run=run, until=until, **options)
 
@@ -51,6 +51,17 @@ class Recovery(unittest.TestCase):
         torch.testing.assert_close(actual["optimizer"], expected["optimizer"], rtol=0, atol=0)
         torch.testing.assert_close(actual["weights"], expected["weights"], rtol=0, atol=0)
         self.assertEqual(actual["plan"], self.plan)
+
+    def test_resume_polls_even_between_periodic_checks(self):
+        first = self.train("paused", 1)
+
+        def stop():
+            raise RuntimeError("paused")
+
+        with self.assertRaisesRegex(RuntimeError, "paused"):
+            self.train("paused", 2, resume=first, poll=stop)
+        self.assertFalse((self.root / "paused/2.pt").exists())
+        self.assertEqual(first.read()["step"], 1)
 
     def artifact(self, name, value):
         import hashlib

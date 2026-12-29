@@ -68,7 +68,9 @@ private journal. Pass that receipt as `resume`, the same run and seed, and
 the replayed original plan for the next interval. The file contains the full
 plan, model, optimizer, completed update, ordered batches, sampler RNG and
 CPU torch RNG. Fixed-rate C0 uses no scheduler, rotations or demonstration
-draws. Any exception before publication leaves prior checkpoints intact.
+draws. Every interval polls before its first update, including resumes between
+the regular five-update checks. A rejected poll prevents publication and
+leaves prior checkpoints intact.
 Registry changes do not affect recovery. A changed recipe, split, data,
 revision or optimizer requires a new run.
 

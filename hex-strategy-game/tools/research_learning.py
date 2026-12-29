@@ -5,15 +5,16 @@ import json
 import re
 
 from experiment_records import check_pools, validate_record
+import learning_plan
 from research_execution import private_root
 from research_comparison import report
 from research_resources import Admission, _Ledger
 
 
-def intact(root, digest):
+def intact(root, digest, *, directory="checkpoints"):
     if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
         return False
-    path = root / "checkpoints" / digest
+    path = root / directory / digest
     if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
         return False
     try:
@@ -37,7 +38,7 @@ def training_blocker(root, state, record, ledger, request=None):
             or not scope.is_file() or scope.is_symlink()):
         return "inactive_v2"
     try:
-        approval = json.loads(scope.read_text())
+        approval = json.loads(scope.read_text(), object_pairs_hook=learning_plan.unique_fields)
         if "issue_plan" in record["frozen_conditions"]:
             plan = record["frozen_conditions"]["issue_plan"]
             if (not isinstance(approval["records"], list)
@@ -89,6 +90,16 @@ def validate_dispatch(record, request, *, resume_from=None):
             or any(type(budget.get(key)) is not int or budget[key] < 1 for key in ("games", "compute_seconds"))
             or (phase == "training") != bool(record["pipeline"].get("training_source_ids"))):
         raise ValueError("invalid_training")
+    if "issue_plan" in frozen and phase == "training":
+        spec = frozen["issue_plan"]
+        inputs = spec["inputs"]
+        evaluation = inputs[frozen["fixture_or_seed_source"]]
+        source, = record["pipeline"]["training_source_ids"]
+        if inputs[source] == evaluation:
+            raise ValueError("overlapping_inputs")
+        binding = dict(learning_plan.C0, revision=frozen["code_revision"].removeprefix("git:"),
+                       data_sha256=inputs[source], split_sha256=evaluation)
+        learning_plan.verify_binding(spec["snapshot"], binding, spec["recipe"])
     return compute_only
 
 

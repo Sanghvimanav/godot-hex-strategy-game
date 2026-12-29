@@ -81,7 +81,7 @@ def fit(rows, holdout, poll, *, steps, optimizer, rate, rotate=False, demos=(), 
         else:
             torch.random.default_generator.manual_seed(seed)
     for step in range(start, steps + 1):
-        if step % 5 == 0:
+        if step == start or step % 5 == 0:
             poll()
         if (not start or step != start) and step in (checkpoints if checkpoints is not None else (0, 3, 25, 50, 100, steps)):
             metrics = dict(train=score(rows))

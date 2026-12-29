@@ -329,7 +329,7 @@ the queue wrapper. Freeze a full `git:` commit, generation, phase and budget
 {
   "issue": 226,
   "version": 1,
-  "recipe": "C0-v1",
+  "recipe": "diagnostic-v1",
   "registry": {"datasets": [
     {"source_id": "defense-dev-v1", "pool": "development", "seeds": [920012]}
   ]},
@@ -346,6 +346,19 @@ recipe and dataset names and development or validation fixtures only.
 An optional frozen seeds array must equal the evaluation fixture's seeds.
 Keep human and sealed evidence out. Archive old plans outside plans/ and
 increment the version and change the Experiment ID for changed conditions.
+Duplicate JSON keys at any depth invalidate plans and approvals.
+
+For a **training** issue, use the C0 registry version (currently `c0-v1`)
+as `recipe` and embed the complete output of `learning_plan.py` as
+`issue_plan.snapshot`. The controller checks the registered version, settings,
+overrides, sources, digest and exact commit before admission. Include exactly
+one dedicated training source and one evaluation fixture. Their distinct
+input digests must match the snapshot request's `data_sha256` (training rows)
+and `split_sha256` (the pair `[allocation, held]`), respectively. Store each
+as the UTF-8 bytes of Python's `json.dumps(value, sort_keys=True, allow_nan=False)`
+without a trailing newline. The plan view shows resolved settings including
+initialization and sampler seeds. A change in the recommended version leaves
+the original pin valid while its registry entry remains unchanged.
 
 ```sh
 scripts/ai experiment plan --issue 226 --root "$root"

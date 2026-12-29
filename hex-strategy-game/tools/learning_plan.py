@@ -13,7 +13,7 @@ FIXED = dict(batch_size=16, distinct=True, rotate=False, demonstrations=False)
 VARIABLE = {"steps", "rate", "seeds", "sampler_seed", "optimizer"}
 
 
-def _unique(pairs):
+def unique_fields(pairs):
     fields = dict(pairs)
     if len(fields) != len(pairs):
         raise ValueError("duplicate JSON key")
@@ -47,7 +47,7 @@ def _validate(request, settings, control):
 
 
 def resolve(request, *, version=None, overrides=None, registry=REGISTRY):
-    catalog = json.loads(registry.read_text(), object_pairs_hook=_unique)
+    catalog = json.loads(registry.read_text(), object_pairs_hook=unique_fields)
     mode = "pinned" if version is not None else "recommended"
     try:
         if version is None:
@@ -66,13 +66,30 @@ def resolve(request, *, version=None, overrides=None, registry=REGISTRY):
         raise ValueError("unsupported override")
     settings = recipe["settings"] | overrides
     _validate(request, settings, control)
+    return _snapshot(request, version, mode, digest(recipe), settings, control, overrides)
+
+
+def _snapshot(request, version, mode, recipe_sha256, settings, control, overrides):
     source = dict.fromkeys(settings, f"{mode}:{version}")
     source.update(dict.fromkeys(overrides, "override"))
     source.update(dict.fromkeys(request, "request"))
     source.update(control_steps="play_control", version=mode)
-    body = dict(version=version, recipe_sha256=digest(recipe), settings=settings,
+    body = dict(version=version, recipe_sha256=recipe_sha256, settings=settings,
                 control_steps=control, request=request, overrides=overrides, source=source)
     return deepcopy(dict(body, content_sha256=digest(body)))
+
+
+def verify_binding(plan, request, version):
+    """Verify the original pin against its registered recipe even if the recommendation moved."""
+    _verify(plan)
+    pinned = resolve(request, version=version, overrides=plan["overrides"])
+    mode = plan["source"]["version"]
+    if mode not in ("recommended", "pinned"):
+        raise ValueError("invalid version source")
+    expected = _snapshot(request, version, mode, pinned["recipe_sha256"], pinned["settings"],
+                         pinned["control_steps"], pinned["overrides"])
+    if plan["content_sha256"] != expected["content_sha256"]:
+        raise ValueError("incompatible learning snapshot")
 
 
 def _verify(plan):
@@ -92,7 +109,7 @@ def save(plan, target):
 
 def replay(target):
     """Restore without consulting today's recommendations."""
-    plan = json.loads(target.read_text(), object_pairs_hook=_unique)
+    plan = json.loads(target.read_text(), object_pairs_hook=unique_fields)
     _verify(plan)
     return plan
 
@@ -115,8 +132,8 @@ if __name__ == "__main__":
     parser.add_argument("--snapshot", type=Path, help="create a new private plan file")
     args = parser.parse_args()
     try:
-        plan = resolve(json.loads(args.request.read_text(), object_pairs_hook=_unique),
-                       version=args.version, overrides=json.loads(args.overrides, object_pairs_hook=_unique))
+        plan = resolve(json.loads(args.request.read_text(), object_pairs_hook=unique_fields),
+                       version=args.version, overrides=json.loads(args.overrides, object_pairs_hook=unique_fields))
         if args.snapshot:
             save(plan, args.snapshot)
         print(json.dumps(plan, indent=2, sort_keys=True))

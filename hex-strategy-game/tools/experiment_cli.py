@@ -1,25 +1,17 @@
 """Issue-number front end for the private V2 controller."""
 import argparse
 from datetime import datetime, timezone
-import hashlib
 import json
 from pathlib import Path
 import re
 import subprocess
 
 from experiment_records import check_pools
+from learning_plan import unique_fields
 from research_controller import Controller, DAILY_GAMES, EXPERIMENT_SECONDS
 from research_execution import local_conditions
 from research_learning import Training, attempts, intact, learning_summary, validate_dispatch
 from research_resources import Request
-
-
-def present(root, digest):
-    path = root / "inputs" / digest
-    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
-        return False
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest() == digest
 
 
 def resolve(root, issue):
@@ -27,17 +19,20 @@ def resolve(root, issue):
     files = list(plans.glob(f"{issue}-*.json"))
     if len(files) != 1 or plans.is_symlink() or files[0].is_symlink():
         raise ValueError("missing_or_ambiguous_plan")
-    record = json.loads(files[0].read_text())
+    record = json.loads(files[0].read_text(), object_pairs_hook=unique_fields)
     frozen = record["frozen_conditions"]
     spec = frozen["issue_plan"]
     budget = frozen["budget"]
     request = Request(record["experiment_id"], f"issue-{issue}-v{spec['version']}",
                       budget["compute_seconds"], budget["games"], 0)
     validate_dispatch(record, request)
+    fields = {"issue", "version", "recipe", "registry", "inputs"}
+    if frozen["phase"] == "training":
+        fields.add("snapshot")
     if (type(spec["issue"]) is not int or issue != spec["issue"] or issue < 1
             or type(spec["version"]) is not int or spec["version"] < 1
             or files[0].name != f"{issue}-v{spec['version']}.json"
-            or set(spec) != {"issue", "version", "recipe", "registry", "inputs"}
+            or set(spec) != fields
             or not re.fullmatch("[a-zA-Z0-9_-]{1,64}", spec["recipe"])
             or not re.fullmatch("git:[a-f0-9]{40}", frozen["code_revision"])
             or set(budget) != {"games", "compute_seconds"}
@@ -61,7 +56,7 @@ def resolve(root, issue):
         if not re.fullmatch("[a-zA-Z0-9_-]{1,64}", name) or not re.fullmatch("[a-f0-9]{64}", digest):
             raise ValueError("invalid_input")
         inputs.append(dict(source=name, split=role, seeds=datasets[name]["seeds"]))
-        if not present(root, digest):
+        if not intact(root, digest, directory="inputs"):
             missing.append(name)
     revision = frozen["code_revision"][4:]
     if subprocess.run(["git", "cat-file", "-e", revision + "^{commit}"], cwd=Path(__file__).parent,
@@ -72,12 +67,14 @@ def resolve(root, issue):
         if not intact(root, checkpoint):
             missing.append("checkpoint")
     outputs = ["experiment_record"]
+    details = {}
     if frozen["phase"] == "training":
         outputs.append("checkpoint")
+        details["settings"] = spec["snapshot"]["settings"]
     return record, request, dict(issue=issue, version=spec["version"], revision=revision,
                                  recipe=spec["recipe"], phase=frozen["phase"], inputs=inputs,
                                  budget=dict(**budget, incremental_usd=0), outputs=outputs,
-                                 scope="v2-training", missing=missing, valid=not missing)
+                                 scope="v2-training", missing=missing, valid=not missing, **details)
 
 
 def progress(controller, record, request, view):
