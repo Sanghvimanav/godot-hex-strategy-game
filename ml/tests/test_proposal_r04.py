@@ -1,4 +1,5 @@
 """Plan and rehearsal checks for the matched proposal slot ablation."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,8 +30,11 @@ class SlotPlanTest(unittest.TestCase):
 class SlotReplayTest(unittest.TestCase):
     def test_each_model_replays_both_seats_without_scoring_caps(self):
         from proposal_r04 import r04_plan, rehearse_r04
+        from research_controller import Controller
+        from research_dashboard import Dashboard
         godot = os.environ["GODOT"]
-        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())) / "simulation"
+        controller = Controller.new_simulation(folder)
         with (folder / "verify.log").open("w") as log:
             corpus = synthetic_corpus(folder, godot, log)
         record = r04_plan()
@@ -66,3 +70,21 @@ class SlotReplayTest(unittest.TestCase):
                     elif not all(outcome["termination_reason"] for outcome in row["outcomes"]):
                         self.assertEqual(row["effect"], "unresolved")
         self.assertEqual(record["measurements"], [])
+
+        dashboard = Dashboard(root=folder)
+        before = controller.status()
+        preview = dashboard.slot_preview(record, report)
+        self.assertEqual(preview["id"], record["experiment_id"])
+        self.assertEqual(preview["report"]["question_id"], "R04")
+        self.assertEqual(preview["report"]["record_status"], "planned")
+        self.assertEqual(preview["slots"], ["enabled", "disabled"])
+        self.assertNotIn(str(folder), json.dumps(preview))
+        for name in ("A", "B", "C0"):
+            path = Path(report["models"][name]["replay"]["path"])
+            self.assertEqual(preview["models"][name]["replay_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+        with self.assertRaises(ValueError):
+            dashboard.slot_preview(record, dict(report, experiment_id="exp-other"))
+        path.write_bytes(b"stale")
+        with self.assertRaises(ValueError):
+            dashboard.slot_preview(record, report)
+        self.assertEqual(controller.status(), before)
