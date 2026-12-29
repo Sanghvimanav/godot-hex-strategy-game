@@ -18,11 +18,17 @@ SIDES = ("terran", "zerg")
 CAP = 60
 
 
-def _invoke(folder, godot, deadline, log, mode, **fields):
+def _invoke(folder, godot, deadline, log, mode, *, raw_output=False, record_json=None, **fields):
     request = folder / (mode + "-request.json")
     output = folder / (mode + ".json")
     with request.open("x") as stream:
-        json.dump(dict(mode=mode, **fields), stream, allow_nan=False)
+        header = json.dumps(dict(mode=mode, **fields), allow_nan=False)
+        if record_json is None:
+            stream.write(header)
+        else:
+            # Godot 4.6 parses small decimals differently in exponent notation.
+            # Embed the validated worker JSON without a Python float round trip.
+            stream.write(header[:-1] + ', "record": ' + record_json + '}')
     command = [godot, "--headless", "--log-file", str(folder / (mode + ".log")),
                "--path", str(PROJECT), "res://tools/economy_transfer.tscn", "--", str(request), str(output)]
     remaining = deadline - time.monotonic()
@@ -32,7 +38,7 @@ def _invoke(folder, godot, deadline, log, mode, **fields):
     log.write(result.stdout)
     if result.returncode or "SCRIPT ERROR:" in result.stdout or not output.is_file():
         raise ValueError(f"invalid economy transfer {mode}")
-    return json.loads(output.read_bytes())
+    return output.read_text(encoding="utf-8") if raw_output else json.loads(output.read_bytes())
 
 
 def _initial(seed, *, command=False):
