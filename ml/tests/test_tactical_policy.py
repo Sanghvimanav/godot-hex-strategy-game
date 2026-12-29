@@ -28,3 +28,20 @@ class TacticalPolicyTest(unittest.TestCase):
         self.assertEqual(enhanced["feature_order"][:19], control["feature_order"])
         self.assertEqual(enhanced["parameter_count"], 49)
         self.assertGreater(b["feature_seconds"], 0)
+
+    def test_both_seats_reproduce_all_scores_and_replay_orders_with_cost(self):
+        from proposal_comparison import rehearse, verify_pair
+        from proposal_parity import check
+        from tactical_policy import fit
+        checkpoint = fit(self.corpus, self.root / "native", seed=11)[-1]
+        report = check(self.godot, checkpoint)
+        folder = self.root / "replay"
+        plan, attempt = rehearse(folder, self.godot, checkpoint)
+        self.assertEqual(verify_pair(plan, folder, self.godot, 45), attempt)
+        games = json.loads((folder / "rehearse.json").read_bytes())["games"]
+        self.assertEqual({g["challenger_group"] for g in games}, {"terran", "zerg"})
+        for game in games:
+            turn, = game["history"]
+            side = game["challenger_group"]
+            self.assertEqual(turn[side + "_actions"], report[side]["arena"]["submitted"])
+            self.assertTrue(all(t > 0 for t in turn["proposal_timing_usec"].values()))
