@@ -5,6 +5,7 @@ import time
 
 from full_game_dev import digest
 from proposal_dry_run import planned, validate, validate_corpus
+from proposal_r02 import EXPECTED_SWITCH, paired_probes
 from spatial_encoding import CHANNELS
 
 
@@ -27,7 +28,8 @@ def r03_plan():
                    change="Compare C0 separately with A and B as whole models. No component attribution.",
                    representation=dict(arms["C0"], family="C0", weight_parent=None),
                    controls=dict(issue=252, arms=arms, comparisons=["C0 vs A", "C0 vs B"],
-                                 diagnostics="tactical_pairs", reply="rest", dtype="float64"))
+                                 diagnostics="tactical_pairs", expected_switch=EXPECTED_SWITCH.copy(),
+                                 reply="zerg rest", dtype="float64", limits_per_arm=True))
 
 
 def fit_arms(frozen, folder, corpus, *, costs=None):
@@ -78,14 +80,13 @@ def fit_arms(frozen, folder, corpus, *, costs=None):
 
 def rehearse_r03(record, godot, folder, corpus):
     from proposal_parity import capture, verify
-    from proposal_r02 import paired_probes
 
     frozen = validate(record, r03_plan())["frozen_conditions"]
     costs = {}
     checkpoints = fit_arms(frozen, folder, corpus, costs=costs)
     arms = {}
-    start = time.monotonic()
     for name, checkpoint in checkpoints.items():
+        start = time.monotonic()
         seats = capture(godot, checkpoint)
         parity = verify(checkpoint, seats)
         for side, result in parity.items():
@@ -98,14 +99,29 @@ def rehearse_r03(record, godot, folder, corpus):
         if time.monotonic() - start > frozen["limits"]["rehearsal_seconds"]:
             raise TimeoutError("R03 rehearsal exceeded budget")
 
-    matched = {}
+    def team(actions):
+        return sorted(actions, key=lambda action: action["unit_id"])
+
+    matched, diagnostics = {}, {}
     for baseline in ("A", "B"):
         comparison = matched[f"C0 vs {baseline}"] = {}
         for side, c0 in arms["C0"]["parity"].items():
             other = arms[baseline]["parity"][side]
             if c0["inputs_sha256"] != other["inputs_sha256"]:
                 raise ValueError("unmatched observations or legal options")
-            comparison[side] = dict(orders_changed=c0["arena"]["submitted"] != other["arena"]["submitted"],
-                                    proposal_changed=c0["arena"]["proposal"]["actions"] != other["arena"]["proposal"]["actions"])
+            left, right = c0["arena"], other["arena"]
+            comparison[side] = dict(orders_changed=team(left["submitted"]) != team(right["submitted"]),
+                                    proposal_changed=team(left["proposal"]["actions"]) != team(right["proposal"]["actions"]))
+        probes = diagnostics[f"C0 vs {baseline}"] = {}
+        for fact, expected in frozen["controls"]["expected_switch"].items():
+            pairs = {arm: arms[arm]["probes"][fact] for arm in ("C0", baseline)}
+            for phase in ("before", "after"):
+                a, b = (pair[phase] for pair in pairs.values())
+                if any(a[key] != b[key] for key in ("observation", "reply", "alternatives")):
+                    raise ValueError("unmatched diagnostic positions or replies")
+            probes[fact] = dict(expected_switch=expected, responses={
+                arm: dict(switched=pair["orders_changed"], before=pair["before"]["verdict"],
+                          after=pair["after"]["verdict"]) for arm, pair in pairs.items()})
     validate(record, r03_plan())
-    return dict(corpus_sha256=corpus.sha256, arms=arms, matched=matched, match_score=None, uncertainty=None)
+    return dict(corpus_sha256=corpus.sha256, arms=arms, matched=matched, diagnostics=diagnostics,
+                match_score=None, uncertainty=None)

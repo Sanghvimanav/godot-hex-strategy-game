@@ -46,4 +46,11 @@ class RehearsalTest(unittest.TestCase):
         self.assertEqual(set(report["matched"]), {"C0 vs A", "C0 vs B"})
         for comparison in report["matched"].values():
             self.assertEqual(set(comparison), {"terran", "zerg"})
+        for comparison in report["diagnostics"].values():
+            self.assertEqual(set(comparison), {"movement_range", "energy", "defender_distance",
+                                               "friendly_support", "sighting_age"})
+            self.assertTrue(comparison["movement_range"]["expected_switch"])
+            self.assertFalse(comparison["defender_distance"]["expected_switch"])
+        self.assertIsNone(report["match_score"])
+        self.assertIsNone(report["uncertainty"])
         self.assertEqual(plan["measurements"], [])
