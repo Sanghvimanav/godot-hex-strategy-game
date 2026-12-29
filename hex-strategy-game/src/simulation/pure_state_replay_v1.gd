@@ -49,7 +49,10 @@ static func build(initial_state: Dictionary, turns: Array, options: Dictionary =
 		if not (next_state_variant is Dictionary) or (next_state_variant as Dictionary).is_empty():
 			return _build_error("simulation_failed", turn_index + 1)
 		var next_state: Dictionary = next_state_variant
-		var advances: bool = turn.has("orders") and turn.get("outcome", {}).get("status") == "playing"
+		# Arena traces use submitted_actions. Only committed, continuing
+		# turns carry a verdict and advance the live planning clock.
+		var committed := turn.has("orders") or turn.has("submitted_actions") and turn.has("ai_variant")
+		var advances: bool = committed and turn.get("outcome", {}).get("status") == "playing"
 		if advances:
 			next_state.turn = int(state.get("turn", 1)) + 1
 		var recording: Dictionary = _dictionary_copy(simulation.get("recording", {}))

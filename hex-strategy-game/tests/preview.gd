@@ -394,11 +394,11 @@ func _play_tactical(battle: Node, world: Dictionary, digest: String) -> bool:
 	for folder in DirAccess.get_directories_at("user://arena_playtests"):
 		var trace = JSON.parse_string(FileAccess.get_file_as_string("user://arena_playtests/" + folder + "/trace.json"))
 		if trace.source.map_profile == "tactical_six_v1":
-			var replay := PureStateGameRollout.replay_turns(world, "terran", "zerg",
-				trace.turns.map(func(row): return row.submitted_actions))
+			var restored: Dictionary = preload("res://src/battle/mistake_report.gd")._restore(trace)
+			var replay := PureStateReplayV1.verify(PureStateReplayV1.build(world, restored.turns))
 			if not _stale_rematch_blocked(battle):
 				return false
-			return replay.valid and trace.source.training_allowed == false and trace.source.evaluation_allowed == false \
+			return replay.verified and trace.source.training_allowed == false and trace.source.evaluation_allowed == false \
 				and trace.source.policy_identity.proposal_sha256 == digest \
 				and trace.source.policy_identity.get("proposal_format") == "tactical_orders_v1" \
 				and trace.source.policy_identity.get("proposal_input_schema") == "proposal_inputs_v1" \

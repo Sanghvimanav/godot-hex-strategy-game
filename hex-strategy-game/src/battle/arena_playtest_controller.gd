@@ -228,6 +228,17 @@ func _on_turn_presented() -> void:
 		_finish_session(decision.status, decision.winner, decision.termination_reason, last.state_after)
 
 
+## Offline assessment of an independently simulated board. Live decisions belong to MatchSession.
+static func match_decision(state_after: Dictionary, turns: int, max_turns: int) -> Dictionary:
+	if state_after.has("turn_outcome"):
+		var outcome: Dictionary = state_after.turn_outcome.duplicate()
+		outcome.status = "terminal"
+		return outcome
+	if turns >= max_turns:
+		return {"status": "turn_limit", "winner": "", "draw": false, "termination_reason": "turn_limit"}
+	return {"status": "playing", "winner": "", "draw": false, "termination_reason": ""}
+
+
 func _apply_ai_actions_to_scene(actions: Array) -> bool:
 	if _units == null:
 		return false
