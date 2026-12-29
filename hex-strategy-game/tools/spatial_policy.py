@@ -33,12 +33,15 @@ def _cells(board):
         effects = unit.get("effects", [])
         stats = [unit.get(k, 0) for k in ("health", "max_health", "energy", "max_energy")]
         stats.extend([entity.sight_range, int(unit.get("is_active", True)),
-                      sum(e["duration"] for e in effects if e["kind"] == "stun"),
+                      sum(e["duration"] for e in effects if e["kind"] == "Stun"),
                       sum(e.get("params", {}).get("heal_per_turn", 0) for e in effects)])
         totals = [0] * 14
         for action in entity.abilities.values():
             totals = [x + y for x, y in zip(totals, _ability(action), strict=True)]
-        cells[entity.cell][6:] = stats + totals
+        # Opposing units can share a cell. Keep both occupancy flags and
+        # sum condition and mechanics instead of selecting a last occupant.
+        for i, value in enumerate(stats + totals, start=6):
+            cells[entity.cell][i] += value
     return torch.tensor(cells, dtype=DTYPE)
 
 
@@ -104,7 +107,7 @@ def _load(descriptor):
     if hashlib.sha256(raw).hexdigest() != descriptor["sha256"]:
         raise ValueError("checkpoint digest mismatch")
     model = json.loads(raw)
-    for key in ("format", "input_schema", "epoch", "rows", "parent"):
+    for key in ("format", "input_schema", "epoch", "rows", "parent", "corpus_sha256", "train_ids_sha256"):
         if key in descriptor and descriptor[key] != model[key]:
             raise ValueError("checkpoint identity mismatch")
     if model["format"] != FORMAT or model["input_schema"] != "proposal_inputs_v1":

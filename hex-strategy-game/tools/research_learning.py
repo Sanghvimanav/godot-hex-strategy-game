@@ -6,6 +6,7 @@ import re
 
 from experiment_records import check_pools, validate_record
 from research_execution import private_root
+from research_comparison import report
 from research_resources import Admission, _Ledger
 
 
@@ -143,6 +144,8 @@ def measurements(root, planned, run):
     if type(wins) is int and type(total) is int and total > 0 and 0 <= wins <= total:
         run["creator"] = dict(ai_wins=wins, total_games=total)
     data = latest("learning")
+    if data and all(record[key] == planned[key] for key in ("hypothesis", "controlled_change")):
+        run["report"] = report(record, data)
     rows = data.get("rows")
     if type(rows) is int and rows >= 0:
         run["rows"] = rows
@@ -173,13 +176,15 @@ def learning_summary(root, events):
         status = "interrupted" if last.get("failed") else "completed"
         if len(settled) < len(history):
             status = "running"
+        frozen = history[0]["training"]["frozen_conditions"]
         runs.append(dict(id=exp, status=status, checkpoint=digest, verified=intact(root, digest),
-                         generation=history[0]["training"]["frozen_conditions"]["generation"],
-                         phase=history[0]["training"]["frozen_conditions"]["phase"],
+                         generation=frozen["generation"], phase=frozen["phase"], attempts=len(history),
+                         limits={key: frozen["budget"][key] for key in ("games", "compute_seconds")},
+                         resumed_from=[results[e["attempt"]]["checkpoint"] for e in history[:-1]],
                          games=sum(e["games"] for e in settled), seconds=sum(e["seconds"] for e in settled),
                          incremental_usd=sum(e["incremental_usd"] for e in history),
                          score=None, rows=None, gain_pp_per_hour=None, validated=False,
-                         retention=None, creator=None, replay_sha256=None))
+                         retention=None, creator=None, replay_sha256=None, report=None))
         measurements(root, history[0]["training"], runs[-1])
     runs.sort(key=lambda run: run["generation"])
     best = max((run for run in runs if run["validated"]), key=lambda run: run["score"], default=None)

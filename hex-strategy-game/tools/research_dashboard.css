@@ -68,3 +68,6 @@ text { font:600 .55px system-ui;fill:white;text-anchor:middle }
   #player .bar { gap:4px;font-size:14px }
   button { padding:0 10px }
 }
+.versions table { table-layout:fixed; min-width:480px }
+.versions th,.versions td { white-space:normal; vertical-align:top }
+.difference { color:#854709; background:#fff0d9; padding:2px 4px }
