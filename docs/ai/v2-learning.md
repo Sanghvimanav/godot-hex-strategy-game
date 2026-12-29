@@ -24,6 +24,21 @@ Review the evidence at each checkpoint. These are internal milestones. A failed 
 
 Run training infrastructure and AI development in parallel where dependencies permit. Integrate at playable checkpoints. Separate engineering deliverables from experimental hypotheses and review results before expanding scope.
 
+## V2.1 review before V2.2
+
+**The retained proposal changed 42 of 143 team decisions** against a Sentinel search on the same observation at `4cbb263`. The third epoch (digest prefix `da9554aa`) changed the candidate set 97 times. In 29 of the 42 changed decisions the search selected the learned plan. The other 13 changed indirectly. For example, on opening 20301, Terran turn 3, the proposal displaced a candidate and search changed one unit’s order without selecting the proposed team.
+
+| Challenger faction | Wins | Draws | Losses | Match score |
+|---|---:|---:|---:|---:|
+| Terran | 3 | 2 | 1 | 66.7% |
+| Zerg | 4 | 0 | 2 | 66.7% |
+
+All 12 games ended by Command capture, including two simultaneous captures. No games hit the cap or failed. The 95th percentile decision time was 1,028 ms with the checkpoint, 1,023 ms for the matched offline Sentinel search and 1,120 ms for the live Sentinel opponent. Concurrent tests may have affected timing. These measurements cannot isolate inference overhead.
+
+[Calibration](tactical-calibration.md#first-local-calibration), [training](tactical-training.md#first-local-training-generation) and [comparison](proposal-comparison.md) charged 947 worker seconds and USD 0 incremental cost. Each of the 178 distinct training examples appeared twice. Six validation openings leave substantial uncertainty about strength. Keep Sentinel as the default and use fresh paired openings for the separate V2.2 strength test. No promotion follows from this pilot.
+
+The [Experiment record](v2-pilot/records/exp-v2-comparison-4cbb263.json) and [evidence manifest](v2-pilot/evidence/exp-v2-comparison-4cbb263.json) preserve the frozen conditions, timing and decision counts.
+
 ## Strength comparison
 
 For V2.2, require at least 55% match score against frozen Sentinel on unfamiliar openings at equal thinking budgets, with the lower end of the two-sided 95% interval above 50%. Predeclare the sample and budget. Group faction swaps and repeats by opening. Report each faction, caps and sensitivity to scoring caps as losses. Require no new critical tactical failures. Insufficient evidence is inconclusive. Track Balanced separately for continuity. The [formal promotion gate](../../AI_ROADMAP.md#promotion-gates) still applies independently.
