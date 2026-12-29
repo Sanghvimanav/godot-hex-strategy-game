@@ -90,3 +90,17 @@ class TrainingTest(unittest.TestCase):
             self.assertEqual(seat["sha256"], self.first["sha256"])
             self.assertGreater(seat["scores_checked"], 3)
             self.assertTrue(seat["early"]["early_submit"])
+
+    def test_replay_preserves_checkpoint_and_separate_phase_timings(self):
+        from proposal_comparison import rehearse, verify_pair
+        folder = self.folder / "replay"
+        godot = os.environ["GODOT"]
+        plan, attempt = rehearse(folder, godot, self.first)
+        self.assertEqual(plan["checkpoint"], self.first)
+        self.assertEqual(verify_pair(plan, folder, godot, 30), attempt)
+        for game in json.loads((folder / "rehearse.json").read_bytes())["games"]:
+            turn, = game["history"]
+            timings = turn["proposal_timing_usec"]
+            self.assertEqual(set(timings), {"load", "encoding", "inference", "search"})
+            self.assertTrue(all(value > 0 for value in timings.values()))
+            self.assertLessEqual(sum(timings.values()), turn["work"][game["challenger_group"]]["completed_usec"])
