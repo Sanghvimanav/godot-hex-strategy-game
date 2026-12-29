@@ -30,7 +30,7 @@ def measure(model, batch):
 
 
 def fit(rows, holdout, poll, *, steps, optimizer, rate, rotate=False, demos=(), seed=225,
-        scaling=False, sampler_seed=None, checkpoints=None, checkpoint=None):
+        scaling=False, sampler_seed=None, checkpoints=None, checkpoint=None, _recovery=None):
     """Train continuously, measuring at the update numbers in checkpoints.
 
     With scaling=True, checkpoint(step, weights) receives an independent
@@ -66,10 +66,24 @@ def fit(rows, holdout, poll, *, steps, optimizer, rate, rotate=False, demos=(), 
         return dict(loss=float(loss), correct=hits, actors=n, accuracy=hits/n)
 
     curve = {}
-    for step in range(steps + 1):
+    start = 0
+    if _recovery is not None:
+        start = _recovery["step"]
+        if "weights" in _recovery:
+            net.load_state_dict(_recovery["weights"])
+        if start:
+            opt.load_state_dict(_recovery["optimizer"])
+            rng.setstate(_recovery["sampler_rng"])
+            torch.set_rng_state(_recovery["torch_rng"])
+            for indices in _recovery["batches"]:
+                batches.update(bytes(str(indices), "ascii"))
+                sampled.update(id(rows[i]) for i in indices)
+        else:
+            torch.random.default_generator.manual_seed(seed)
+    for step in range(start, steps + 1):
         if step % 5 == 0:
             poll()
-        if step in (checkpoints if checkpoints is not None else (0, 3, 25, 50, 100, steps)):
+        if (not start or step != start) and step in (checkpoints if checkpoints is not None else (0, 3, 25, 50, 100, steps)):
             metrics = dict(train=score(rows))
             if holdout:
                 metrics["held"] = score(holdout)
@@ -98,6 +112,8 @@ def fit(rows, holdout, poll, *, steps, optimizer, rate, rotate=False, demos=(), 
         if holdout:
             indices = rng.sample(range(len(rows)), 16)
             sample = [rows[i] for i in indices]
+            if _recovery is not None:
+                _recovery["batches"].append(indices)
             if scaling:
                 batches.update(bytes(str(indices), "ascii"))
         if families:
@@ -111,4 +127,7 @@ def fit(rows, holdout, poll, *, steps, optimizer, rate, rotate=False, demos=(), 
             raise ValueError("Nonfinite loss")
         loss.backward()
         opt.step()
+    if _recovery is not None:
+        _recovery.update(step=steps, weights=net.state_dict(), optimizer=opt.state_dict(),
+                         sampler_rng=rng.getstate(), torch_rng=torch.get_rng_state())
     return curve, net.state_dict()

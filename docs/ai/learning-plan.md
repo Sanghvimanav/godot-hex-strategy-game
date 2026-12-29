@@ -50,3 +50,40 @@ keyword arguments per initialization for phase1_fit.fit with the verified
 rows and nonempty held split. Supply the controller poll and checkpoint
 callbacks to retain weights from both updates in the same fit. The digest
 detects changed content. Keep the original receipt independently for audit.
+
+## Private C0 recovery
+
+For a separately authorized fit use `c0_recovery.fit_c0(rows, held, allocation,
+poll, plan=plan, seed=seed, root=root, run=run, until=step)`. Use a private
+directory outside Git, a unique run ID per initialization and a single writer.
+Supply `digest(rows)` and `digest([allocation, held])` in the plan. The adapter
+checks both against the actual ordered inputs. The caller verifies code revision,
+data provenance and exclusions. Use the same CPU environment and deterministic
+callbacks throughout. The optional `checkpoint(step, weights)` callback still
+receives independent weights at the 200-update control and planned endpoint.
+
+Each call advances to an absolute completed update and publishes an exclusive
+owner-only file. Keep the returned Checkpoint path and SHA-256 in a separate
+private journal. Pass that receipt as `resume`, the same run and seed, and
+the replayed original plan for the next interval. The file contains the full
+plan, model, optimizer, completed update, ordered batches, sampler RNG and
+CPU torch RNG. Fixed-rate C0 uses no scheduler, rotations or demonstration
+draws. Any exception before publication leaves prior checkpoints intact.
+Registry changes do not affect recovery. A changed recipe, split, data,
+revision or optimizer requires a new run.
+
+Use `warm_start=WarmStart(receipt, parent_run, parent_step, changes)` with
+a fresh run ID and explicitly resolved child plan to reuse only compatible
+C0 parameters. Record intentional changes and the parent digest even for
+legacy raw state dictionaries. For legacy files independently verify parent
+identity, step, feature semantics and training eligibility first. Tensor keys,
+shapes, dtype and finiteness are checked. All optimizer and sampling state
+starts fresh. Exact resume requires a complete recovery file.
+
+For retention review pass the complete private recovery receipt inventory
+to `cleanup_candidates(inventory, pinned=..., evidence=...)` with digest sets
+for all pins (including external references) and selected or archived evidence.
+It lists only superseded recoveries, protects the latest per run and every
+referenced parent, and aborts on corruption. It deletes nothing. Keep legacy
+parents outside recovery cleanup and archive selected evidence per
+[ADR 0006](../adr/0006-retain-promotion-eligible-checkpoints.md).

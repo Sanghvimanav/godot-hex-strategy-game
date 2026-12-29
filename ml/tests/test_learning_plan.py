@@ -91,3 +91,13 @@ class LearningPlans(unittest.TestCase):
             target.write_text(json.dumps(dry))
             with self.assertRaises(ValueError):
                 plans.replay(target)
+
+    def test_resolved_plan_owns_its_input_values(self):
+        request = REQUEST.copy()
+        overrides = {"seeds": [225]}
+        plan = plans.resolve(request, overrides=overrides)
+        request["dataset"] = "changed"
+        overrides["seeds"].append(226)
+        self.assertEqual(plan["request"]["dataset"], "E04-B")
+        self.assertEqual(plan["overrides"], {"seeds": [225]})
+        self.assertEqual(len(plans.c0_fits(plan)), 1)
