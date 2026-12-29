@@ -38,6 +38,7 @@ class GenerationTest(unittest.TestCase):
                                timeout=20, check=True)
                 traces.append(json.loads(out.read_text()))
             self.assertEqual(*traces)
+            self.assertEqual(traces[0]["outcome"], dict(winner="", draw=False, termination_reason="turn_limit"))
             self.assertEqual(len(traces[0]["history"]), 1)
             turn, = traces[0]["history"]
             self.assertTrue(turn["after"])

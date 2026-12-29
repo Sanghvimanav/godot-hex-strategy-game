@@ -18,7 +18,8 @@ func evaluate(request: Dictionary, _output_path := "") -> Dictionary:
 		settings.confirmed_losses = true
 	var seats := [GameplayAI.new(), GameplayAI.new()]
 	var result := {"initial": world, "settings": settings, "request": request,
-		"history": [], "termination": "turn_limit"}
+		"history": [], "termination": "turn_limit",
+		"outcome": {"winner": "", "draw": false, "termination_reason": "turn_limit"}}
 	for turn in range(1, 2 if fixture else CAP + 1):
 		var orders := {}
 		var choices := []
@@ -60,5 +61,6 @@ func evaluate(request: Dictionary, _output_path := "") -> Dictionary:
 		result.history.append(row)
 		if resolved.outcome.get("termination_reason", "") != "":
 			result.termination = resolved.outcome.termination_reason
+			result.outcome = resolved.outcome
 			break
 	return result
