@@ -38,3 +38,16 @@ class TrainingTest(unittest.TestCase):
             self.assertAlmostEqual(sum(scores[-3:]), result["score"])
             self.assertNotEqual(scores[0], scores[len(legal)])
         self.assertEqual(sides, {"terran", "zerg"})
+
+    def test_resume_reproduces_fresh_fit_and_rejects_changed_identity(self):
+        resumed = fit(self.corpus, self.folder, epochs=2, seed=41, resume=self.first)
+        fresh = fit(self.corpus, self.folder / "repeat", epochs=2, seed=41)
+        self.assertEqual(resumed["sha256"], fresh["sha256"])
+        before, after = [json.loads(Path(d["path"]).read_bytes()) for d in (self.first, fresh)]
+        self.assertLess(after["loss_before_step"], before["loss_before_step"])
+        self.assertIsNone(after["parent"])
+        self.assertTrue(25000 <= after["parameters"] <= 50000)
+        self.assertLess(Path(fresh["path"]).stat().st_size, 1048576)
+        for change in (dict(seed=42), dict(limit=1), dict(resume=dict(self.first, sha256="0"*64))):
+            with self.assertRaises(ValueError):
+                fit(self.corpus, self.folder, epochs=2, **(dict(seed=41, resume=self.first) | change))
