@@ -63,3 +63,19 @@ class TacticalPolicyTest(unittest.TestCase):
                                 and a["features"][19] > b["features"][19]
                                 and a["score"] != b["score"]
                                 for a, b in zip(seat["trace"], seat["faster_trace"], strict=True)))
+
+    def test_incompatible_features_are_rejected_before_play(self):
+        import hashlib
+        from proposal_comparison import rehearse
+        from tactical_policy import fit
+        checkpoint = fit(self.corpus, self.root / "valid", seed=11)[-1]
+        model = json.loads(Path(checkpoint["path"]).read_bytes())
+        settings = model["settings"]
+        path = self.root / "incompatible.json"
+        for change in (dict(feature_order=model["feature_order"][::-1]),
+                       dict(settings=dict(settings, tactical_divisor=1)),
+                       dict(settings=dict(settings, groups=dict(settings["groups"], coverage=False)))):
+            path.write_text(json.dumps(model | change))
+            descriptor = dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+            with self.assertRaisesRegex(ValueError, "checkpoint"):
+                rehearse(self.root / "invalid", self.godot, descriptor)
