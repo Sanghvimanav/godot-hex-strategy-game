@@ -60,3 +60,24 @@ cannot qualify strength or justify a default change.
 
 After import, run the synthetic one-turn checks with
 `GODOT=godot python3.11 -m unittest -v ml.tests.test_proposal_comparison`.
+
+## Synthetic hex CNN check (#239)
+
+Run `GODOT=godot python3.11 -m unittest -v ml.tests.test_spatial_policy`
+from a clean, imported checkout with CPU PyTorch. The temporary
+`tactical_hex_v1` export uses double precision. Both seats must match
+training features and scores with absolute and relative tolerances of
+1e-6, and match team actions exactly. The fixture also checks early
+submission and replays a one-turn pair. It makes no strength claim.
+
+Use the same retained path and SHA-256 in the local proposal picker and
+Arena. Godot loads the weights directly. Sentinel remains the default.
+The CNN sums observed condition and ability stats for shared cells and
+uses separate own and enemy occupancy flags.
+
+`proposal_timing_usec` in search diagnostics and the comparison turn
+records checkpoint loading, encoding the legal inputs and board, inference
+(including option construction and team decoding), and remaining root
+search. The planner's completed time also includes publication overhead
+and any refinement. Replay checks the recorded bounds without requiring
+identical wall time.
