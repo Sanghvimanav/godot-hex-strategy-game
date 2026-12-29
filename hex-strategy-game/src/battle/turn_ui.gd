@@ -81,6 +81,8 @@ func _apply_scenario_objective_banner() -> void:
 		return
 	var sc: Dictionary = Scenarios.get_selected_scenario()
 	var txt: String = str(sc.get("description", "")).strip_edges()
+	if sc.get("offline_sentinel", false):
+		txt = ArenaPlaytestScenario.policy_label(ArenaPlaytestScenario.SENTINEL) + "\n" + txt
 	scenario_objective_label.text = txt
 	scenario_objective_label.visible = not txt.is_empty()
 

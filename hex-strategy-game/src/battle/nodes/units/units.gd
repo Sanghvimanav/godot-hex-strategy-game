@@ -1427,7 +1427,7 @@ func _execute_planned_actions() -> void:
 
 func _record_analysis(result: TurnResult) -> void:
 	# Exact submissions, capture and diagnostics remain in MatchSession.
-	var recording := {"actions": [], "summary": [], "died_ids": [], "hits": []}
+	var recording := {"actions": [], "summary": [], "died_ids": result.eliminated_ids(), "hits": []}
 	var sides := {}
 	for group in result.starting_state.groups:
 		for unit in group.units:
@@ -1448,9 +1448,6 @@ func _record_analysis(result: TurnResult) -> void:
 			var event: Dictionary = hit.duplicate(true)
 			event.phase = phase.name
 			recording.hits.append(event)
-		for uid in phase.unit_changes:
-			if phase.unit_changes[uid].removed:
-				recording.died_ids.append(uid)
 	match_full_turn_history.append({"turn": result.resolved_turn, "recording": recording})
 
 	for group in result.starting_state.groups:

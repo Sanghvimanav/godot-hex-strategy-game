@@ -9,3 +9,5 @@ if grep -Eq 'SCRIPT ERROR:|Thread .*destroyed|WorkerThreadPool.*error' "$root/pr
     exit 1
 fi
 grep -q 'PASS preview' "$root/preview.log"
+grep -q 'PASS rollback Default Offline AI Balanced Normal' "$root/preview.log"
+grep -q 'PASS rollback Arena Handwritten Balanced' "$root/preview.log"

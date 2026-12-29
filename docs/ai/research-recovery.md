@@ -76,3 +76,56 @@ with the entire ordered missing list. This permits unrelated work after an
 explicit resume where required. It preserves the missing IDs, failed result,
 original charges and protected traces. A worker return or new partial progress
 requires renewed reconciliation. Never acknowledge uncertain worker state.
+
+## Preview supervised interruptions
+
+Pass the ordered JSON array of original queued plans with their frozen seeds.
+The controller reads one published snapshot and starts no workers.
+
+```sh
+python3 hex-strategy-game/tools/research_controller.py --root "$root" recovery-preview "$plans"
+python3 -m unittest ml.tests.test_research_replacement
+```
+
+Supply `--live-workers '[]'` only after verifying that all workers have exited.
+For live workers pass their JSON ID array. Omitting the inventory keeps
+outstanding assigned games uncertain. Use `Recovery(controller).preview(plans,
+live_workers=verified_set)` for the same report. Each arm lists completed IDs,
+receipt source attempts (`receipt_attempts`), missing, active, uncertain and
+unstarted IDs. Completed means reconciled compact receipts. Verify the original
+artifacts separately before accepting results. Unstarted arms need their ordinary
+supervised decision. Reconcile uncertain workers and late receipts first.
+
+If a trace was written before interruption but its receipt is absent, the
+preview lists its digest under `pending_artifacts` and keeps outstanding IDs
+uncertain. Both preview and replacement admission check for files written
+before registration. Verify the artifact against the frozen plan, register
+its digest if needed, reconcile its receipt
+and review the remaining IDs again before acknowledging failure. Replacement
+approval stays unavailable while a trace lacks registration or a receipt.
+
+## Authorize one linked replacement
+
+After failure settlement, absence reconciliation and acknowledgment, review
+the paused snapshot, remaining seconds and exact missing IDs. The arm's
+`approval_sha256` identifies the scope for separate owner approval. A digest
+alone grants no permission. Never feed preview output directly into dispatch.
+The trusted supervised caller checks its authorization, current external limits
+and worker inventory, then uses the approved digest with a fresh worker ID.
+
+```python
+with recovery.replacement(plans, original_experiment_id,
+                          live_workers=verified_set, approved_sha256=owner_approved_digest,
+                          admission=admission, worker=fresh_worker_id) as job:
+    supervised_worker(job)
+```
+
+The context rechecks scope and admission and atomically reserves and assigns a
+new linked Experiment. It accepts single-stop, no-retry development plans outside
+iteration and simulation. It keeps the original plan except for the new record ID.
+Use only `job["games"]` in order and `job["seconds"]` for the remaining time cap.
+Use the returned `experiment_id` and `attempt_id` for receipts, polling and
+settlement. Poll before launch and during work. The worker must call
+`admission.finish` once for actual usage, including failures. On exit the
+controller pauses or preserves a stop. An unsettled reservation stays open
+until reconciled. Repeated approval fails. No campaign or check-in state changes.

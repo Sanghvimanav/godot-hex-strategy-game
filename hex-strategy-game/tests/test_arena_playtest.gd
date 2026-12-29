@@ -81,6 +81,91 @@ static func _test_playable_scenario_preserves_arena_state_and_ids(tests: Node) -
 static func _test_ai_variants_preserve_routing_config(tests: Node) -> bool:
 	tests._log("test_arena_playtest: handwritten, neural, and LLM variants stay explicit")
 	var seed := int(PureStateArenaSuite.FAST_SEEDS[0])
+	var profile := ArenaPlaytestScenario.CHALLENGER
+	var trial := ArenaPlaytestScenario.search_settings(profile, "handwritten")
+	var expected := PureStateArenaSuite.agent_settings("balanced")
+	expected.merge({"forecast_fire": true, "secure_entry": true, "vary_paths": true}, true)
+	if trial != expected or ArenaPlaytestScenario.search_settings("balanced", "handwritten").has("forecast_fire"):
+		tests._fail("Tactical Challenger must preserve Balanced and enable all three options")
+		return false
+	for side in ["terran", "zerg"]:
+		var match_config := ArenaPlaytestScenario.build(seed, side, profile)
+		if match_config.is_empty() or match_config.arena_playtest.agent_profile != profile:
+			tests._fail("Arena must record the Challenger profile for either seat")
+			return false
+	if not ArenaPlaytestScenario.search_settings(profile, "neural").is_empty():
+		tests._fail("Challenger requires handwritten search")
+		return false
+	var plus := ArenaPlaytestScenario.CHALLENGER_PLUS
+	expected.merge({"fog_guard": true, "lead_shot": true, "spread_out": true}, true)
+	if plus not in ArenaPlaytestScenario.available_agent_profiles() or ArenaPlaytestScenario.search_settings(plus, "handwritten") != expected:
+		tests._fail("Tactical Challenger Plus must add all three options to Tactical Challenger")
+		return false
+	for variant in ["neural", "llm", "selective_preview"]:
+		if not ArenaPlaytestScenario.build(seed, "terran", plus, PureStateArenaSuite.DEFAULT_MAP_PROFILE, "fast", variant).is_empty():
+			tests._fail("Plus requires handwritten search")
+			return false
+	var config := ArenaPlaytestScenario.build(9620, "terran", plus)
+	if config.is_empty() or config.arena_playtest.agent_profile != plus:
+		tests._fail("Worker Screen must preserve the Plus profile")
+		return false
+	var plan := GameplayAI.new().plan_turn(config.arena_playtest.initial_state, "plus", 1, "zerg", "terran", expected)
+	if not plan.valid or plan.observation.get("turn_number") != 1 or plan.diagnostics.simulations_run > 16 or plan.diagnostics.tactical_trial.trials.size() != 3:
+		tests._fail("Plus must plan with sighting history and all three trials within budget")
+		return false
+	var pursuit := ArenaPlaytestScenario.PURSUIT
+	expected.erase("fog_guard")
+	expected.measured_guard = true
+	expected.fast_intercept = true
+	var settings := ArenaPlaytestScenario.search_settings(pursuit, "handwritten")
+	if pursuit not in ArenaPlaytestScenario.available_agent_profiles() or settings != expected:
+		tests._fail("Tactical Pursuit must use the combined Plus replay settings")
+		return false
+	for variant in ["neural", "llm", "selective_preview"]:
+		if not ArenaPlaytestScenario.build(seed, "terran", pursuit, PureStateArenaSuite.DEFAULT_MAP_PROFILE, "fast", variant).is_empty():
+			tests._fail("Pursuit requires handwritten search")
+			return false
+	config = ArenaPlaytestScenario.build(9620, "terran", pursuit)
+	if config.is_empty() or config.arena_playtest.agent_profile != pursuit:
+		tests._fail("Worker Screen must record Tactical Pursuit separately")
+		return false
+	plan = GameplayAI.new().plan_turn(config.arena_playtest.initial_state, "pursuit", 1, "zerg", "terran", settings)
+	if not plan.valid or plan.observation.get("turn_number") != 1 or plan.diagnostics.simulations_run > 16 or not plan.diagnostics.tactical_trial.trials.has("fast_intercept") or not plan.diagnostics.tactical_trial.trials.has("measured_guard"):
+		tests._fail("Pursuit must use both changes with sighting history within budget")
+		return false
+	var vanguard := ArenaPlaytestScenario.VANGUARD
+	var additions := ["safe_exit", "supported_hold", "cover_fire"]
+	for option in additions:
+		expected[option] = true
+	settings = ArenaPlaytestScenario.search_settings(vanguard, "handwritten")
+	if vanguard not in ArenaPlaytestScenario.available_agent_profiles() or settings != expected:
+		tests._fail("Vanguard must add all three experiments to Pursuit")
+		return false
+	for variant in ["neural", "llm", "selective_preview"]:
+		if not ArenaPlaytestScenario.build(seed, "terran", vanguard, PureStateArenaSuite.DEFAULT_MAP_PROFILE, "fast", variant).is_empty():
+			tests._fail("Vanguard requires handwritten search")
+			return false
+	for side in ["terran", "zerg"]:
+		config = ArenaPlaytestScenario.build(9620, side, vanguard)
+		if config.is_empty() or config.arena_playtest.agent_profile != vanguard:
+			tests._fail("Arena must record Vanguard separately for both seats")
+			return false
+		var opponent := "zerg" if side == "terran" else "terran"
+		plan = GameplayAI.new().plan_turn(config.arena_playtest.initial_state, "vanguard", 1, opponent, side, settings)
+		if not plan.valid or plan.diagnostics.simulations_run > 16 or not additions.all(func(key): return key in plan.diagnostics.tactical_trial.trials):
+			tests._fail("Vanguard must activate all three changes within budget")
+			return false
+	for human in ["terran", "zerg"]:
+		var ai := "zerg" if human == "terran" else "terran"
+		var scenario := ArenaPlaytestScenario.build(9620, human, "vanguard_sentinel")
+		var trace: Dictionary = ArenaPlaytestData.build_artifacts("synthetic", human, ai, scenario.arena_playtest,
+				[], {}, "turn_limit", "", "turn_limit").trace
+		var pin: Dictionary = trace.source.get("policy_identity", {})
+		if pin.get("agent_profile") != "vanguard_sentinel" or pin.get("policy_revision") != "e3090005f6d838e31d9dbb7f00b474f67f7323a9" \
+				or trace.source.get("delivery") != "arena_synchronous" or trace.source.ai_group != ai \
+				or scenario.arena_playtest.budget_ms != 0 or pin.get("refinement_ms") != 4500:
+			tests._fail("Arena must preserve frozen identity separately from synchronous delivery")
+			return false
 	var fake_checkpoint := "res://models/test_candidate.pt"
 	var neural := ArenaPlaytestScenario.build(
 		seed,
@@ -165,6 +250,13 @@ static func _test_terminal_human_game_emits_policy_and_value_examples(tests: Nod
 		return false
 	if str(policy_example.get("opponent_variant", "")) != "handwritten":
 		tests._fail("policy example should preserve which opponent generated the response: %s" % policy_example)
+		return false
+	config.agent_profile = "vanguard_sentinel"
+	var diagnostic := ArenaPlaytestData.build_artifacts("sentinel", "terran", "zerg", config, history,
+			after, "terminal", "terran", "elimination")
+	if not diagnostic.human_policy_examples.is_empty() or not diagnostic.value_examples.is_empty() \
+			or diagnostic.trace.source.get("evaluation_allowed") != false or diagnostic.trace.turns != history:
+		tests._fail("Sentinel diagnostics must stay private and outside training and evaluation")
 		return false
 	tests._pass("terminal playtests reuse the value schema and preserve human choices plus opponent variant")
 	return true

@@ -1,10 +1,21 @@
 """Reconcile local worker fixtures through the research controller journal."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+from copy import deepcopy
 import hashlib
 import re
 import stat
 from datetime import datetime, timedelta, timezone
+
+
+def attempt_id(experiment, number=1):
+    return f"{experiment}:{number}"
+
+
+def split_attempt(attempt):
+    experiment, number = attempt.split(":")
+    return experiment, int(number)
 
 
 def _identifier(value):
@@ -81,7 +92,11 @@ def validate_recovery_event(status, experiment_id, attempt_id, data, retry):
                 or not isinstance(games, list) or not games
                 or not all(map(_identifier, games)) or len(set(games)) != len(games)):
             raise ValueError("Invalid worker, game list or pool")
-        if not summary["pending"] and len(games) != plan["budget"]["games"]:
+        linked = next((e for e in status["events"] if e["action"] == "queue"
+                       and e["experiment_id"] == experiment_id and "replaces" in e), None)
+        if linked and games != linked["games"]:
+            raise ValueError("Only missing games authorized")
+        if not linked and not summary["pending"] and len(games) != plan["budget"]["games"]:
             raise ValueError("First assignment must identify every planned game")
         if summary["pending"] and games != summary["pending"]:
             raise ValueError("Retry only pending games")
@@ -139,8 +154,65 @@ def validate_recovery_event(status, experiment_id, attempt_id, data, retry):
 
 
 class Recovery:
-    def __init__(self, controller):
+    def __init__(self, controller, *, clock=lambda: datetime.now(timezone.utc)):
+        self.clock = clock
         self.controller = controller
+
+    def preview(self, plans, *, live_workers=None):
+        return _preview(self.controller.read_snapshot(), plans, live_workers, self.clock(), self.controller.root)
+
+    @contextmanager
+    def replacement(self, plans, experiment_id, *, live_workers, approved_sha256, admission, worker):
+        """Reserve and assign one linked step. The worker must settle actual usage."""
+        from research_iteration import protect_validation
+
+        def authorize(state):
+            view = _preview(state, plans, live_workers, admission.clock(), self.controller.root)
+            arm = next((a for a in view["arms"] if a["experiment_id"] == experiment_id), None)
+            if not arm or not approved_sha256 or approved_sha256 != arm["approval_sha256"]:
+                raise ValueError("Fresh replacement approval required")
+            exp = experiment_id + "-replacement-" + approved_sha256[:16]
+            if exp in state["experiments"] or any(
+                    e["action"] == "recovery" and e["data"].get("worker") == worker for e in state["events"]):
+                raise ValueError("Expected fresh experiment and worker identities")
+            attempt = exp + ":1"
+            plan = deepcopy(state["experiments"][experiment_id]["plan"])
+            plan["record"]["experiment_id"] = exp
+            protect_validation(state, plan)
+            games, seconds = arm["missing"], arm["remaining_seconds"]
+            state._append("queue", "Linked replacement", experiment_id=exp, attempt_id=attempt,
+                          plan=plan, replaces=arm["attempt_id"], games=games, approval_sha256=approved_sha256)
+            return exp, games, seconds
+
+        with self.supervised_assignment(admission, worker, authorize) as job:
+            yield job
+
+    @contextmanager
+    def supervised_assignment(self, admission, worker, authorize):
+        """Check scope and queue under the same lock as fresh admission."""
+        from research_resources import Request
+        if self.controller.root.resolve() != admission.controller.root.resolve():
+            raise ValueError("Admission must share the journal")
+        sample = admission._sample()
+        with self.controller.locked_status() as state:
+            exp, games, seconds = authorize(state)
+            attempt = exp + ":1"
+            plan = state["experiments"][exp]["plan"]
+            state._append("resume", "One supervised assignment", mode="running")
+            request = Request(exp, attempt, seconds, len(games), 0)
+            if reason := admission._admit_locked(state, request, sample, reserve=True):
+                raise ValueError(reason)
+            state.record_recovery(exp, attempt, "Assigned supervised worker",
+                                  {"kind": "assigned", "worker": worker, "games": games})
+        try:
+            yield dict(experiment_id=exp, attempt_id=attempt, games=games, seconds=seconds, plan=plan)
+        finally:
+            state = self.controller.pause("Supervised assignment ended")
+        finish = next((e for e in state["events"]
+                       if e["action"] == "finish" and e["attempt"] == attempt), None)
+        if (not finish or finish["failed"] or finish["games"] != request.games
+                or _summary(state, exp)["pending"] or state["mode"] != "paused"):
+            raise ValueError("Supervised assignment incomplete")
 
     def assign(self, experiment_id, attempt_id, worker, games):
         with self.controller.locked_status() as status:
@@ -280,3 +352,90 @@ def _verify(path, digest):
         return "missing"
     except OSError:
         return "unreadable"
+
+
+def _preview(state, plans, live_workers, now, root):
+    from research_controller import _checksum, _validate_plan
+    from research_execution import paired_jobs
+
+    if not isinstance(plans, list) or not plans:
+        raise ValueError("Expected a frozen roster")
+    from research_resources import _Ledger
+    if live_workers is not None and (not isinstance(live_workers, set) or not all(map(_identifier, live_workers))):
+        raise ValueError("Expected verified worker IDs")
+    ledger = _Ledger(state["events"], now)
+    journal = _checksum(state["events"])
+    arms = []
+    for plan in plans:
+        exp = _validate_plan(plan)
+        item = state["experiments"].get(exp)
+        if (not item or _checksum(item["plan"]) != _checksum(plan)
+                or any(e["action"] == "queue" and "replaces" in e
+                       and e["experiment_id"] == exp for e in state["events"])):
+            raise ValueError("Frozen plan mismatch")
+        seeds = plan["record"]["frozen_conditions"].get("seeds")
+        if (not isinstance(seeds, list) or any(type(s) is not int for s in seeds)
+                or len(set(seeds)) != len(seeds) or len(seeds)*2 != plan["budget"]["games"]
+                or any(a["experiment_id"] == exp for a in arms) or item.get("offline")
+                or item["attempt_id"] != exp + ":1"):
+            raise ValueError("Expected distinct supervised arms and paired openings")
+        games = list(paired_jobs(seeds))
+        prior = {}
+        remaining = plan["budget"]["compute_seconds"]
+        current = exp
+        for event in state["events"]:
+            if event["action"] == "queue" and event.get("replaces") == current + ":1":
+                previous = _summary(state, current)
+                if not previous["acknowledged_failure"] or previous["pending"] != event["games"]:
+                    raise ValueError("Conflicting linked worker evidence")
+                prior.update(dict.fromkeys(previous["results"], previous["attempt_id"]))
+                remaining -= ledger.rows[previous["attempt_id"]]["seconds"]
+                current = event["experiment_id"]
+        summary = _summary(state, current)
+        arm = dict(experiment_id=exp, attempt_id=summary["attempt_id"],
+                   completed=[g for g in games if g in prior or g in summary["results"]], missing=[], active=[], uncertain=[],
+                   unstarted=[], approval_sha256=None)
+        attempt, worker = summary["attempt_id"], summary["worker"]
+        arm["receipt_attempts"] = {**prior, **dict.fromkeys(summary["results"], attempt)}
+        games = [g for g in games if g not in prior]
+        row = ledger.rows.get(attempt)
+        arm["remaining_seconds"] = remaining - (row["seconds"] if row else 0)
+        assigned = next((e["data"]["games"] for e in state["events"]
+                         if e.get("attempt_id") == attempt and e["action"] == "recovery"
+                         and e["data"]["kind"] == "assigned"), None)
+        if (assigned is not None and assigned != games) or (row and row["experiment"] != current):
+            raise ValueError("Conflicting assignment")
+        # A crash can leave verified game bytes registered before their compact receipt.
+        artifacts, _, _ = _inventory(state, current)
+        traces = {digest for (source, digest), event in artifacts.items()
+                  if source == attempt and event["data"]["class"] == "trace"}
+        pending = traces - {r["sha256"] for r in summary["results"].values()}
+        # The file is flushed before journal registration. Recheck inside the
+        # replacement lock as even a previously approved snapshot may be stale.
+        folder = root / "artifacts" / attempt
+        if folder.parent.is_symlink() or folder.is_symlink():
+            raise ValueError("Unsafe artifact directory")
+        try:
+            pending.update(path.name for path in folder.iterdir() if (attempt, path.name) not in artifacts)
+        except FileNotFoundError:
+            pass
+        arm["pending_artifacts"] = sorted(pending)
+        if arm["pending_artifacts"]:
+            arm["uncertain"] = summary["pending"] if worker else games
+        elif not row and not worker:
+            arm["unstarted"] = games
+        elif (row and "failed" not in row and live_workers and worker in live_workers
+                and not ledger.expired(row) and attempt not in summary["abandoned"]):
+            arm["active"] = summary["pending"]
+        elif summary["acknowledged_failure"] and live_workers == set():
+            arm["missing"] = summary["pending"]
+            if (state["mode"] == "paused" and state.previous == "running"
+                    and not state.get("simulation") and not ledger.open
+                    and plan["pool"] == "development" and "iteration" not in plan
+                    and plan["stop_points"] == [plan["budget"]["games"]]
+                    and arm["remaining_seconds"] >= len(arm["missing"]) * plan["seconds_per_game"]):
+                arm["approval_sha256"] = _checksum(["replacement-v1", journal, plans, exp, arm["missing"]])
+        else:
+            arm["uncertain"] = summary["pending"] if worker else games
+        arms.append(arm)
+    return dict(mode=state["mode"], journal_sha256=journal, arms=arms)

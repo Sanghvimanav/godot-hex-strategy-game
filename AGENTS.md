@@ -8,6 +8,7 @@ This is a **Godot 4.6 hex strategy game** (`hex-strategy-game/`).
 
 ### AI Work: Start Here
 
+- Inspect [read-only research status](docs/ai/research-status.md) with `python3 hex-strategy-game/tools/research_controller.py --root "$root" status --overview` using the existing private root.
 - Follow the [AI checks guide](docs/ai/checks.md) for setup, local tests and the private pilot audit.
 - For parallel AI work, follow the [wave procedure](docs/agents/ai-wave.md).
 - For milestones and ticket dependencies, see the [implementation plan](docs/ai/implementation-plan.md). Read the [glossary](CONTEXT.md) and relevant [decisions](docs/adr/) before changing a domain contract.

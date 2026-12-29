@@ -83,10 +83,11 @@ func _build_ui() -> void:
 	_variant_option.item_selected.connect(func(_idx: int) -> void: _refresh_details())
 
 	_profile_option = _add_labeled_option(vbox, "Search profile (Handwritten / Neural)")
-	for profile in ArenaPlaytestScenario.available_agent_profiles():
+	var profiles := ArenaPlaytestScenario.available_agent_profiles()
+	for profile in profiles:
 		_profile_option.add_item(profile.capitalize())
 		_profile_option.set_item_metadata(_profile_option.item_count - 1, profile)
-	_profile_option.select(0)
+	_profile_option.select(profiles.find(ArenaPlaytestScenario.SENTINEL))
 	_profile_option.item_selected.connect(func(_idx: int) -> void: _refresh_details())
 
 	_budget_option = _add_labeled_option(vbox, "Preview difficulty")
@@ -99,7 +100,7 @@ func _build_ui() -> void:
 	vbox.add_child(_detail_label)
 
 	var data_note := Label.new()
-	data_note.text = "After each match, Godot saves a full turn trace, human-policy demonstrations, and terminal value examples under user://arena_playtests/. Turn-limit games are kept as policy data but are not given speculative value labels."
+	data_note.text = "Traces stay in user://arena_playtests/. Sentinel matches are private diagnostics only. Other matches also save human orders for training and value examples for terminal games."
 	data_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(data_note)
 
@@ -115,6 +116,7 @@ func _build_ui() -> void:
 	back.custom_minimum_size = Vector2(130, 44)
 	button_row.add_child(back)
 	back.pressed.connect(func() -> void: get_tree().change_scene_to_file("res://src/main_menu.tscn"))
+	preload("res://src/battle/tactical_picker.gd").add_link(button_row)
 	var start := Button.new()
 	start.text = "Start Arena Match"
 	start.custom_minimum_size = Vector2(220, 44)
@@ -149,16 +151,43 @@ func _refresh_details() -> void:
 	var state := PureStateArenaSuite.build_generated_state(seed, ArenaPlaytestScenario.DEFAULT_PRESET, PureStateArenaSuite.DEFAULT_MAP_PROFILE)
 	var metadata: Dictionary = state.get("arena_metadata", {}) as Dictionary
 	var family := str(metadata.get("base_scenario_id", "arena")).replace("_", " ").capitalize()
+	var variant := _selected_variant()
+	var profiles := ArenaPlaytestScenario.available_agent_profiles()
+	var handwritten := variant == ArenaPlaytestScenario.AI_VARIANT_HANDWRITTEN
+	for challenger in ArenaPlaytestScenario.CHALLENGERS:
+		var index := profiles.find(challenger)
+		_profile_option.set_item_disabled(index, not handwritten)
+		if not handwritten and _profile_option.selected == index:
+			# A fresh switch to Neural or LLM still starts on Fast.
+			var fallback := ArenaPlaytestScenario.DEFAULT_AGENT_PROFILE if challenger == ArenaPlaytestScenario.SENTINEL else "balanced"
+			_profile_option.select(profiles.find(fallback))
 	var profile := "fast"
 	if _profile_option != null and _profile_option.item_count > 0:
 		profile = str(_profile_option.get_item_metadata(_profile_option.selected))
-	var variant := _selected_variant()
 	if _profile_option != null:
 		_profile_option.disabled = variant in [ArenaPlaytestScenario.AI_VARIANT_LLM, ArenaPlaytestScenario.AI_VARIANT_PREVIEW]
 		_profile_option.get_parent().visible = variant != ArenaPlaytestScenario.AI_VARIANT_PREVIEW
 		_budget_option.get_parent().visible = variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW
 	var max_turns := int(PureStateArenaSuite.FAMILY_MAX_TURNS.get(str(metadata.get("base_scenario_id", "")), 10)) + PureStateArenaSuite.ARENA_TURN_ALLOWANCE
 	var opponent_detail := "Handwritten GameplayAI • %s search" % profile
+	if profile == ArenaPlaytestScenario.CHALLENGER:
+		opponent_detail = "Tactical Challenger • Predictive fire, command survival and alternate routes"
+	elif profile == ArenaPlaytestScenario.CHALLENGER_PLUS:
+		opponent_detail = "Tactical Challenger Plus • Command defense, leading shots and formation spacing"
+	elif profile == ArenaPlaytestScenario.PURSUIT:
+		opponent_detail = "Tactical Pursuit • Measured Command defense and fast attacks on vulnerable units"
+	elif profile == ArenaPlaytestScenario.DEEP:
+		opponent_detail = "Vanguard Deep • Look ahead another turn on close decisions"
+	elif profile == ArenaPlaytestScenario.SCORING:
+		opponent_detail = "Vanguard Scoring • Prioritize progress in close Command races"
+	elif profile == ArenaPlaytestScenario.COMBINED:
+		opponent_detail = "Vanguard Combined • Deeper search and Command race scoring"
+	elif profile == ArenaPlaytestScenario.SENTINEL:
+		opponent_detail = "Vanguard Sentinel • Tracks unseen threats and defends Command against flanking units"
+	elif profile == ArenaPlaytestScenario.COORDINATED:
+		opponent_detail = "Vanguard Coordinated • Weighs trades and waits for covering fire before advancing"
+	elif profile == ArenaPlaytestScenario.VANGUARD:
+		opponent_detail = "Tactical Vanguard • Escape routes, supported Command captures and covering fire"
 	var readiness := ""
 	if variant == ArenaPlaytestScenario.AI_VARIANT_PREVIEW:
 		opponent_detail = "Selective preview • handwritten Balanced with selective second turns"
@@ -213,6 +242,10 @@ func _on_start_pressed() -> void:
 	if scenario.is_empty():
 		_detail_label.text = "Could not build that Arena scenario."
 		return
+	launch(get_tree(), scenario, human_group)
+
+
+static func launch(tree: SceneTree, scenario: Dictionary, human_group: String) -> void:
 	# Keep the existing Scenarios singleton as the handoff into battle.gd rather
 	# than adding another global game-mode registry.
 	for index in range(Scenarios.available_scenarios.size() - 1, -1, -1):
@@ -222,4 +255,4 @@ func _on_start_pressed() -> void:
 	Scenarios.available_scenarios.append(scenario)
 	Scenarios.select_scenario(str(scenario.get("id", "")))
 	Scenarios.set_player_group(human_group)
-	get_tree().change_scene_to_file("res://src/battle/battle.tscn")
+	tree.change_scene_to_file("res://src/battle/battle.tscn")

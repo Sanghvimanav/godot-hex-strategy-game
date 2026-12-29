@@ -146,6 +146,8 @@ static func _run(
 		var next_state: Dictionary = simulation.get("next_state", {})
 		if next_state.is_empty():
 			return _build_result(false, "simulation_failed", "", turn_index, state, history, group_a, group_b)
+		deliver_feedback(seat_a, decision_a, simulation)
+		deliver_feedback(seat_b, decision_b, simulation)
 		var capture: Dictionary = simulation.capture
 		var capture_completed: Dictionary = capture.get("completed", {})
 		var next_command_occupants: Dictionary = capture.get("occupants", {})
@@ -314,6 +316,16 @@ static func _cell_from_variant(value: Variant) -> Vector2i:
 	if value is Array and value.size() >= 2:
 		return Vector2i(int(value[0]), int(value[1]))
 	return Vector2i.ZERO
+
+
+## Deliver feedback only for committed turns. Simulated branches must
+## never mutate the seat that made the decision.
+static func deliver_feedback(seat: RefCounted, decision: Dictionary, simulation: Dictionary) -> Array[int]:
+	var ids: Array[int] = []
+	if seat is GameplayAI and decision.get("settings", {}).get("confirmed_losses", false):
+		ids = PureStateSimulator.visible_eliminations(decision.observation, simulation.recording)
+		seat.confirm_eliminations(ids)
+	return ids
 
 
 static func resolve_joint_turn(

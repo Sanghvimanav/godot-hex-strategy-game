@@ -19,14 +19,41 @@ const options = (items,selected) => items.map(([id,label]) =>
   `<option value="${id}" ${id===selected?'selected':''}>${label}</option>`).join('');
 let data, rows, done, boards, weak, version=0;
 
+function operations(){
+  const o=data.operations;
+  if(!o) return '';
+  const list=values=>Array.isArray(values)?values.join(', ')||'None':title(values);
+  const last=o.last_verified_run, report=o.supervised, inventory=o.recovery, meter=o.weekly_meter;
+  const scope=meter.exception;
+  const summary=typeof report==='string'?title(report):
+    `${report.verified} of ${report.expected} games verified · ${report.pending_games} pending<br>`+
+    `${report.settled_arms} of ${report.arms} arms settled successfully · ${report.complete?'Complete':'Partial'}<br>`+
+    `Acceptance · ${report.accepted===null?'Pending':report.accepted?'Passed':'Blocked'}`;
+  const counts=typeof inventory==='string'?title(inventory):
+    Object.entries(inventory).map(([k,v])=>v+' '+k).join(' · ');
+  return panel('Research status',note(`As of ${new Date(o.as_of).toLocaleString()} · Integration <code>${o.integration_revision}</code>`)+
+    note(`Pending games · <strong>${o.pending_games}</strong>`)+
+    table(['Controller','Campaign','Check-ins','Power'],
+      [[title(o.controller),title(o.campaign),title(o.check_ins),o.power]])+
+    note(`Admission blockers · ${list(o.admission_blockers)}. <a href="#resources">Inspect resource limits →</a>`))+
+    '<div class="split">'+panel('Evidence',table(['Source','Latest snapshot'],[
+      ['Champion',title(o.champion)],['Last verified run',last.id?last.id+' · '+last.at:title(last)],
+      ['Supervised report',summary],['Recovery inventory',counts]]))+
+    panel('Operator context',note(title(o.operator_context)+(o.observed_at?' · '+o.observed_at:''))+
+      table(['Review','Scope'],[['Retained Challengers',list(o.retained_challengers)],
+        ['Unanswered questions',list(o.unanswered_questions)],['Approval',title(o.approval_scope)],
+        ['Weekly meter',title(meter.status)],['Meter exception',scope?scope.attempt_id+' until '+scope.expires_at:'None recorded']])+
+      note('This view cannot authorize work.'))+'</div>';
+}
+
 function overview(){
-  if(!data.archive && data.mode==='unavailable') return note('Controller unavailable. Check the private root and journal.');
+  if(!data.archive && data.mode==='unavailable') return operations()+note('Controller unavailable. Check the private root and journal.');
   const games = done.flatMap(r=>r.games);
   const pending = rows.filter(r=>['planned','in_progress'].includes(r.status));
   const overall = weak?.overall;
   const labels = data.arms?.map(id=>title(done.find(r=>r.id===id)?.candidate));
-  const head = `<section>${metric('Completed',done.length)}${metric('Verified games',games.length)}
-    ${metric('Pending',data.archive?'—':pending.length)}
+  const head = `<section>${metric('Completed experiments',done.length)}${metric('Verified games',games.length)}
+    ${metric('Pending experiments',data.archive?'—':pending.length)}
     ${metric('New losses',overall?weak.new_losses.length:'—')}</section>`;
   const coverage = boards.map(([pool,board])=>{
     const leader = board?.leaderboard[0];
@@ -43,11 +70,11 @@ function overview(){
       `<div class="track"><progress aria-label="${name} ${i?'trial':'control'}" class="${i?'trial':''}" value="${arm.score??0}" max="1"></progress>${pct(arm.score)}</div>`).join('')}</div>${delta(s.delta_pp)}</div>`).join('')+
     note(`Resolved games only. Counting caps as losses gives ${pct(overall.control.caps_as_losses)} for control and ${pct(overall.trial.caps_as_losses)} for trial.`)) :
     panel('Experiment activity',work(rows.slice(-6)));
-  return head+`<div class="split"><div>${comparisons}</div><div>`+coverage+
+  return operations()+head+`<div class="split"><div>${comparisons}</div><div>`+coverage+
     panel('Loss review',overall ?
       note(weak.ranking.length ? `${title(weak.ranking[0].hypothesis)} leads with ${weak.ranking[0].frequency} affected matchups.` : 'No ranked hypotheses.')+
       '<a href="#weaknesses">Review regressions →</a>' : weaknessEmpty())+
-    panel('Independent human results',note('No independent human evidence. Arena results cannot establish human parity.'))+
+    creators()+
     '</div></div>'+historyTable(done);
 }
 
@@ -64,8 +91,106 @@ function historyTable(items){
       r.stats.elo_difference==null?'—':Math.round(r.stats.elo_difference),interval(r.stats)])));
 }
 
-function experiments(){
-  return panel('Experiment register',work(rows))+historyTable(done);
+function creators(){
+  const series=(data.learning?.runs??[]).filter(r=>r.creator);
+  return panel('Creator series',series.length ?
+    table(['Generation','Checkpoint','AI wins / all games'],series.map(r=>[
+      r.generation,r.checkpoint.slice(0,12),r.creator.ai_wins+' / '+r.creator.total_games]))+
+    note('Outright wins only. Draws and unresolved games count toward the total.') :
+    note('No creator results recorded. Bot comparisons cannot establish human parity.'));
+}
+
+function learning(){
+  const runs=data.learning?.runs;
+  if(!runs?.length) return '';
+  const best=data.learning.best_validated;
+  const digest=value=>value?`<details><summary>${value.slice(0,12)}</summary><code>${value}</code></details>`:'—';
+  return panel('Training generations',note('Highest validated Sentinel score among active checkpoints · '+
+    (best?`<code>${best}</code>`:'Unknown'))+
+    table(['Generation','Experiment','Phase','Status','Games','Worker seconds','USD','Usable rows','Rows / hour'],
+      runs.map(r=>[r.generation,r.id,title(r.phase),title(r.status),r.games,r.seconds,r.incremental_usd,r.rows??'—',
+        r.rows!=null && r.seconds?Math.round(r.rows*3600/r.seconds):'—']))+
+    note('Settled usage includes interruptions. Open reservations appear in <a href="#resources">Resources</a>.'))+
+    panel('Bot comparisons',table(['Generation','Checkpoint','Integrity','Retention','vs Sentinel','Gain / hour','Replay SHA-256'],
+      runs.map(r=>[r.generation,digest(r.checkpoint),r.verified?'Verified':'Unverified',title(r.retention),
+        pct(r.score),delta(r.gain_pp_per_hour),digest(r.replay_sha256)]))+
+      note('Gain compares matched control scores in percentage points per worker-hour. A dash means unknown.'))+
+    creators();
+}
+
+function compareVersions(left,right){
+  const runs=data.learning?.runs??[];
+  if(!runs.length) return '';
+  const a=runs.find(r=>r.id===left)??runs[0];
+  const b=runs.find(r=>r.id===right && r!==a)??runs.find(r=>r!==a);
+  const select=(id,label,current)=>`<label>${label}<select id="${id}">${options(
+    runs.map(r=>[r.id,[r.report?.question_id,r.report?.config.family,r.id].filter(Boolean).join(' · ')]),current.id)}</select></label>`;
+  const pair=b?[a,b]:[a];
+  const reports=pair.map(r=>r.report??{});
+  const configs=reports.map(r=>r.config??{});
+  const controls=['phase','dataset','split','sources_sha256','fixture','seeds_sha256','objective','search','evaluator_sha256',
+    'budget_ms','code_revision','rules_version','hardware','runtime'];
+  const model=['family','design_parent','weight_parent','parameters','features','history','optimizer','schedule'];
+  const different=values=>values.length===2 && JSON.stringify(values[0])!==JSON.stringify(values[1]);
+  const changed=controls.filter(k=>different(configs.map(c=>c[k])) && configs.every(c=>c[k]!=null));
+  const absent=controls.filter(k=>configs.some(c=>c[k]==null));
+  const labels=keys=>keys.map(title).join(', ');
+  const missing='<span>Missing</span>';
+  const display=v=>v==null?missing:Array.isArray(v)?v.join(', ')||'None':v;
+  const row=(name,values)=>[different(values)?`<b class="difference">${name}</b>`:name,...values.map(display)];
+  const grid=lines=>`<div class="versions">${table(['Field',...pair.map(r=>r.id)],lines)}</div>`;
+  const reference=r=>`<a href="#experiments/${r.id}">${r.report?.question_id??'Unknown question'} · ${r.id}</a>`;
+  const details=pair.map(r=>`<div><h3>${reference(r)}</h3>`+
+    (r.report?note(`records/${r.id}.json · v${r.report.schema} · ${title(r.report.record_status)}`)+
+      note(r.report.hypothesis)+note(r.report.change)+note(r.report.interpretation)+
+      note(`<b>Next decision</b> · ${r.report.next_decision}`)+
+      (r.report.history.length?r.report.history.map(h=>note(`<b>${h.date} · ${h.status}</b><br>${h.reason}<br>Next · ${h.next_action}`)).join(''):
+        note('Missing question history.')):note('Missing verified comparison report.'))+'</div>').join('');
+  const measured=['tactics','latency_ms'].flatMap(k=>{
+    const fields=new Set(reports.flatMap(r=>Object.keys(r[k]??{})));
+    return fields.size?[...fields].sort().map(f=>row(title(k)+' · '+title(f),reports.map(r=>r[k]?.[f]))):
+      [row(title(k),reports.map(()=>null))];
+  });
+  const epochs=new Set(reports.flatMap(r=>r.curve?.map(p=>p.epoch)??[]));
+  const losses=[...epochs].sort((x,y)=>x-y).map(epoch=>row('Loss · epoch '+epoch,
+    reports.map(r=>r.curve?.find(p=>p.epoch===epoch)?.loss)));
+  return panel('Compare versions',
+    (b?`<div class="filters">${select('left','Reference',a)}${select('right','Comparison',b)}</div>`:
+      note('Add a second Experiment to compare versions.'))+
+    (left && (left!==a.id || (right && right!==b?.id))?note('Requested pair unavailable. Showing the available selection.'):'')+
+    (changed.length?note('<b class="Loss">Incomparable controls</b> · '+labels(changed)):'')+
+    (absent.length?note('Missing controls · '+labels(absent)):'')+
+    note('Highlighted fields differ. Check controls and evidence quality before attributing a change.')+
+    grid([row('Checkpoint SHA-256',pair.map(r=>r.checkpoint)),
+      row('Integrity',pair.map(r=>r.verified?'Verified':'Unverified')),
+      ...[...model,...controls].map(k=>row(title(k),configs.map(c=>c[k]))),
+      row('Training rows',pair.map(r=>r.rows)),row('Distinct rows',reports.map(r=>r.distinct_rows))]))+
+    panel('Bot evidence and cost',grid([
+      row('Evidence quality',reports.map(r=>r.quality && title(r.quality))),
+      row('Sentinel score',pair.map(r=>r.score==null?null:pct(r.score))),
+      row('Score interval',reports.map(r=>r.interval?.map(pct).join(' – '))),
+      ...measured,...(losses.length?losses:[row('Learning curve',reports.map(()=>null))]),
+      row('Games / limit',pair.map(r=>r.games+' / '+r.limits.games)),
+      row('Worker seconds / limit',pair.map(r=>r.seconds+' / '+r.limits.compute_seconds)),
+      row('Incremental USD',pair.map(r=>r.incremental_usd)),
+      row('Attempts',pair.map(r=>r.attempts)),
+      row('Resumed from',pair.map(r=>r.resumed_from.join(', ')||'No resume')),
+      row('Private replay SHA-256',pair.map(r=>r.replay_sha256))]))+
+    panel('Question history and decisions',`<div class="split">${details}</div>`+
+      note('Browse records · '+runs.map(reference).join(' · ')));
+}
+
+main.addEventListener('change',event=>{
+  if(['left','right'].includes(event.target.id)){
+    const a=$('#left').value, b=$('#right').value;
+    if(a===b) (event.target.id==='left'?$('#right'):$('#left')).value=
+      data.learning.runs.find(r=>r.id!==a).id;
+    location.hash='experiments/'+$('#left').value+'/'+$('#right').value;
+  }
+});
+
+function experiments(left,right){
+  return compareVersions(left,right)+learning()+panel('Experiment register',work(rows))+historyTable(done);
 }
 
 function variant(board,id){
@@ -115,7 +240,10 @@ function weaknesses(){
 function resources(){
   const r=data.resources;
   if(!r) return note('Resource use and remaining limits unavailable. Select a valid private controller root for daily accounting.');
-  return panel('Daily limits · '+r.day+' Pacific',table(['Resource','Used','Reserved','Remaining'],
+  const meter=data.operations.weekly_meter;
+  return panel('Weekly meter',note(title(meter.status))+(meter.observed_at?
+    table(['Used','Observed','Reset','Blocker'],[[meter.used,meter.observed_at,meter.reset_at,title(meter.blocker)]]):''))+
+    panel('Daily limits · '+r.day+' Pacific',table(['Resource','Used','Reserved','Remaining'],
     [['games','Games'],['seconds','Compute seconds'],['incremental_usd','Incremental USD']].map(([k,name])=>[name,r[k].used,r[k].reserved,r[k].remaining]))+
     note('The ledger includes outstanding reservations. Remaining capacity does not authorize dispatch.'))+
     panel('Controller',note(`Mode · ${title(data.mode)}　 SQLite index · ${title(data.index)}`));

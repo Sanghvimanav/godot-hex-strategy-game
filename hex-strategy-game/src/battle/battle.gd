@@ -54,6 +54,8 @@ func _ready() -> void:
 			add_child(offline)
 			units.offline_match = offline
 			var settings := preload("res://src/battle/ai/local_opponent.gd").settings(scenario.offline_preview)
+			if scenario.offline_sentinel:
+				settings = ArenaPlaytestScenario.search_settings(ArenaPlaytestScenario.SENTINEL, "handwritten")
 			offline.setup(units, settings, scenario.budget_ms)
 			var review := preload("res://src/battle/mistake_review.gd").new()
 			$turn_ui/turn_panel/vbox.add_child(review)

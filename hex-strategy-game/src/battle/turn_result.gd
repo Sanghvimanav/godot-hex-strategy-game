@@ -16,6 +16,16 @@ var capture: Dictionary
 var outcome: Dictionary
 
 
+## Derive committed losses from phase deltas. Seats still filter by observation.
+func eliminated_ids() -> Array[int]:
+	var ids: Array[int] = []
+	for phase in phases:
+		for uid in phase.unit_changes:
+			if phase.unit_changes[uid].removed:
+				ids.append(uid)
+	return ids
+
+
 func begin_phase(name: String) -> Dictionary:
 	var phase := {"name": name, "actions": [], "cancellations": [], "hits": [], "totals": {}, "unit_changes": {},
 		"group_changes": {}, "tile_changes": {}, "effects": []}

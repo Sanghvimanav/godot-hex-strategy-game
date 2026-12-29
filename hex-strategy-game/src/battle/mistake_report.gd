@@ -23,6 +23,8 @@ static func revision() -> String:
 		for name in DirAccess.get_files_at(folder):
 			if name.ends_with(".gd") or name.ends_with(".tres"):
 				sources.append(folder.path_join(name))
+	sources.append_array(["res://tools/vanguard_depth.gd", "res://tools/vanguard_strength.gd",
+			"res://src/battle/arena_playtest_scenario.gd"])
 	var hashes := ""
 	for path in sources:
 		hashes += FileAccess.get_sha256(path)
@@ -52,6 +54,9 @@ static func capture(turn: int, state: Dictionary, actions: Dictionary, decision:
 		"fallback": decision.get("fallback", ""), "outcome": outcome,
 		"after": GameplayAI._player_view(state, human), "note": "",
 	}
+	if settings.get("confirmed_losses", false):
+		report.policy_identity = ArenaPlaytestScenario.policy_identity(ArenaPlaytestScenario.SENTINEL)
+		report.delivery = "offline_expert"
 	for key in ["budget_ms", "elapsed_usec", "completed_usec", "early_submit"]:
 		if key in decision:
 			report[key] = decision[key]
@@ -64,7 +69,10 @@ static func save(report: Dictionary) -> String:
 	report.revision = revision()
 	var path := FOLDER.path_join("%s-%016d.json" % [Time.get_datetime_string_from_system().replace(":", "-"), Time.get_ticks_usec()])
 	var file := FileAccess.open(path, FileAccess.WRITE)
-	if not file or not file.store_string(JSON.stringify(report, "  ", false, true)):
+	var saved := report.duplicate(true)
+	for track in saved.observation.get("tracks", {}).values():
+		track.cells = Array(track.cells).map(func(cell): return [cell.x, cell.y])
+	if not file or not file.store_string(JSON.stringify(saved, "  ", false, true)):
 		return ""
 	file.close()
 	return path
@@ -83,6 +91,31 @@ static func _restore(value):
 			copy[key] = _restore(value[key])
 		return copy
 	return value
+
+
+static func _valid_expert(report: Dictionary) -> bool:
+	var profile := ArenaPlaytestScenario.SENTINEL
+	var pin := ArenaPlaytestScenario.policy_identity(profile)
+	var expected := ArenaPlaytestScenario.search_settings(profile, "handwritten")
+	expected.erase("fixed_other_group_actions")
+	if report.get("policy_identity") != pin or report.settings != expected \
+			or report.get("delivery") != "offline_expert" or report.get("scenario") != "default" \
+			or report.get("budget_ms") != pin.deadline_ms or report.get("seed") != expected.exploration_seed:
+		return false
+	if [report.human, report.opponent] not in [["terran", "zerg"], ["zerg", "terran"]] \
+			or report.observation.get("observer_group") != report.opponent:
+		return false
+	var limit: int = pin.deadline_ms * 1000
+	if not report.get("completed_usec") is int or not report.get("elapsed_usec") is int \
+			or report.completed_usec < 0 or report.completed_usec > limit or report.elapsed_usec < report.completed_usec \
+			or report.get("early_submit") != (report.elapsed_usec < limit):
+		return false
+	if report.completed_stage == 0:
+		return report.fallback in ["rest", "live_options"] and report.get("diagnostics") == {} and report.get("simulations") == 0
+	if report.completed_stage not in [1, 2] or report.fallback != "" or not report.get("diagnostics") is Dictionary:
+		return false
+	var diagnostics: Dictionary = report.diagnostics
+	return diagnostics.has("depth") == (report.completed_stage == 2) and diagnostics.get("simulations_run") == report.get("simulations")
 
 
 static func replay(path: String) -> String:
@@ -109,24 +142,68 @@ static func replay(path: String) -> String:
 			if not unit is Dictionary or unit.get("def_path") not in DEFAULT_UNITS:
 				return "Unsupported unit."
 	var report: Dictionary = _restore(record)
+	var expert: bool = report.has("policy_identity") or report.has("delivery") or report.settings.has("vanguard_depth")
+	if expert and not _valid_expert(report):
+		return "Invalid Expert identity or delivery."
 	var view: Dictionary = report.observation
 	var history := {}
 	for key in view.last_seen:
 		history[int(key)] = view.last_seen[key]
 	view.last_seen = history
+	if view.has("tracks"):
+		if not view.tracks is Dictionary:
+			return "Invalid tracks."
+		var tracks := {}
+		for id in view.tracks:
+			if not id.is_valid_int() or not view.tracks[id] is Dictionary:
+				return "Invalid track."
+			var track: Dictionary = view.tracks[id]
+			if not track.get("age") is int or track.age < 0 or not track.get("cells") is Array \
+					or not track.get("unit") is Dictionary or track.unit.get("def_path") not in DEFAULT_UNITS:
+				return "Invalid track."
+			var cells: Array[Vector2i] = []
+			for cell in track.cells:
+				if not cell is Array or cell.size() != 2 or not cell[0] is int or not cell[1] is int:
+					return "Invalid track cell."
+				cells.append(Vector2i(cell[0], cell[1]))
+			track.cells = cells
+			tracks[int(id)] = track
+		view.tracks = tracks
+	var stage := "Stage %d" % report.completed_stage
 	var reproduced := []
 	match report.fallback:
 		"rest", "live_options":
 			reproduced = preload("res://src/battle/ai/interruptible_planner.gd").rest_orders(view, report.opponent)
 		"":
+			var poll := -1
+			if report.settings.get("vanguard_depth", false) and report.completed_stage == 2:
+				if not report.get("diagnostics") is Dictionary or not report.diagnostics.get("depth") is Dictionary:
+					return "Invalid refinement diagnostics."
+				var depth: Dictionary = report.diagnostics.depth
+				if not depth.get("deadline_poll") is int or depth.deadline_poll < 0 \
+						or (depth.deadline_poll > 0) != (depth.get("stop") == "deadline"):
+					return "Invalid refinement deadline."
+				poll = depth.deadline_poll
 			var decision := GameplayAI.choose_actions(view, report.opponent, report.human, report.settings)
 			if not decision.valid:
 				return "The saved decision could not be reproduced."
+			if poll >= 0:
+				decision.observation = view
+				decision = GameplayAI.refine_vanguard(decision, report.opponent, report.human, Time.get_ticks_usec(), Callable(), poll)
+				if not decision.valid:
+					return "The saved refinement could not be reproduced."
+				stage = "Vanguard"
+			if expert:
+				var root: int = decision.diagnostics.get("base_simulations", decision.diagnostics.simulations_run)
+				if root > ArenaPlaytestScenario.ROOT_SIMULATIONS or decision.diagnostics.simulations_run != report.simulations \
+						or root != report.diagnostics.get("base_simulations", report.simulations) \
+						or decision.diagnostics.get("depth", {}).get("total_simulations", 0) != report.diagnostics.get("depth", {}).get("total_simulations", 0):
+					return "Invalid Expert work."
 			reproduced = decision.actions
 		_:
 			return "Unknown fallback."
 	var same: bool = reproduced == report.orders[report.opponent]
 	return "%s · Turn %d · %s · %s\nRecorded %s\nReplayed %s" % [
 		"Orders match" if same else "Orders differ", report.turn, report.opponent,
-		"Stage %d" % report.completed_stage if report.fallback == "" else report.fallback,
+		stage if report.fallback == "" else report.fallback,
 		JSON.stringify(report.orders[report.opponent]), JSON.stringify(reproduced)]

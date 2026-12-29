@@ -38,6 +38,10 @@ func _exit_tree() -> void:
 	_planner.cancel()
 
 
+func planning_finished() -> bool:
+	return _planner.is_finished()
+
+
 func commit() -> bool:
 	if not outcome.is_empty() or _committed_turn == _planned_turn or _planned_turn != _units.match_session.turn_number():
 		return false
@@ -107,6 +111,7 @@ func diagnostics() -> Dictionary:
 
 
 func present(result: TurnResult) -> void:
+	_planner.deliver_feedback(_decision, {"recording": {"died_ids": result.eliminated_ids()}})
 	if result.outcome.status != "playing":
 		outcome = result.outcome.duplicate(true)
 	turn_resolved.emit(result.resolved_turn, result.final_state, result.orders, _decision, outcome)

@@ -32,7 +32,7 @@ the altered record diverged and the unavailable build produced a warning.
 
 ## Inspect a resolved decision · #123
 
-Play Terran on Default against the ordinary Normal opponent. Rest all
+Play Terran on Default with Offline AI set to **Balanced → Normal**. Rest all
 three units, wait at least half a second for planning, then execute.
 Choose **Review AI** and scroll past the submitted orders and visible
 post-turn positions and health to see the predictions. Each plan lists

@@ -25,7 +25,8 @@ class AiCliTests(unittest.TestCase):
         from research_controller import Controller
         with tempfile.TemporaryDirectory() as tmp:
             queue = Path(tmp)
-            Controller(queue).status()
+            with Controller(queue).locked_status():
+                pass  # Publish an empty journal for the audit fixture.
             (queue / "queue.lock").unlink()
             before = (queue / "queue.json").read_bytes()
             result = self.invoke("experiment", "audit", tmp)

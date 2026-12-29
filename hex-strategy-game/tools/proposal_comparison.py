@@ -1,0 +1,214 @@
+"""Opt-in matched Sentinel proposal ablation. Dispatch and accounting belong to the operator."""
+import hashlib
+import json
+import math
+import tempfile
+import time
+from pathlib import Path
+
+from proposal_budget import Deadline
+from economy_transfer import _invoke
+from full_game_dev import digest
+from handwritten_arena import PROJECT
+from tactical_attempt import file_hash, read_attempt, run_attempt
+import tactical_calibration as calibration
+from sentinel_screen import roster
+from tactical_openings import TacticalPairs, reserve
+from tactical_reservations import reserve_openings
+
+
+class _Comparison(TacticalPairs):
+    profiles = ("vanguard_sentinel", "learned")
+    identity = dict(TacticalPairs.identity, map_profile="proposal_comparison_v1")
+    fixture_identity = dict(identity, map_profile="proposal_comparison_fixture")
+
+    def __init__(self, checkpoint):
+        self.checkpoint = checkpoint
+
+    def _case(self, seed):
+        return reserve([], [seed])[0]
+
+    def _request(self, seed):
+        self._case(seed)
+        return dict(super()._request(seed), checkpoint=self.checkpoint)
+
+    def _roster(self):
+        control = roster()["terran"]["vanguard_sentinel"]
+        learned = dict(control, settings=dict(control["settings"], proposal_checkpoint=self.checkpoint))
+        return dict(vanguard_sentinel=control, learned=learned)
+
+
+def _allocation(seeds, pool, pools, history):
+    if pool not in ("development", "diagnostic", "selection"):
+        raise ValueError("expected a V2.2A comparison pool")
+    reservation = reserve_openings(pools, history)
+    for case in reserve([], seeds):
+        reservation.require(pool, case["initial"])
+    return dict(pool=pool, reservation_sha256=digest([pools, history]))
+
+
+def preflight(godot, seeds, seconds_cap, checkpoint, *, pool=None, pools=None, history=None):
+    seeds = list(seeds)
+    allocation = _allocation(seeds, pool, pools, history)
+    return dict(_conditions(godot, seeds, seconds_cap, checkpoint), **allocation)
+
+
+def _conditions(godot, seeds, seconds_cap, checkpoint):
+    checkpoint = _resolve_checkpoint(godot, checkpoint)
+    suite = _Comparison(checkpoint)
+    plan = calibration.preflight(godot, seeds, seconds_cap)
+    return dict(plan, purpose="proposal_comparison", checkpoint=checkpoint, roster=suite._roster(),
+                suite=suite.identity, timing="wall seconds including matched control searches and replay")
+
+
+def _resolve_checkpoint(godot, checkpoint, *, budget=None):
+    if not isinstance(checkpoint, dict) or not isinstance(checkpoint.get("path"), str):
+        raise ValueError("missing retained checkpoint")
+    path = Path(checkpoint["path"])
+    if (not path.is_absolute() or not path.is_file() or path.stat().st_size > 1048576
+            or path.resolve().is_relative_to(PROJECT.parent) or file_hash(path) != checkpoint.get("sha256")):
+        raise ValueError("expected retained checkpoint and matching digest")
+    # Validate with the same CPU loader as the picker before admitting any game.
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp)
+        with (folder / "identity.log.txt").open("x") as log:
+            try:
+                deadline = min(time.monotonic() + 10, budget.end) if budget else time.monotonic() + 10
+                return _invoke(folder, godot, deadline, log, "identity",
+                               map_profile=_Comparison.identity["map_profile"], checkpoint=checkpoint)
+            except ValueError as error:
+                raise ValueError("incompatible proposal checkpoint") from error
+
+
+def _check(plan, godot):
+    # Historical evidence predates allocation binding. Recheck the original
+    # runtime conditions for replay without admitting a new dispatch.
+    conditions = _conditions(godot, plan["seeds"], plan["seconds_cap"], plan["checkpoint"])
+    if "reservation_sha256" in plan:
+        conditions.update(pool=plan["pool"], reservation_sha256=plan["reservation_sha256"])
+    if digest(conditions) != digest(plan):
+        raise ValueError("comparison conditions changed")
+
+
+def run_pair(plan, seed, folder, godot, remaining_seconds, *, authorized=False,
+             pool=None, pools=None, history=None):
+    if authorized is not True:
+        raise PermissionError("separate activation and operator admission required")
+    allocation = _allocation(plan["seeds"], pool, pools, history)
+    if any(plan.get(k) != v for k, v in allocation.items()):
+        raise ValueError("comparison reservation changed")
+    return _run(plan, seed, folder, godot, remaining_seconds, fixture=False)
+
+
+def rehearse(folder, godot, checkpoint, *, budget=None):
+    budget = budget or Deadline(45)
+    budget.remaining()
+    checkpoint = _resolve_checkpoint(godot, checkpoint, budget=budget)
+    suite = _Comparison(checkpoint)
+    plan = dict(purpose="fixture", checkpoint=checkpoint, code_revision="fixture", seeds=[20001],
+                suite=suite.fixture_identity, roster=suite._roster(), max_turns=1, seconds_cap=45)
+    return plan, _run(plan, 20001, folder, godot, min(45, budget.remaining()), fixture=True)
+
+
+def _run(plan, seed, folder, godot, seconds, *, fixture):
+    return run_attempt(plan, seed, folder, godot, seconds, fixture=fixture,
+                       suite=_Comparison(plan.get("checkpoint")), check=_check)
+
+
+def _read(plan, folder):
+    attempt = read_attempt(plan, folder)
+    if attempt["failure"]:
+        return attempt, None
+    raw = (folder / ("rehearse.json" if plan["purpose"] == "fixture" else "play.json")).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != attempt["source_sha256"]:
+        raise ValueError("saved comparison changed")
+    pair = json.loads(raw)
+    expected = dict(suite=plan["suite"], roster=plan["roster"], cap=plan["max_turns"],
+                    **reserve([], [attempt["seed"]])[0])
+    if digest({k: v for k, v in pair.items() if k != "games"}) != digest(expected):
+        raise ValueError("comparison differs from plan")
+    return attempt, pair
+
+
+def verify_pair(plan, folder, godot, remaining_seconds):
+    deadline = time.monotonic() + remaining_seconds
+    attempt, pair = _read(plan, folder)
+    if pair is None:
+        raise ValueError("failed comparison")
+    fixture = plan["purpose"] == "fixture"
+    if not fixture:
+        _check(plan, godot)
+    with (folder / "audit.log").open("a") as log:
+        _Comparison(plan["checkpoint"]).replay_saved(folder, godot, plan["code_revision"],
+                                                      deadline-time.monotonic(), log, fixture=fixture)
+    return attempt
+
+
+def team_digest(actions):
+    # Array order is incidental to a simultaneous submission.
+    return digest(sorted(actions, key=lambda a: a["unit_id"]))
+
+
+def _game(seed, game, side, timings):
+    if game["challenger_group"] != side:
+        raise ValueError("incorrect faction swap")
+    other = game["champion_group"]
+    row = dict(seed=seed, sentinel=side, winner=game["winner_group"], reason=game["termination_reason"],
+               paired_decisions=len(game["history"]), replacements=0, candidate_changes=0,
+               order_changes=0, learned_selected=0, first_change=None)
+    for turn in game["history"]:
+        timings["learned"].append(turn["decision_times_ms"][side])
+        timings["control"].append(turn["decision_times_ms"][other])
+        timings["matched_control"].append(turn["control"]["elapsed_ms"])
+        live = {team_digest(p["actions"]) for p in turn["proposals"][side]["plans"]}
+        baseline = {team_digest(actions) for actions in turn["control"]["candidates"]}
+        submitted = team_digest(turn[side + "_actions"])
+        row["candidate_changes"] += live != baseline
+        row["replacements"] += turn["learned"]["replaced"]
+        row["learned_selected"] += submitted == team_digest(turn["learned"]["actions"])
+        if submitted != team_digest(turn["control"]["actions"]):
+            row["order_changes"] += 1
+            if row["first_change"] is None:
+                row["first_change"] = turn["turn"]
+    return row
+
+
+def _timing(samples):
+    return dict(decisions=len(samples), total_ms=sum(samples), maximum_ms=max(samples, default=None),
+                p95_ms=sorted(samples)[math.ceil(.95 * len(samples))-1] if samples else None)
+
+
+def report(plan, folders):
+    pending = set(plan["seeds"])
+    failures, games = {}, []
+    timings = dict(control=[], learned=[], matched_control=[])
+    elapsed = 0
+    for folder in folders:
+        attempt, pair = _read(plan, folder)
+        seed = attempt["seed"]
+        seconds = attempt["elapsed_seconds"]
+        if seed not in pending or not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError("duplicate pair or missing worker time")
+        pending.remove(seed)
+        elapsed += seconds
+        if pair is None:
+            failures[seed] = attempt["failure"]
+        else:
+            for game, side in zip(pair["games"], calibration.SIDES, strict=True):
+                games.append(_game(seed, game, side, timings))
+    counts = {key: sum(g[key] for g in games)
+              for key in ("paired_decisions", "replacements", "candidate_changes", "order_changes", "learned_selected")}
+    if plan["purpose"] == "fixture" or failures or pending or elapsed > plan["seconds_cap"]:
+        verdict, why = "inconclusive", "Fixture, incomplete sample or exceeded allocation."
+    elif counts["order_changes"]:
+        verdict, why = "observed", "At least one matched search changed orders. Strength remains untested statistically."
+    elif counts["candidate_changes"]:
+        verdict, why = "negative", "Candidate sets changed but search selected the same orders throughout."
+    else:
+        verdict, why = "negative", "No distinct candidate set or selected orders on these observations."
+    return dict(plan_sha256=digest(plan), checkpoint_sha256=plan["checkpoint"]["sha256"],
+                game_charges=len(games)+2*len(failures), games=len(games), failures=failures,
+                elapsed_seconds=elapsed, pending=sorted(pending), training_rows=0, incremental_usd=0,
+                learned=calibration._scores(games, True), control=calibration._scores(games, False),
+                timing={k: _timing(v) for k, v in timings.items()}, by_game=games,
+                verdict=verdict, explanation=why, **counts)

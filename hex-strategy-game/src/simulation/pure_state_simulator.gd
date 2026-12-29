@@ -10,6 +10,22 @@ const PureStateCommandHexRules = preload("res://src/simulation/pure_state_comman
 const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 
+## Arena replay summaries use visibility before execution. A spotter can
+## die in the same turn. Previously seen but now hidden units stay private.
+static func visible_eliminations(view: Dictionary, recording: Dictionary) -> Array[int]:
+	var confirmed: Array[int] = []
+	var side: String = view.get("observer_group", "")
+	var died: Array = recording.get("died_ids", [])
+	if side.is_empty() or died.is_empty():
+		return confirmed
+	for group in view.groups:
+		if group.name != side:
+			for unit in group.units:
+				if unit.unit_id in died:
+					confirmed.append(unit.unit_id)
+	return confirmed
+
+
 ## Resolves one simultaneous turn without mutating either input.
 ## Capture progress and outcome are derived only for two-sided command maps.
 static func simulate_turn(game_state: Dictionary, player_actions: Dictionary, legacy_replay_ids := false) -> Dictionary:

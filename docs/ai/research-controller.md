@@ -48,7 +48,7 @@ Valid commands return JSON. Rejected transitions and invalid plans exit nonzero.
 
 ## Persistence and extensions
 
-`queue.json` contains the versioned checksummed event history. Each command
+`queue.json` contains the versioned checksummed event history. Each write
 holds an exclusive advisory lock on `queue.lock`, then publishes changes via a
 synced temporary file and atomic replacement. Keep the lock file, which marks
 initialization. On corruption or a missing journal restore a known good backup
@@ -66,6 +66,38 @@ reason, **details)` or `state.record_recovery(...)`. Avoid nested controller
 calls and direct edits. Changes commit only on normal exit. Recovery must
 reconcile outstanding games before requesting a retry. The controller checks
 mode, plan permission and attempt identity before advancing the attempt.
+
+## Optional weekly usage readings
+
+Only use this on a queue subject to weekly metering. The first reading enables
+the check for that queue. Record a nonnegative integer cumulative usage in
+consistent units and the next reset instant with an explicit UTC offset. Use
+the same trusted private root for every worker. No provider is contacted.
+
+```sh
+python3 "$tool" --root "$root" meter 80 --reset-at "$reset" --reason "Checked provider"
+python3 "$tool" --root "$root" meter 81 --reset-at "$reset" --reconcile --reason "Verified correction"
+```
+
+The first reset must fall within seven days. Later resets follow fixed
+seven-day UTC windows from that instant. At a boundary, a fresh reading is
+required and usage may decrease. A changed reset within a window, an
+unexpected next reset or a decrease within the same window blocks checks,
+reservations and worker polls. Inspect the returned JSON blocker even after
+a successful write. All readings remain in the journal. A consistent reading
+alone leaves a discrepancy open. Use `--reconcile` only after verification
+and provide a reading consistent with the last accepted readings. Weekly
+resets never clear resource charges or reservations.
+
+Only with an explicit owner decision, record one exception using
+`approve-meter ATTEMPT_ID --expires-at TIMESTAMP --reason REFERENCE`.
+The private operator records that decision locally. The controller does
+not authenticate the owner. The exception covers only the named queued,
+unreserved attempt and the current discrepancy. It ends at the specified
+instant (at latest the trusted reset), on settlement, on a new reading or
+when replaced. Admission records observed expiry so rolling the clock back
+after that check cannot revive it. Read-only views never write expiry.
+Power, controller mode, spending and all other limits still apply.
 
 ## Supervised local Arena (#133)
 
@@ -140,3 +172,140 @@ GODOT=/Applications/Godot.app/Contents/MacOS/Godot python3 -m unittest discover 
 ```
 
 See [research schedule simulation](research-schedule.md) for the disabled local checks and report demo.
+
+## V2 bounded local work
+
+The Python 3.11 adapter `research_learning.Training` reserves and accounts for
+a single worker. It never launches a process or enables a schedule. The V1
+queue and a running controller grant no V2 permission. Use only after explicit
+owner approval. Keep the same trusted private root outside Git across workers
+and restarts. The operator records the decision locally. The adapter does not
+authenticate the owner.
+
+For a bounded one-off, use one fresh planned Experiment record per phase. Begin
+with the record shape in [the example](research-plan.json). Pin actual code,
+rules, Challenger, control, sources and execution limits. Set local worker count
+to one. Add these fields to `frozen_conditions` before freezing.
+
+- `generation` is a positive integer.
+- `phase` is `calibration`, `training` or `comparison`.
+- `budget` contains positive integer `games` and `compute_seconds` for the
+  entire record including interrupted attempts. For example the calibration
+  allowance of four games and ten minutes uses
+  `{"games":4,"compute_seconds":600}`. Never enlarge a cap on resume.
+- Include one evaluation fixture. Training also requires separate training
+  sources in both `data_sources` and `pipeline.training_source_ids`. Other
+  phases use an empty training source list. Use `familiar_evaluation` for
+  development or `unfamiliar_evaluation` for validation.
+
+The private root's `v2-approval.json` must contain `scope` equal to
+`v2-training`, an offset-aware ISO `expires_at`, `records` holding exactly the
+approved planned records and a `registry` accepted by
+`experiment_records.check_pools`. Its `datasets` array lists additional
+`source_id`, `pool`, `seeds` entries. Use `pool` of `development` and
+`training: true` for training only. Remove the approval to revoke. Stop or
+pause the controller to block all work. Settlement remains available.
+
+With the controller explicitly started, import from `hex-strategy-game/tools`.
+The local probe requires AC power and conservatively admits one worker.
+Reserve **before** launching work. Supply remaining caps for a resume.
+
+```python
+from research_execution import local_conditions
+from research_learning import Training
+from research_resources import Request
+
+worker = Training(root, probe=lambda: local_conditions(root))
+request = Request(record["experiment_id"], unique_attempt_id, seconds_cap, games_cap, 0)
+worker.dispatch(record, request, resume_from=None)
+```
+
+Use the existing supervisor and a monotonic deadline with termination margin.
+Call `worker.poll(unique_attempt_id, games=launched)` before work, during
+execution and at game launch. Stop on any reason. At the final launch
+`attempt_games` means no further launches. Always account for that last game
+and preserve its deadline. Count interrupted launches. In a finally block,
+call `worker.settle(unique_attempt_id, seconds=rounded_up_worker_seconds,
+games=launched, checkpoint=digest, interrupted=failed)`. Charge at least one
+second. Keep the checkpoint bytes at `checkpoints/<lowercase SHA-256>` under
+the private root. Training requires a checkpoint. Calibration can use
+`checkpoint=None`. For comparison freeze the lowercase SHA-256 in the challenger's
+`model_or_checkpoint` and settle with the digest actually played. Missing
+or mismatched weights count as interrupted work.
+
+After a crash, reconcile outstanding usage and settle the interrupted attempt
+before another dispatch. Unsettled reservations remain charged against capacity.
+Resume only the identical plan using a new attempt ID and `resume_from=digest`
+for the last interrupted checkpoint. Training can request zero games on
+resume to finish computation only. Poll and settle with zero launches.
+Verify model compatibility and restore the
+saved worker state before continuing. The adapter checks file integrity only.
+Rebuilding SQLite does not change reservations, cumulative usage or identity.
+
+### Learning dashboard
+
+In Experiments, one row per record combines all attempts. Settled charges are
+separate from the open reservations in Resources. For measured results place
+the corresponding in-progress or completed Experiment record in
+`records/<experiment_id>.json` in the private root. Keep its frozen conditions
+and sources unchanged. Include `raw_metrics.learning` in a measurement with
+`checkpoint` equal to the settled digest. Optional fields are `rows`,
+`sentinel_score`, `matched_control_score` (both fractions), `retention`
+(`active` or `archived`), `validated` (boolean) and `replay_sha256` for a local
+example. The digest identifies the private replay. The viewer does not serve
+raw checkpoint or replay files. Only completed, active, verified validation
+versions marked validated are ranked. This conveys no promotion decision.
+
+Put independent creator results in `raw_metrics.creator` with `checkpoint`,
+`ai_wins` and `total_games`. Include draws and unresolved games in that total.
+Use the latest matching aggregate for each series. Missing or unverifiable
+measurements remain unknown. Never include private orders or identifying data.
+
+Exercise this workflow without live work with
+`python3.11 -m unittest ml.tests.test_research_learning`.
+
+#### Compare two versions
+
+Open **Experiments → Compare versions** on the local viewer. Pick a reference
+and a comparison. The fragment `#experiments/exp-a/exp-b` restores the pair.
+Each question link selects its record as the reference. The report is rebuilt
+on refresh from the same private journal, verified checkpoint and versioned
+record as the training table. Keep summaries local. A replay SHA-256 identifies
+a private example without serving its contents.
+
+Before measurement include this optional object under
+`frozen_conditions.representation`. The following values are synthetic.
+
+```json
+{
+  "question_id": "R04", "family": "C1", "design_parent": "C0",
+  "weight_parent": null, "parameters": 32000, "features": ["hex", "coverage"],
+  "history": 0, "objective": "imitation", "dataset": "fixture-v1", "split": "dev-v1",
+  "optimizer": "adam", "schedule": "3 epochs", "runtime": "cpu", "search": "two-pass"
+}
+```
+
+Use an explicit null for fresh weights or the exact parent SHA-256 for inherited
+weights. Omission leaves ancestry unknown. A recovery checkpoint belongs to the
+same run. It never changes design or weight ancestry. Use stable identifiers
+for the ordered dataset, split and search settings. Save the full effective
+settings and seeds in frozen conditions. The dashboard compares fingerprints
+of the seed list and evaluator. Review the frozen records for additional
+controls before drawing conclusions.
+
+Extend the latest matching `raw_metrics.learning` aggregate as needed. Use
+`distinct_rows`, `curve` (an array of epoch and loss objects), `interval`
+(lower and upper Sentinel score fractions), and numeric maps `tactics` and
+`latency_ms` keyed by lowercase metric names. Include units in metric names
+where needed. Record the uncertainty method in the Experiment. The viewer
+does not infer estimates from game counts.
+
+Append dated entries to the record's optional `question_history` array, e.g.
+`{"date":"2026-12-25","status":"Inconclusive","reason":"Wide interval","next_action":"Review paired openings"}`.
+Use the [tracker](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/225)
+statuses. Name a replacement ID in the next action when superseding a question.
+Question decisions are independent of record lifecycle and promotion.
+Keep only shareable descriptions in these fields and in the hypothesis,
+controlled change, interpretation and next decision. The summary exports
+these fields for comparison records. Missing, stale or unverifiable reports
+do not erase settled usage.
