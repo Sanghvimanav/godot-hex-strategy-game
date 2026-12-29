@@ -45,7 +45,7 @@ func _main() -> int:
 				return 1
 			results[side].private_proposal = private_choice.diagnostics.learned_proposal
 			results[side].private_orders = private_choice.actions
-			if model.format == Arena.Proposal.Tactical.FORMAT:
+		if model.format == Arena.Proposal.Tactical.FORMAT:
 			# Hold the legal set fixed to isolate sensitivity to future movement speed.
 			var faster: Dictionary = row.inputs[side].duplicate(true)
 			for capability in faster.capabilities.values():
