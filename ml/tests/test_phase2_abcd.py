@@ -1,5 +1,6 @@
 """Synthetic saved reports only. These tests never launch an Arena worker."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -22,6 +23,7 @@ def save(path, data):
 class MatchedComparison(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         self.arms = [self.root / arm for arm in "ABCD"]
         seeds = [20002, 20003, 20004, 20014, 20005, 20015]
 
@@ -86,8 +88,9 @@ class MatchedComparison(unittest.TestCase):
             save(folder / "test-receipt.json", dict(games=24, seconds=300, failed=False,
                                                    checkpoint=suite["policy"]["sha256"]))
 
-    def analyze(self):
-        return subprocess.run([sys.executable, TOOLS / "phase2_abcd.py", *self.arms], capture_output=True, text=True)
+    def analyze(self, *options):
+        return subprocess.run([sys.executable, TOOLS / "phase2_abcd.py", *options, *self.arms],
+                              cwd=self.root, env=self.env, capture_output=True, text=True)
 
     def test_openings_are_matched_before_resampling(self):
         process = self.analyze()
@@ -149,3 +152,45 @@ class MatchedComparison(unittest.TestCase):
         self.reject_change("games", lambda x: x["games"][0].update(family="midfield"))
         self.reject_change("games", lambda x: x["games"][0]["events"].clear())
         self.reject_change("games", lambda x: x["primary"].update(mean=0))
+
+    def test_only_the_declared_replay_change_can_separate_ab_from_cd(self):
+        # Temporary tree objects reference public blob IDs. No history or measured data needed.
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                                            *args], cwd=self.root, env=self.env, text=True).strip()
+
+        git("init", "--quiet")
+        files = ("hex-strategy-game/tools/economy_transfer.py", "hex-strategy-game/tools/tactical_six.py",
+                 "ml/tests/test_tactical_six.py")
+
+        def commit(*blobs):
+            for path, blob in zip(files, blobs):
+                git("update-index", "--add", "--cacheinfo", "100644", blob, path)
+            return git("commit-tree", git("write-tree", "--missing-ok"), "-m", "fixture")
+
+        original = commit("b47792311c299b358377f73364a338162290567f", "d01d0d43c4936ec9551d588dbb8379e11960549b",
+                          "adac666ada1eb4dff76194b91df790af34619b34")
+        revised = commit("fa3f7ae0800f2a2d2d88ca344e17a0e28fd47394", "83a736f141295becddce28f955324454edd3b835",
+                         "0eea2968c86db6c02934516b4f76862ef6a5a949")
+
+        def bind(folder, revision):
+            plan = json.loads((folder / "frozen.json").read_bytes())
+            plan.update(code_revision=revision, rules_version=revision)
+            save(folder / "frozen.json", plan)
+            report = json.loads((folder / "reports.json").read_bytes())
+            save(folder / "reports.json", dict(report, plan_sha256=digest(plan)))
+
+        for folder in self.arms:
+            bind(folder, original if folder.name in "AB" else revised)
+        self.assertNotEqual(self.analyze().returncode, 0)
+        reviewed = self.analyze("--replay-revisions", original, revised)
+        self.assertEqual(reviewed.returncode, 0, reviewed.stderr)
+        self.assertTrue(json.loads(reviewed.stdout)["replay_transport_changed"])
+        self.assertNotIn(revised, reviewed.stdout)
+        bind(self.arms[1], revised)
+        self.assertNotEqual(self.analyze("--replay-revisions", original, revised).returncode, 0)
+        bind(self.arms[1], original)
+        unrelated = commit("d"*40)
+        for folder in self.arms[2:]:
+            bind(folder, unrelated)
+        self.assertNotEqual(self.analyze("--replay-revisions", original, unrelated).returncode, 0)

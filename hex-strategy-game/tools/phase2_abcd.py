@@ -4,6 +4,8 @@ from collections import Counter
 import json
 from pathlib import Path
 from random import Random
+import re
+import subprocess
 from statistics import fmean
 
 from economy_transfer import SIDES
@@ -39,7 +41,26 @@ def checkpoint(descriptor, **expected):
     return model
 
 
-def conditions(folders):
+def verify_transport(original, revised):
+    # Pin both contents and modes of the complete 2bc8bd3 → 9f7ba5b delta.
+    # An allowlist of filenames alone would permit gameplay changes.
+    require(all(re.fullmatch("[0-9a-f]{40}", rev) for rev in (original, revised)))
+    diff = subprocess.check_output(
+        ["git", "--no-replace-objects", "diff-tree", "--raw", "-r", "--no-renames", "--no-abbrev",
+         original + "^{commit}", revised + "^{commit}", "--"], stderr=subprocess.DEVNULL, text=True)
+    require(diff.splitlines() == [
+        ":100644 100644 b47792311c299b358377f73364a338162290567f fa3f7ae0800f2a2d2d88ca344e17a0e28fd47394 "
+        "M\thex-strategy-game/tools/economy_transfer.py",
+        ":100644 100644 d01d0d43c4936ec9551d588dbb8379e11960549b 83a736f141295becddce28f955324454edd3b835 "
+        "M\thex-strategy-game/tools/tactical_six.py",
+        ":100644 100644 adac666ada1eb4dff76194b91df790af34619b34 0eea2968c86db6c02934516b4f76862ef6a5a949 "
+        "M\tml/tests/test_tactical_six.py",
+    ])
+
+
+def conditions(folders, revisions=None):
+    if revisions:
+        verify_transport(*revisions)
     suite = read(folders[0] / "suite.json")
     require(suite["arms"] == ["A-policy", "B-logistic", "C-neural", "D-neural-reply"]
             and suite["budget_per_arm"] == [875, 24])
@@ -72,6 +93,9 @@ def conditions(folders):
         require(plan["roster"] == dict(learned=learned, vanguard_sentinel=teacher))
         require({k: plan[k] for k in selection} == selection)
         fixed = {k: v for k, v in plan.items() if k not in (*selection, "roster")}
+        if revisions:
+            expected = revisions[0] if arm in "AB" else revisions[1]
+            require(fixed.pop("code_revision") == fixed.pop("rules_version") == expected)
         if common is None:
             common = fixed
             require(plan["seeds"] == suite["seeds"] and plan["openings_sha256"] == digest(cases)
@@ -145,9 +169,9 @@ def diagnostics(rows, report, receipt):
                 critical_reviews=len(report["paired"]["critical_reviews"]))
 
 
-def compare(folders):
+def compare(folders, revisions=None):
     arms, contrasts = {}, {}
-    for arm, folder, plan, receipt in conditions(folders):
+    for arm, folder, plan, receipt in conditions(folders, revisions):
         rows, report = checked_games(folder, plan)
         arms[arm] = diagnostics(rows, report, receipt)
         for name, cap in (("primary", .5), ("caps_as_losses", 0)):
@@ -159,13 +183,16 @@ def compare(folders):
         for name in ("primary", "caps_as_losses"):
             diff = [a-b for a, b in zip(arms[left][name]["openings"], arms[right][name]["openings"])]
             delta[name] = estimate(diff)
-    return dict(arms=arms, contrasts=contrasts)
+    return dict(arms=arms, contrasts=contrasts, replay_transport_changed=bool(revisions))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folders", type=Path, nargs=4)
+    parser.add_argument("--replay-revisions", nargs=2, metavar=("AB_SHA", "CD_SHA"),
+                        help="verify the reviewed replay transport change between two full Git commit IDs")
+    args = parser.parse_args()
     try:
-        print(json.dumps(compare(parser.parse_args().folders), allow_nan=False, indent=2))
-    except (KeyError, ValueError, OSError, TypeError, IndexError):
+        print(json.dumps(compare(args.folders, args.replay_revisions), allow_nan=False, indent=2))
+    except (KeyError, ValueError, OSError, TypeError, IndexError, subprocess.CalledProcessError):
         parser.error("incomplete or incompatible comparison evidence")
