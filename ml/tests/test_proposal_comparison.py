@@ -223,3 +223,25 @@ class ComparisonTest(unittest.TestCase):
         orders = seat["proposal"]["actions"]
         self.assertIn(list(reversed(orders)), seat["candidates"])
         self.assertFalse(seat["proposal"]["replaced"])
+
+    def test_two_models_swap_factions_under_identical_search_limits(self):
+        import proposal_comparison as comparison
+        path = self.root / "control.json"
+        path.write_bytes(Path(self.checkpoint["path"]).read_bytes())
+        control = dict(self.checkpoint, path=str(path))
+        candidate = self._move_model()
+        plan, attempt = comparison.rehearse(self.folder, self.godot, candidate, control=control)
+        self.assertFalse(attempt["failure"])
+        pair = json.loads((self.folder / "rehearse.json").read_bytes())
+        for game, side in zip(pair["games"], ["terran", "zerg"], strict=True):
+            turn, = game["history"]
+            limits = []
+            for actor in ("terran", "zerg"):
+                settings = turn["work"][actor]["effective_settings"].copy()
+                expected = (candidate if actor == side else control)["sha256"]
+                self.assertEqual(settings.pop("proposal_checkpoint")["sha256"], expected)
+                self.assertEqual(turn["models"][actor]["sha256"], expected)
+                limits.append(settings)
+            self.assertEqual(*limits)
+        self.assertEqual(comparison.verify_pair(plan, self.folder, self.godot, 30), attempt)
+        self.assertEqual(comparison.report(plan, [self.folder])["games"], 2)

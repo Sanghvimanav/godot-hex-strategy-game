@@ -22,7 +22,8 @@ class _Comparison(TacticalPairs):
     identity = dict(TacticalPairs.identity, map_profile="proposal_comparison_v1")
     fixture_identity = dict(identity, map_profile="proposal_comparison_fixture")
 
-    def __init__(self, checkpoint):
+    def __init__(self, checkpoint, control=None):
+        self.extra = {} if control is None else dict(control=control)
         self.checkpoint = checkpoint
 
     def _case(self, seed):
@@ -30,11 +31,13 @@ class _Comparison(TacticalPairs):
 
     def _request(self, seed):
         self._case(seed)
-        return dict(super()._request(seed), checkpoint=self.checkpoint)
+        return dict(super()._request(seed), checkpoint=self.checkpoint, **self.extra)
 
     def _roster(self):
         control = roster()["terran"]["vanguard_sentinel"]
         learned = dict(control, settings=dict(control["settings"], proposal_checkpoint=self.checkpoint))
+        if self.extra:
+            control = dict(control, settings=dict(control["settings"], proposal_checkpoint=self.extra["control"]))
         return dict(vanguard_sentinel=control, learned=learned)
 
 
@@ -49,18 +52,19 @@ def _allocation(seeds, pool, pools, history):
     return dict(pool=pool, reservation_sha256=digest([pools, history]))
 
 
-def preflight(godot, seeds, seconds_cap, checkpoint, *, pool=None, pools=None, history=None):
+def preflight(godot, seeds, seconds_cap, checkpoint, *, control=None, pool=None, pools=None, history=None):
     seeds = list(seeds)
     allocation = _allocation(seeds, pool, pools, history)
-    return dict(_conditions(godot, seeds, seconds_cap, checkpoint), **allocation)
+    return dict(_conditions(godot, seeds, seconds_cap, checkpoint, control), **allocation)
 
 
-def _conditions(godot, seeds, seconds_cap, checkpoint):
+def _conditions(godot, seeds, seconds_cap, checkpoint, control):
     checkpoint = _resolve_checkpoint(godot, checkpoint)
-    suite = _Comparison(checkpoint)
+    suite = _Comparison(checkpoint, _resolve_checkpoint(godot, control) if control is not None else None)
     plan = calibration.preflight(godot, seeds, seconds_cap)
     return dict(plan, purpose="proposal_comparison", checkpoint=checkpoint, roster=suite._roster(),
-                suite=suite.identity, timing="wall seconds including matched control searches and replay")
+                suite=suite.identity, timing="wall seconds including matched control searches and replay",
+                **suite.extra)
 
 
 def _resolve_checkpoint(godot, checkpoint, *, budget=None):
@@ -85,7 +89,7 @@ def _resolve_checkpoint(godot, checkpoint, *, budget=None):
 def _check(plan, godot):
     # Historical evidence predates allocation binding. Recheck the original
     # runtime conditions for replay without admitting a new dispatch.
-    conditions = _conditions(godot, plan["seeds"], plan["seconds_cap"], plan["checkpoint"])
+    conditions = _conditions(godot, plan["seeds"], plan["seconds_cap"], plan["checkpoint"], plan.get("control"))
     if "reservation_sha256" in plan:
         conditions.update(pool=plan["pool"], reservation_sha256=plan["reservation_sha256"])
     if digest(conditions) != digest(plan):
@@ -102,19 +106,21 @@ def run_pair(plan, seed, folder, godot, remaining_seconds, *, authorized=False,
     return _run(plan, seed, folder, godot, remaining_seconds, fixture=False)
 
 
-def rehearse(folder, godot, checkpoint, *, budget=None):
+def rehearse(folder, godot, checkpoint, *, budget=None, control=None):
     budget = budget or Deadline(45)
     budget.remaining()
     checkpoint = _resolve_checkpoint(godot, checkpoint, budget=budget)
-    suite = _Comparison(checkpoint)
+    if control is not None:
+        control = _resolve_checkpoint(godot, control, budget=budget)
+    suite = _Comparison(checkpoint, control)
     plan = dict(purpose="fixture", checkpoint=checkpoint, code_revision="fixture", seeds=[20001],
-                suite=suite.fixture_identity, roster=suite._roster(), max_turns=1, seconds_cap=45)
+                suite=suite.fixture_identity, roster=suite._roster(), max_turns=1, seconds_cap=45, **suite.extra)
     return plan, _run(plan, 20001, folder, godot, min(45, budget.remaining()), fixture=True)
 
 
 def _run(plan, seed, folder, godot, seconds, *, fixture):
     return run_attempt(plan, seed, folder, godot, seconds, fixture=fixture,
-                       suite=_Comparison(plan.get("checkpoint")), check=_check)
+                       suite=_Comparison(plan.get("checkpoint"), plan.get("control")), check=_check)
 
 
 def _read(plan, folder):
@@ -141,7 +147,7 @@ def verify_pair(plan, folder, godot, remaining_seconds):
     if not fixture:
         _check(plan, godot)
     with (folder / "audit.log").open("a") as log:
-        _Comparison(plan["checkpoint"]).replay_saved(folder, godot, plan["code_revision"],
+        _Comparison(plan["checkpoint"], plan.get("control")).replay_saved(folder, godot, plan["code_revision"],
                                                       deadline-time.monotonic(), log, fixture=fixture)
     return attempt
 
@@ -161,6 +167,11 @@ def _game(seed, game, side, timings):
     for turn in game["history"]:
         timings["learned"].append(turn["decision_times_ms"][side])
         timings["control"].append(turn["decision_times_ms"][other])
+        if "models" in turn:
+            model = turn["models"][side]
+            row["replacements"] += model["replaced"]
+            row["learned_selected"] += team_digest(turn[side + "_actions"]) == team_digest(model["actions"])
+            continue
         timings["matched_control"].append(turn["control"]["elapsed_ms"])
         live = {team_digest(p["actions"]) for p in turn["proposals"][side]["plans"]}
         baseline = {team_digest(actions) for actions in turn["control"]["candidates"]}
@@ -202,6 +213,8 @@ def report(plan, folders):
               for key in ("paired_decisions", "replacements", "candidate_changes", "order_changes", "learned_selected")}
     if plan["purpose"] == "fixture" or failures or pending or elapsed > plan["seconds_cap"]:
         verdict, why = "inconclusive", "Fixture, incomplete sample or exceeded allocation."
+    elif "control" in plan:
+        verdict, why = "observed", "Head-to-head games recorded. Assess paired scores across initializations."
     elif counts["order_changes"]:
         verdict, why = "observed", "At least one matched search changed orders. Strength remains untested statistically."
     elif counts["candidate_changes"]:
