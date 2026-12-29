@@ -41,6 +41,8 @@ class _Comparison(TacticalPairs):
 def _allocation(seeds, pool, pools, history):
     if pool not in ("development", "diagnostic", "selection"):
         raise ValueError("expected a V2.2A comparison pool")
+    if not isinstance(history, dict) or "practice" not in history:
+        raise ValueError("declare all practice ancestry before comparison")
     reservation = reserve_openings(pools, history)
     for case in reserve([], seeds):
         reservation.require(pool, case["initial"])

@@ -6,6 +6,7 @@ import time
 import torch
 
 import spatial_policy as sp
+from phase1_demos import family_index
 
 
 def team(row):
@@ -42,15 +43,16 @@ def measure(model, batch):
 
 def fit(rows, holdout, poll, *, steps, optimizer, rate, rotate=False, demos=(), seed=225, scaling=False):
     started = time.monotonic()
+    families = defaultdict(list)
+    for row in demos:
+        families[row.get("seed")].append(row)
+    family_index((seed, row.get("family")) for seed, group in families.items() for row in group)
     sampled = set()
     torch.set_num_threads(1)
     net = sp._model(seed, True)
     opt = {"AdamW": torch.optim.AdamW, "SGD": torch.optim.SGD}[optimizer](net.parameters(), lr=rate)
     rng = random.Random(seed)
     human_rng = random.Random(seed)
-    families = defaultdict(list)
-    for row in demos:
-        families[row["seed"]].append(row)
     cache = {}
 
     def batch(group, angle=0):

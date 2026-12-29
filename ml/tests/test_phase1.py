@@ -10,6 +10,16 @@ from phase1_fit import team
 
 
 class Demonstrations(unittest.TestCase):
+    def test_training_rejects_missing_or_aliased_family_provenance(self):
+        from phase1_fit import fit
+        from ml.tests.test_phase1_score import example
+
+        row = example("terran", [2])
+        first = dict(row, seed=1, family="a"*64)
+        for alias in (dict(row, seed=2), dict(first, seed=2), dict(first, family="b"*64)):
+            with self.assertRaisesRegex(ValueError, "family"):
+                fit([row], [], lambda: None, steps=0, optimizer="SGD", rate=.1, demos=[first, alias])
+
     def test_only_known_attack_paths_can_be_normalized(self):
         for key in ("attack_ray", "attack_hydralisk", "move_short", "fast_move"):
             recorded = dict(action_key=key, unit_id=3, path=[[1, 0]], end_point=[2, 0])

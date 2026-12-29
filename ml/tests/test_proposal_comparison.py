@@ -28,7 +28,29 @@ class ComparisonTest(unittest.TestCase):
         return dict(pool="selection",
                     pools=dict(training=[start(10201)], development=[start(20011)],
                                diagnostic=[start(20012)], selection=[disguise(start(20013))], v22=[start(20014)]),
-                    history=dict(rehearsal=[], calibration=[], comparison=[], reserved=[]))
+                    history=dict(rehearsal=[], calibration=[], comparison=[], reserved=[], practice=[]))
+
+    def test_new_comparisons_require_practice_ancestry_and_exclude_every_snapshot(self):
+        from ml.tests.test_tactical_reservations import start
+        from phase1_demos import family
+        import proposal_comparison as comparison
+
+        allocation = self._allocation()
+        history = allocation["history"]
+        del history["practice"]
+        with self.assertRaisesRegex(ValueError, "practice"):
+            comparison.preflight(self.godot, [20013], 30, self.checkpoint, **allocation)
+        prior = dict(sources={"first": 1701}, families=[family(start(20015))])
+        for seed, geometry in [(1702, 20013), (20014, 20016)]:
+            history["practice"] = [prior, dict(sources={"second": seed}, families=[family(start(geometry))])]
+            with self.assertRaisesRegex(ValueError, "practice"):
+                comparison.preflight(self.godot, [20013], 30, self.checkpoint, **allocation)
+        history["practice"] = [prior]
+        plan = comparison.preflight(self.godot, [20013], 30, self.checkpoint, **allocation)
+        history["practice"].clear()
+        with self.assertRaisesRegex(ValueError, "reservation changed"):
+            comparison.run_pair(plan, 20013, self.folder, self.godot, 5, authorized=True, **allocation)
+        self.assertFalse(self.folder.exists())
 
     def test_only_reserved_fresh_geometries_can_reach_comparison_dispatch(self):
         from ml.tests.test_tactical_reservations import start, disguise

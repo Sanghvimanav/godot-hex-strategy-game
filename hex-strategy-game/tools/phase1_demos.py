@@ -3,6 +3,7 @@ from collections import Counter
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -30,9 +31,28 @@ def family(initial):
     return digest(([(int(q), int(r)) for q, r in cells], []))
 
 
+def family_index(pairs):
+    """Seed-balanced draws are family-balanced only with a bijection."""
+    pairs = set(pairs)
+    index = dict(pairs)
+    if (len(index) != len(pairs) or len(set(index.values())) != len(pairs)
+            or any(type(seed) is not int or not isinstance(key, str) or not re.fullmatch("[a-f0-9]{64}", key)
+                   for seed, key in pairs)):
+        raise ValueError("invalid practice seed to family mapping")
+    return index
+
+
 def check_independent(snapshot, openings):
+    if (not isinstance(snapshot, dict) or not isinstance(snapshot.get("sources"), dict)
+            or not isinstance(snapshot.get("families"), list)
+            or any(type(seed) is not int for seed in snapshot["sources"].values())
+            or any(not isinstance(key, str) or not re.fullmatch("[a-f0-9]{64}", key)
+                   for key in snapshot["families"])):
+        raise ValueError("invalid practice reservation")
     retired = set(snapshot["families"])
     seeds = set(snapshot["sources"].values())
+    if not seeds or len(retired) != len(seeds):
+        raise ValueError("incomplete practice reservation")
     for initial in openings:
         seed = initial.get("arena_metadata", {}).get("scenario_seed")
         if seed in seeds or family(initial) in retired:
@@ -72,9 +92,10 @@ def prepare(paths, manifest):
     if missing:
         raise ValueError("missing designated practice traces")
     games.sort(key=lambda game: game["id"])
-    families = sorted({family(game["turns"][0]["world"]) for game in games})
+    index = family_index((sources[g["id"]], family(g["turns"][0]["world"])) for g in games)
+    families = sorted(index.values())
     check_independent(dict(sources=sources, families=families), manifest["independent"])
-    return games, sources, labels, families
+    return games, sources, labels, index
 
 
 def canonical(action, legal):
@@ -122,7 +143,7 @@ def number(value):
 def main(dest, manifest, paths):
     if dest.exists():
         raise FileExistsError("snapshot already frozen")
-    games, sources, labels, families = prepare(paths, manifest)
+    games, sources, labels, index = prepare(paths, manifest)
     with tempfile.TemporaryDirectory() as temp:
         src, out = Path(temp)/"frames.json", Path(temp)/"views.jsonl"
         src.write_text(json.dumps(games))
@@ -130,10 +151,12 @@ def main(dest, manifest, paths):
                         "--path", str(Path(__file__).resolve().parents[1]),
                         "res://tools/phase1_views.tscn", "--", str(src), str(out)], check=True, timeout=60)
         data = collect((json.loads(line, parse_float=number) for line in out.read_text().splitlines()), labels, sources)
-    data["families"] = families
+    data["families"] = sorted(index.values())
+    for row in data["rows"].values():
+        row["family"] = index[row["seed"]]
     with open(dest, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
         json.dump(data, f, sort_keys=True)
-    print(len(sources), len(data["rows"]), data["rejected"], len(families))
+    print(len(sources), len(data["rows"]), data["rejected"], len(index))
 
 
 if __name__ == "__main__":

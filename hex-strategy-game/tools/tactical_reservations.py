@@ -68,6 +68,10 @@ def reserve_openings(pools, history, *, counts=None):
     history category even if empty. Optional counts are exact family quotas.
     Retain inputs privately between calls. Only summary() is public-safe.
     """
+    practice = []
+    if isinstance(history, dict):
+        history = history.copy()
+        practice = history.pop("practice", [])
     prior = _groups(history, ("rehearsal", "calibration", "comparison", "reserved"), "history")
     families = _groups(pools, POOLS, "allocation")
     if not all(families):
@@ -81,6 +85,17 @@ def reserve_openings(pools, history, *, counts=None):
         raise ValueError("previously exposed or reserved opening")
     if not families[0] <= _eligible("training") or not (seen - families[0]) <= _eligible("validation"):
         raise ValueError("exposed or ineligible catalogue geometry")
+    if not isinstance(practice, list):
+        raise ValueError("invalid practice ancestry")
+    if practice:
+        from phase1_demos import check_independent
+        # Catalogue initial states lack metadata. Recover seeds by geometry
+        # even when the allocation uses a transformed or relabeled state.
+        independent = seen - families[0]
+        cases = [dict(opening(seed)["initial"], arena_metadata=dict(scenario_seed=seed))
+                 for seed in seeds("validation") if opening(seed)["geometry_sha256"] in independent]
+        for snapshot in practice:
+            check_independent(snapshot, cases)
     plan = _Reservation(families)
     if counts is not None and (counts != plan.summary() or any(type(n) is not int for n in counts.values())):
         raise ValueError("opening pool exhausted or allocation does not match requested counts")

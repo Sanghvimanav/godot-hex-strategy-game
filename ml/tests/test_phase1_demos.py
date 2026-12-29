@@ -20,9 +20,9 @@ class PracticeImport(unittest.TestCase):
         self.root = Path(directory.name)
         self.manifest = dict(practice={}, independent=[])
 
-    def session(self, name, side="terran", *, designated=True):
-        state = initial_from_cells(DEPLOYMENTS[1])
-        state["arena_metadata"] = dict(scenario_seed=1701)
+    def session(self, name, side="terran", *, designated=True, seed=1701, deployment=1):
+        state = initial_from_cells(DEPLOYMENTS[deployment])
+        state["arena_metadata"] = dict(scenario_seed=seed)
         actors = next(g["units"] for g in state["groups"] if g["name"] == side)
         orders = [dict(unit_id=u["unit_id"], end_point=u["cell"], path=[],
                        action_key="reload" if u["unit_id"] in (3, 4, 5) else "rest_no_energy")
@@ -32,7 +32,7 @@ class PracticeImport(unittest.TestCase):
         path = self.root / name
         path.write_text(json.dumps(dict(game_id=name, human_group=side, turns=[turn], winner="secret")))
         if designated:
-            self.manifest["practice"][sha256(path.read_bytes()).hexdigest()] = 1701
+            self.manifest["practice"][sha256(path.read_bytes()).hexdigest()] = seed
         return path
 
     def test_only_designated_practice_reaches_projection(self):
@@ -47,6 +47,14 @@ class PracticeImport(unittest.TestCase):
         practice.write_text("{}")
         with self.assertRaisesRegex(ValueError, "missing"):
             demos.prepare(paths, self.manifest)
+
+    def test_sampling_requires_one_seed_per_geometry_and_one_geometry_per_seed(self):
+        original = self.session("first")
+        for seed, deployment in [(1702, 1), (1701, 2)]:
+            alias = self.session("alias", seed=seed, deployment=deployment)
+            with self.assertRaisesRegex(ValueError, "family"):
+                demos.prepare([original, alias], self.manifest)
+            del self.manifest["practice"][sha256(alias.read_bytes()).hexdigest()]
 
     def test_rotated_faction_swap_cannot_be_independent_even_with_a_new_seed(self):
         path = self.session("practice")

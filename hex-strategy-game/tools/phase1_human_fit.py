@@ -66,13 +66,12 @@ def practice_rows(snapshot, frozen, traces):
     data = json.loads(raw)
     held = [dict(opening(seed)["initial"], arena_metadata=dict(scenario_seed=seed))
             for seed in frozen["holdout"]]
-    games, sources, _, families = demos.prepare(traces, dict(practice=data["sources"], independent=held))
-    pairs = {(sources[g["id"]], demos.family(g["turns"][0]["world"])) for g in games}
+    _, sources, _, index = demos.prepare(traces, dict(practice=data["sources"], independent=held))
     rows = list(data["rows"].values())
-    if (sources != frozen["human_sources"] or len(pairs) != len(families)
-            or len(pairs) != len(set(sources.values()))
+    if (sources != frozen["human_sources"] or data.get("families", sorted(index.values())) != sorted(index.values())
             or {r["seed"] for r in rows} != set(sources.values())
-            or any(sources[r["trace"]] != r["seed"] for r in rows)):
+            or any(sources[r["trace"]] != r["seed"] or ("family" in r and r["family"] != index[r["seed"]])
+                   for r in rows)):
         raise ValueError("Sampling seeds do not match practice families")
     return rows
 
