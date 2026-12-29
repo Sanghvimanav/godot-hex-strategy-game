@@ -32,6 +32,13 @@ class TacticalAuditTest(unittest.TestCase):
         self.assertEqual(result.pairs, [self.bundle])
 
 
+    def test_missing_or_repeated_registered_pair_is_ineligible(self):
+        from tactical_audit import audit_generation
+        for pairs in ([], [(self.bundle, self.folder)] * 2):
+            with self.assertRaisesRegex(ValueError, "registered"):
+                audit_generation(pairs, *self.args)
+
+
 class DecisionTest(unittest.TestCase):
     def test_conflicting_orders_are_visible_and_counted_separately(self):
         from tactical_audit import summarize_decisions, decision_id
