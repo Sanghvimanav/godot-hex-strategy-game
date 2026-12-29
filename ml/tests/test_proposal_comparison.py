@@ -255,3 +255,26 @@ class ComparisonTest(unittest.TestCase):
             self.assertNotIn("score", overall)
             self.assertIsNone(overall["resolved_only_score"])
             self.assertEqual(overall["caps"], 2)
+
+    def _value(self):
+        path = self.root / "value.json"
+        path.write_text(json.dumps(dict(format="tactical_position_value_v1",
+            weights=[i/10 for i in range(12)], train_sha256="a"*64)))
+        return dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_value_requires_same_policy_and_valid_local_checkpoint_before_play(self):
+        import proposal_comparison as comparison
+        value = self._value()
+        def plan(control, descriptor):
+            return comparison.preflight(self.godot, [20013], 30, self.checkpoint,
+                                        control=control, value=descriptor, **self._allocation())
+        with self.assertRaises(ValueError):
+            plan(None, value)
+        matched = plan(self.checkpoint, value)
+        self.assertEqual(matched["value"], value)
+        settings = matched["roster"]["learned"]["settings"].copy()
+        self.assertEqual(settings.pop("value_checkpoint"), value)
+        self.assertEqual(settings, matched["roster"]["vanguard_sentinel"]["settings"])
+        for broken in (dict(value, sha256="f"*64), self.checkpoint):
+            with self.assertRaises(ValueError):
+                plan(self.checkpoint, broken)

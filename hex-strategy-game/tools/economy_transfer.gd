@@ -68,6 +68,12 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 		result.suite.map_profile = SELF_PLAY
 		roster.erase("balanced")
 	if comparison:
+		if request.has("value"):
+			const Value = preload("res://src/battle/ai/position_value.gd")
+			if not request.value is Dictionary or Value.load_checkpoint(request.value).is_empty():
+				return {}
+			if request.mode == "identity":
+				return request.value
 		if not request.get("checkpoint") is Dictionary:
 			return {}
 		var checkpoint := Arena.Proposal.resolve_checkpoint(request.checkpoint)
@@ -88,6 +94,11 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 				return {}
 			roster[Arena.SENTINEL].settings.proposal_checkpoint = control
 			request.erase("control")
+		if request.has("value"):
+			if roster[Arena.SENTINEL].settings.get("proposal_checkpoint") != checkpoint:
+				return {}
+			roster.learned.settings.value_checkpoint = request.value
+			request.erase("value")
 	if request == {"mode": "identity"}:
 		return result
 	if request.get("mode") not in ["play", "replay", "rehearse", "recheck"]:

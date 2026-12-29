@@ -22,8 +22,12 @@ class _Comparison(TacticalPairs):
     identity = dict(TacticalPairs.identity, map_profile="proposal_comparison_v1")
     fixture_identity = dict(identity, map_profile="proposal_comparison_fixture")
 
-    def __init__(self, checkpoint, control=None):
+    def __init__(self, checkpoint, control=None, value=None):
         self.extra = {} if control is None else dict(control=control)
+        if value is not None:
+            if control != checkpoint:
+                raise ValueError("value comparison requires the same policy")
+            self.extra["value"] = value
         self.checkpoint = checkpoint
 
     def _case(self, seed):
@@ -36,6 +40,8 @@ class _Comparison(TacticalPairs):
     def _roster(self):
         control = roster()["terran"]["vanguard_sentinel"]
         learned = dict(control, settings=dict(control["settings"], proposal_checkpoint=self.checkpoint))
+        if "value" in self.extra:
+            learned["settings"]["value_checkpoint"] = self.extra["value"]
         if self.extra:
             control = dict(control, settings=dict(control["settings"], proposal_checkpoint=self.extra["control"]))
         return dict(vanguard_sentinel=control, learned=learned)
@@ -52,15 +58,16 @@ def _allocation(seeds, pool, pools, history):
     return dict(pool=pool, reservation_sha256=digest([pools, history]))
 
 
-def preflight(godot, seeds, seconds_cap, checkpoint, *, control=None, pool=None, pools=None, history=None):
+def preflight(godot, seeds, seconds_cap, checkpoint, *, control=None, value=None, pool=None, pools=None, history=None):
     seeds = list(seeds)
     allocation = _allocation(seeds, pool, pools, history)
-    return dict(_conditions(godot, seeds, seconds_cap, checkpoint, control), **allocation)
+    return dict(_conditions(godot, seeds, seconds_cap, checkpoint, control, value), **allocation)
 
 
-def _conditions(godot, seeds, seconds_cap, checkpoint, control):
+def _conditions(godot, seeds, seconds_cap, checkpoint, control, value):
     checkpoint = _resolve_checkpoint(godot, checkpoint)
-    suite = _Comparison(checkpoint, _resolve_checkpoint(godot, control) if control is not None else None)
+    suite = _Comparison(checkpoint, _resolve_checkpoint(godot, control) if control is not None else None,
+                        _resolve_checkpoint(godot, value, position=True) if value is not None else None)
     plan = calibration.preflight(godot, seeds, seconds_cap)
     return dict(plan, purpose="proposal_comparison", checkpoint=checkpoint, roster=suite._roster(),
                 suite=suite.identity, timing=("wall seconds including replay" if control is not None else
@@ -68,9 +75,11 @@ def _conditions(godot, seeds, seconds_cap, checkpoint, control):
                 **suite.extra)
 
 
-def _resolve_checkpoint(godot, checkpoint, *, budget=None):
+def _resolve_checkpoint(godot, checkpoint, *, budget=None, position=False):
     if not isinstance(checkpoint, dict) or not isinstance(checkpoint.get("path"), str):
         raise ValueError("missing retained checkpoint")
+    if position and set(checkpoint) != {"path", "sha256"}:
+        raise ValueError("invalid value checkpoint descriptor")
     path = Path(checkpoint["path"])
     if (not path.is_absolute() or not path.is_file() or path.stat().st_size > 1048576
             or path.resolve().is_relative_to(PROJECT.parent) or file_hash(path) != checkpoint.get("sha256")):
@@ -82,15 +91,16 @@ def _resolve_checkpoint(godot, checkpoint, *, budget=None):
             try:
                 deadline = min(time.monotonic() + 10, budget.end) if budget else time.monotonic() + 10
                 return _invoke(folder, godot, deadline, log, "identity",
-                               map_profile=_Comparison.identity["map_profile"], checkpoint=checkpoint)
+                               map_profile=_Comparison.identity["map_profile"],
+                               **(dict(value=checkpoint) if position else dict(checkpoint=checkpoint)))
             except ValueError as error:
-                raise ValueError("incompatible proposal checkpoint") from error
+                raise ValueError("incompatible value checkpoint" if position else "incompatible proposal checkpoint") from error
 
 
 def _check(plan, godot):
     # Historical evidence predates allocation binding. Recheck the original
     # runtime conditions for replay without admitting a new dispatch.
-    conditions = _conditions(godot, plan["seeds"], plan["seconds_cap"], plan["checkpoint"], plan.get("control"))
+    conditions = _conditions(godot, plan["seeds"], plan["seconds_cap"], plan["checkpoint"], plan.get("control"), plan.get("value"))
     if "reservation_sha256" in plan:
         conditions.update(pool=plan["pool"], reservation_sha256=plan["reservation_sha256"])
     if digest(conditions) != digest(plan):
@@ -121,7 +131,7 @@ def rehearse(folder, godot, checkpoint, *, budget=None, control=None):
 
 def _run(plan, seed, folder, godot, seconds, *, fixture):
     return run_attempt(plan, seed, folder, godot, seconds, fixture=fixture,
-                       suite=_Comparison(plan.get("checkpoint"), plan.get("control")), check=_check)
+                       suite=_Comparison(plan.get("checkpoint"), plan.get("control"), plan.get("value")), check=_check)
 
 
 def _read(plan, folder):
@@ -148,7 +158,7 @@ def verify_pair(plan, folder, godot, remaining_seconds):
     if not fixture:
         _check(plan, godot)
     with (folder / "audit.log").open("a") as log:
-        _Comparison(plan["checkpoint"], plan.get("control")).replay_saved(folder, godot, plan["code_revision"],
+        _Comparison(plan["checkpoint"], plan.get("control"), plan.get("value")).replay_saved(folder, godot, plan["code_revision"],
                                                       deadline-time.monotonic(), log, fixture=fixture)
     return attempt
 
