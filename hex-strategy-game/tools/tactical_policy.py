@@ -43,3 +43,8 @@ def fit(corpus, output_dir, *, seed, distances=True, coverage=True, timing=True,
         remaining_seconds=remaining_seconds, format_id=FORMAT, feature_order=order, encode=encode,
         settings=dict(groups=flags, tactical_divisor=DIVISOR))
     return [dict(report, feature_seconds=feature_seconds) for report in reports]
+
+
+def score(view, inputs, model, order, team):
+    values = _encode(view, inputs, order, team, model["settings"]["groups"])
+    return values, sum(x*w for x, w in zip(values, model["weights"], strict=True))

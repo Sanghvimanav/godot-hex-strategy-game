@@ -338,7 +338,7 @@ static func search(
 			return invalid
 		var loaded := Time.get_ticks_usec()
 		var inputs := Inputs.from_view(game_state)
-		if model.format == Model.Spatial.FORMAT:
+		if model.format in [Model.Spatial.FORMAT, Model.Tactical.FORMAT]:
 			timing = {"load": loaded - load_start, "encoding": Time.get_ticks_usec() - loaded}
 		learned = Model.propose(game_state, inputs, model, null, timing)
 		learned.sha256 = descriptor.sha256

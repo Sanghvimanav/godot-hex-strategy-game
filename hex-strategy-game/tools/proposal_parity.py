@@ -8,6 +8,7 @@ import tempfile
 
 from handwritten_arena import PROJECT
 from proposal_model import FORMAT, linear_score, propose
+import tactical_policy
 from tactical_openings import TacticalPairs
 
 ABS_TOL = 1e-6
@@ -34,7 +35,7 @@ def _move(view, inputs, model, order, team):
     return [moving], moving * model["move_bonus"]
 
 
-SCORERS = {FORMAT: linear_score, "synthetic_move_v1": _move}
+SCORERS = {FORMAT: linear_score, tactical_policy.FORMAT: tactical_policy.score, "synthetic_move_v1": _move}
 
 
 def _close(left, right):
