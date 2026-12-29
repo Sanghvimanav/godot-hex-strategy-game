@@ -6,27 +6,12 @@ import time
 from economy_transfer import SIDES
 from full_game_dev import digest
 from phase2_data import verified
+from phase2_outcomes import score
 from proposal_model import distance
 from spatial_observation import project
 
 FORMAT = "tactical_position_value_v1"
 RECIPE = dict(updates=300, rate=.5, ridge=.01)
-
-
-def score(trace, side):
-    reason = trace["termination"]
-    outcome = trace.get("outcome", {})
-    winner = outcome.get("winner")
-    draw = winner == "" and reason != "turn_limit"
-    if (side not in SIDES or outcome.get("termination_reason") != reason
-            or outcome.get("draw") is not draw or winner not in (*SIDES, "")
-            or reason not in ("elimination", "command_hex_capture", "simultaneous_command_hex_capture", "turn_limit")
-            or (reason == "command_hex_capture" and not winner)
-            or (reason in ("simultaneous_command_hex_capture", "turn_limit") and winner)):
-        raise ValueError("missing or inconsistent final result")
-    if reason == "turn_limit":
-        return None
-    return .5 if draw else float(winner == side)
 
 
 def _features(state, inputs, turn):
@@ -101,9 +86,9 @@ def _summary(traces, rows):
                 caps=sum(t["termination"] == "turn_limit" for t in traces))
 
 
-def fit(train, held, reservation):
+def fit(train, held, reservation, *, evidence=None):
     start = time.monotonic()
-    train, held = verified(train, held, reservation)
+    train, held = verified(train, held, reservation, evidence=evidence)
     rows = _examples(train)
     test = _examples(held)
     weights = [0.] * len(rows[0][1])

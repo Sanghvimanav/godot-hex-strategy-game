@@ -96,7 +96,7 @@ class ReplyTest(unittest.TestCase):
 class PrepareTest(unittest.TestCase):
     def test_invalid_replay_fails_before_fit(self):
         from phase2_replies import prepare
-        from ml.tests.test_phase2_value import pair
+        from ml.tests.test_phase2_value import evidence, pair
         from tactical_openings import opening
         from tactical_reservations import reserve_openings
         pools = {name: [opening(seed)["initial"]] for name, seed in
@@ -104,9 +104,9 @@ class PrepareTest(unittest.TestCase):
         pools["training"] = [opening(i)["initial"] for i in (10201, 10202)]
         reservation = reserve_openings(pools, dict(rehearsal=[], calibration=[], comparison=[], reserved=[]))
         train, held = pair(10202), pair(10201)
-        request = prepare([train], [held], reservation)
+        request = prepare([train], [held], reservation, evidence=evidence([train], [held]))
         row, = request["train"]
         self.assertEqual(set(row["terran"]), {"state", "played"})
         train[1]["history"][0]["terran"]["played"] = []
         with self.assertRaises(ValueError):
-            prepare([train], [held], reservation)
+            prepare([train], [held], reservation, evidence=evidence([train], [held]))
