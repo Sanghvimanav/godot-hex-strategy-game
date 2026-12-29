@@ -23,3 +23,26 @@ class RecordTest(unittest.TestCase):
         record["frozen_conditions"]["seeds"][0] = 10203
         with self.assertRaisesRegex(ValueError, "plan"):
             validate(record, expected)
+
+
+@unittest.skipUnless(os.getenv("GODOT"), "set GODOT after import")
+class RehearsalTest(unittest.TestCase):
+    def test_uniform_repetition_preserves_orders_without_claiming_a_measured_result(self):
+        from proposal_dry_run import r01_plan, rehearse_r01
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        godot = os.environ["GODOT"]
+        with (folder / "verify.log").open("w") as log:
+            corpus = synthetic_corpus(folder, godot, log)
+        plan = r01_plan()
+        report = rehearse_r01(plan, godot, folder, corpus)
+        self.assertEqual(report["audit"]["train"], [2, 2])
+        self.assertEqual(report["audit"]["holdout"], [2, 2])
+        self.assertEqual(report["A"]["rows"], 2)
+        self.assertEqual(report["repeated"]["rows"], 4)
+        self.assertNotEqual(report["A"]["sha256"], report["repeated"]["sha256"])
+        self.assertEqual(set(report["matched"]), {"terran", "zerg"})
+        for seat in report["matched"].values():
+            self.assertAlmostEqual(seat["score_delta"], 0)
+            self.assertFalse(seat["orders_changed"])
+        self.assertIsNone(report["historical"]["data_effect"])
+        self.assertEqual(plan["measurements"], [])

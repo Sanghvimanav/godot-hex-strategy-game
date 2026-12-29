@@ -1,4 +1,5 @@
 """Versioned synthetic P1 plans. No dispatch or lifecycle transition."""
+import hashlib
 import json
 from pathlib import Path
 
@@ -19,7 +20,7 @@ def planned(question, *, hypothesis, change, representation, controls):
                  schedule="1 epoch", runtime="cpu", search="two-pass")
     model.update(representation, question_id=question)
     conditions = dict(
-        code_revision="git:" + revision, rules_version=revision, fixture_or_seed_source="synthetic_corpus_v1",
+        phase="synthetic", code_revision="git:" + revision, rules_version=revision, fixture_or_seed_source="synthetic_corpus_v1",
         seeds=[10201, 10203, 20001], train=10201, holdout=10203, fit_seed=225, epochs=1,
         fixture=dict(seed=20001, turns=1, seats=["terran", "zerg"], decoder_sweeps=2),
         sample=dict(supervised=8, distinct=4, train=2, holdout=2),
@@ -59,3 +60,39 @@ def r01_plan():
                                        objective="conditional_cross_entropy"),
                    controls=dict(initialization="zeros", learning_rate=.25, updates=1,
                                  multiplicities=[2, 2], reference="synthetic epoch 3", issue=250))
+
+
+def rehearse_r01(record, godot, folder, corpus):
+    """Check the pipeline on synthetic_corpus only. Keep outputs in a temporary folder."""
+    from proposal_parity import check
+    from proposal_refit import compare, differences, fit, replay
+
+    frozen = validate(record, r01_plan())["frozen_conditions"]
+    manifest = corpus.manifest
+    counts = {split: [manifest["multiplicities"][key] for key in ids]
+              for split, ids in manifest["splits"].items()}
+    if (manifest["supervised"] != 8 or manifest["distinct"] != 4 or manifest["conflicts"]
+            or counts != {"train": [2, 2], "holdout": [2, 2]}
+            or any(row["source"]["seed"] != frozen[split]
+                   for split in counts for row in corpus.rows(split))):
+        raise ValueError("expected audited synthetic splits and multiplicities")
+
+    # An immutable, deliberately different Epoch 3 stand-in. Never load pilot data.
+    raw = json.dumps(dict(format="tactical_orders_v1", weights=[2] + [0]*18, epoch=3,
+                          rows=4, source_id="fixture", datasets={"fixture": {}},
+                          plan_sha256="f"*64, parent=None, ancestry=[])).encode()
+    path = Path(folder) / "synthetic-reference.json"
+    with path.open("xb") as stream:
+        stream.write(raw)
+    reference = dict(path=str(path), sha256=hashlib.sha256(raw).hexdigest())
+    options = dict(seed=frozen["fit_seed"], epochs=frozen["epochs"])
+    control, repeated = (fit(corpus, path.parent / name, repeat=repeat, **options)[-1]
+                         for name, repeat in (("A", False), ("repeated", True)))
+    parity = {arm: check(godot, model) for arm, model in
+              (("A", control), ("repeated", repeated), ("stand_in", reference))}
+    historical = compare(godot, folder, control, reference)
+    left = {side: seat["control"] for side, seat in historical["seats"].items()}
+    right = replay(godot, path.parent / "repeated-replay", repeated)
+    validate(record, r01_plan())
+    return dict(audit=counts, corpus_sha256=corpus.sha256, A=control, repeated=repeated, parity=parity,
+                historical=historical, matched=differences(left, right))
