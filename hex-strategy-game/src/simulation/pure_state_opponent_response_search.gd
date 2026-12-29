@@ -105,6 +105,18 @@ static func search(
 		opponent_pool,
 		opponent_max_plans
 	)
+	# Offline reply diagnostic. Limit selection to indices in the ordinary source pool.
+	if tactical_settings.has("reply_ranker") and not opponent_candidates.is_empty():
+		var indices: Array = tactical_settings.reply_ranker.call(game_state, opponent_pool, opponent_candidates.size())
+		if indices.size() != opponent_candidates.size():
+			return invalid
+		var selected := []
+		for i in indices:
+			if i < 0 or i >= opponent_pool.size() or opponent_pool[i] in selected:
+				return invalid
+			selected.append(opponent_pool[i])
+		opponent_candidates = PureStatePlanIntents.select_opponent_candidates(
+			game_state, opponent_group_name, selected, opponent_max_plans)
 	if opponent_candidates.is_empty():
 		opponent_candidates = [{"actions": [], "proposal_score": 0.0, "intent": PureStatePlanIntents.HOLD}]
 	var counter_condition_cells := PureStateCounterConditioning.get_condition_cells(opponent_candidates)
