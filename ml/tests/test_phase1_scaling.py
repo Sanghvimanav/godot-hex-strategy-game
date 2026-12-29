@@ -38,3 +38,17 @@ class Scaling(unittest.TestCase):
         self.assertIsNone(summarize({"3": curve["3"]})["competence"])
         self.assertEqual(summarize(curve), dict(competence=dict(update=50, seconds=25),
                                                 best_loss_update=100, best_accuracy_update=25))
+
+    def test_extension_preserves_entire_prior_order_even_when_new_hashes_sort_first(self):
+        from phase1_scaling import freeze
+        previous = [example(i) for i in range(1, 201)]
+        additions = [example(i) for i in range(201, 1001)]
+        old = sorted(previous, key=lambda r: r["row_id"])
+        tiers = freeze(previous + additions, [example(0)], {10012},
+                       prefix=[r["row_id"] for r in old])
+        self.assertEqual(tiers[1000][:200], old)
+        self.assertEqual(tiers[178], old[:178])
+        with self.assertRaises(ValueError):
+            freeze(additions, [example(0)], {10012}, prefix=[old[0]["row_id"]])
+        with self.assertRaises(ValueError):
+            freeze(previous, [example(0)], {10012}, prefix=[old[0]["row_id"]] * 2)
