@@ -3,9 +3,11 @@ import json
 from pathlib import Path
 import time
 
+from proposal_budget import Deadline
 from full_game_dev import digest
+from proposal_comparison import team_digest
 from proposal_dry_run import planned, validate, validate_corpus
-from proposal_r02 import EXPECTED_SWITCH, paired_probes
+from proposal_r02 import EXPECTED_SWITCH, paired_probes, validate_probes
 from spatial_encoding import CHANNELS
 
 
@@ -45,7 +47,8 @@ def fit_arms(frozen, folder, corpus, *, costs=None):
             or any(s["map_profile"] != "tactical_self_play_v1" for s in manifest["sources"])):
         raise ValueError("expected synthetic fixtures and fixed arms")
 
-    options = dict(seed=frozen["fit_seed"], epochs=frozen["epochs"])
+    options = dict(seed=frozen["fit_seed"], epochs=frozen["epochs"],
+                   remaining_seconds=frozen["limits"]["fit_seconds"])
     descriptors = {}
     for name, spec in settings.items():
         dest = Path(folder) / name
@@ -86,8 +89,8 @@ def rehearse_r03(record, godot, folder, corpus):
     checkpoints = fit_arms(frozen, folder, corpus, costs=costs)
     arms = {}
     for name, checkpoint in checkpoints.items():
-        start = time.monotonic()
-        seats = capture(godot, checkpoint)
+        budget = Deadline(frozen["limits"]["rehearsal_seconds"])
+        seats = capture(godot, checkpoint, budget=budget)
         parity = verify(checkpoint, seats)
         for side, result in parity.items():
             seat = seats[side]
@@ -95,12 +98,8 @@ def rehearse_r03(record, godot, folder, corpus):
             if name == "C0" and (seat["private_proposal"] != result["arena"]["proposal"]
                                  or seat["private_orders"] != result["arena"]["submitted"]):
                 raise ValueError("private orders changed C0")
-        arms[name] = dict(fit_seconds=costs[name], parity=parity, probes=paired_probes(godot, checkpoint))
-        if time.monotonic() - start > frozen["limits"]["rehearsal_seconds"]:
-            raise TimeoutError("R03 rehearsal exceeded budget")
-
-    def team(actions):
-        return sorted(actions, key=lambda action: action["unit_id"])
+        arms[name] = dict(fit_seconds=costs[name], parity=parity,
+                          probes=paired_probes(godot, checkpoint, budget=budget))
 
     matched, diagnostics = {}, {}
     for baseline in ("A", "B"):
@@ -110,15 +109,12 @@ def rehearse_r03(record, godot, folder, corpus):
             if c0["inputs_sha256"] != other["inputs_sha256"]:
                 raise ValueError("unmatched observations or legal options")
             left, right = c0["arena"], other["arena"]
-            comparison[side] = dict(orders_changed=team(left["submitted"]) != team(right["submitted"]),
-                                    proposal_changed=team(left["proposal"]["actions"]) != team(right["proposal"]["actions"]))
+            comparison[side] = dict(orders_changed=team_digest(left["submitted"]) != team_digest(right["submitted"]),
+                                    proposal_changed=team_digest(left["proposal"]["actions"]) != team_digest(right["proposal"]["actions"]))
+        validate_probes(arms["C0"]["probes"], arms[baseline]["probes"])
         probes = diagnostics[f"C0 vs {baseline}"] = {}
         for fact, expected in frozen["controls"]["expected_switch"].items():
             pairs = {arm: arms[arm]["probes"][fact] for arm in ("C0", baseline)}
-            for phase in ("before", "after"):
-                a, b = (pair[phase] for pair in pairs.values())
-                if any(a[key] != b[key] for key in ("observation", "reply", "alternatives")):
-                    raise ValueError("unmatched diagnostic positions or replies")
             probes[fact] = dict(expected_switch=expected, responses={
                 arm: dict(switched=pair["orders_changed"], before=pair["before"]["verdict"],
                           after=pair["after"]["verdict"]) for arm, pair in pairs.items()})

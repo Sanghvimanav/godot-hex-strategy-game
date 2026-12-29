@@ -8,6 +8,7 @@ from torch import nn
 
 from full_game_dev import digest
 from proposal_model import propose
+from proposal_budget import Deadline
 from spatial_encoding import encode
 
 FORMAT = "tactical_hex_v1"
@@ -148,13 +149,15 @@ def _load(descriptor):
     return model, net
 
 
-def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None, attention=False):
+def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None, attention=False, remaining_seconds=30):
     """Run through the requested epoch. Each saved epoch is a complete resume point."""
+    budget = Deadline(remaining_seconds)
     if type(seed) is not int or not 0 <= seed < 2**63:
         raise ValueError("invalid training seed")
     rows = corpus.rows("train", limit=limit)
     if not rows or type(epochs) is not int or epochs < 1:
         raise ValueError("require training decisions and positive epochs")
+    budget.remaining()
     net = _model(seed, attention)
     sources = corpus.manifest["sources"]
     first = sources[0]
@@ -179,12 +182,16 @@ def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None, attention=
     folder = Path(output_dir)
     folder.mkdir(parents=True, exist_ok=True)
     for epoch in range(start + 1, epochs + 1):
+        budget.remaining()
         net.zero_grad()
         loss = 0.
         for row in rows:
+            budget.remaining()
             term = _loss(net, row) / len(rows)
+            budget.remaining()
             term.backward()
             loss += term.item()
+        budget.remaining()
         with torch.no_grad():
             for p in net.parameters():
                 p.add_(p.grad, alpha=-identity["learning_rate"])
@@ -192,11 +199,13 @@ def fit(corpus, output_dir, *, epochs, seed, limit=None, resume=None, attention=
         model = dict(identity, epoch=epoch, loss_before_step=loss, weights=weights)
         raw = json.dumps(model, sort_keys=True, allow_nan=False).encode()
         path = folder / f"epoch-{epoch}.json"
+        budget.remaining()
         with path.open("xb") as stream:
             stream.write(raw)
         descriptor = dict(path=str(path.resolve()), sha256=hashlib.sha256(raw).hexdigest(),
                           format=FORMAT, input_schema=identity["input_schema"])
         _load(descriptor)
+        budget.remaining()
     return descriptor
 
 

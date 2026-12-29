@@ -12,6 +12,25 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hex-strategy-game/tools"))
 
 
+class FixtureDeadlineTest(unittest.TestCase):
+    def test_expired_rehearsal_stops_before_launching_another_worker(self):
+        from unittest.mock import patch
+        from proposal_budget import Deadline
+        from proposal_comparison import rehearse
+        from proposal_parity import capture
+        from proposal_r02 import paired_probes
+        from proposal_refit import replay
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with patch("time.monotonic", return_value=0):
+            budget = Deadline(45)
+        with patch("time.monotonic", return_value=45):
+            for operation, args in ((capture, (None, None)), (paired_probes, (None, None)),
+                                    (rehearse, (folder, None, None)), (replay, (None, folder, None))):
+                with self.subTest(operation=operation), self.assertRaises(TimeoutError):
+                    operation(*args, budget=budget)
+        self.assertFalse(list(folder.iterdir()))
+
+
 @unittest.skipUnless(os.getenv("GODOT"), "set GODOT after import")
 class ProposalParityTest(unittest.TestCase):
     @classmethod

@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from proposal_budget import Deadline
 from handwritten_arena import PROJECT
 from sentinel_screen import roster
 
@@ -13,8 +14,10 @@ EXPECTED_SWITCH = dict(movement_range=True, energy=True, defender_distance=False
                        friendly_support=True, sighting_age=False)
 
 
-def paired_probes(godot, checkpoint):
+def paired_probes(godot, checkpoint, *, budget=None):
     """Replay the five public pairs with the frozen Sentinel settings."""
+    budget = budget or Deadline(45)
+    budget.remaining()
     settings = roster()["terran"]["vanguard_sentinel"]["settings"]
     if checkpoint is not None:
         settings["proposal_checkpoint"] = {k: checkpoint[k] for k in ("path", "sha256")}
@@ -24,7 +27,7 @@ def paired_probes(godot, checkpoint):
         source.write_text(json.dumps(settings))
         subprocess.run([godot, "--headless", "--log-file", folder / "pairs.log",
                         "--path", PROJECT, "res://tools/tactical_pairs.tscn", "--", source, result],
-                       check=True, timeout=45)
+                       check=True, timeout=budget.remaining())
         suite = json.loads(result.read_bytes())
     pairs = suite["pairs"]
     if suite["pool"] != "diagnostic" or pairs.keys() != EXPECTED_SWITCH.keys():
@@ -35,7 +38,17 @@ def paired_probes(godot, checkpoint):
             raise ValueError(f"unexpected best response for {fact}")
         pair.update(expected_switch=expected, missed_response=expected and not pair["orders_changed"],
                     unnecessary_switch=not expected and pair["orders_changed"])
+    budget.remaining()
     return pairs
+
+
+def validate_probes(left, right):
+    """Each arm must face the same legal choices and scripted reply."""
+    for fact in EXPECTED_SWITCH:
+        for phase in ("before", "after"):
+            a, b = left[fact][phase], right[fact][phase]
+            if any(a[k] != b[k] for k in ("observation", "reply", "alternatives")):
+                raise ValueError(f"unmatched diagnostic controls for {fact} {phase}")
 
 
 def r02_plan():
@@ -77,8 +90,12 @@ def rehearse_r02(record, godot, folder, corpus):
             or models["B"]["feature_order"] != frozen["representation"]["features"]):
         raise ValueError("unmatched R02 controls")
 
-    seats = {arm: capture(godot, c) for arm, c in checkpoints.items()}
-    parity = {arm: verify(c, seats[arm]) for arm, c in checkpoints.items()}
+    seats, parity, pairs = {}, {}, {}
+    for arm, checkpoint in checkpoints.items():
+        budget = Deadline(frozen["limits"]["rehearsal_seconds"])
+        seats[arm] = capture(godot, checkpoint, budget=budget)
+        parity[arm] = verify(checkpoint, seats[arm])
+        pairs[arm] = paired_probes(godot, checkpoint, budget=budget)
     for side, seat in seats["B"].items():
         if any(seat[k] != seats["A"][side][k] for k in ("view", "inputs")):
             raise ValueError("unmatched observations or legal options")
@@ -86,12 +103,7 @@ def rehearse_r02(record, godot, folder, corpus):
                 or seat["private_orders"] != seat["arena"]["submitted"]):
             raise ValueError("private orders influenced B")
 
-    pairs = {arm: paired_probes(godot, c) for arm, c in checkpoints.items()}
-    for fact in EXPECTED_SWITCH:
-        for phase in ("before", "after"):
-            a, b = (pairs[arm][fact][phase] for arm in ("A", "B"))
-            if any(a[k] != b[k] for k in ("observation", "reply", "alternatives")):
-                raise ValueError("unmatched diagnostic positions or replies")
+    validate_probes(pairs["A"], pairs["B"])
     validate(record, r02_plan())
     return dict(**checkpoints, corpus_sha256=corpus.sha256, datasets=models["A"]["datasets"],
                 parity=parity, pairs=pairs)

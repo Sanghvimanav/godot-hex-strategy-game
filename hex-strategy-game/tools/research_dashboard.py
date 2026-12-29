@@ -123,6 +123,17 @@ class Dashboard:
         self.screens = {p.name: p for p in screens}
         self.roster = roster if roster is not None else json.loads((DOCS / "research-league.json").read_text())
 
+    def slot_preview(self, record, rehearsal):
+        """Inspect a planned slot fixture separately from the measured leaderboard."""
+        from proposal_r04 import slot_references
+        from research_comparison import report
+
+        if not self.root or not Snapshot(self.root).status().get("simulation"):
+            raise ValueError("expected an isolated controller simulation")
+        models = slot_references(self.root, record, rehearsal)
+        return dict(id=record["experiment_id"], report=report(record, {}), models=models,
+                    slots=record["frozen_conditions"]["controls"]["slots"])
+
     def summary(self):
         data = dict(mode="unavailable", index="unavailable", resources=None, experiments=[],
                     archive=not self.root, league=None, weaknesses=None, pool="development" if self.root else "validation")

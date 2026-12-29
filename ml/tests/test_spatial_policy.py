@@ -11,6 +11,14 @@ from full_game_dev import digest
 from spatial_policy import fit, reference
 
 
+class FitBudgetTest(unittest.TestCase):
+    def test_exhausted_c0_fit_stops_before_loading_examples_or_writing_weights(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with self.assertRaises(TimeoutError):
+            fit(None, folder, epochs=1, seed=225, attention=True, remaining_seconds=0)
+        self.assertFalse(list(folder.iterdir()))
+
+
 @unittest.skipUnless(os.getenv("GODOT"), "set GODOT after project import")
 class TrainingTest(unittest.TestCase):
     @classmethod

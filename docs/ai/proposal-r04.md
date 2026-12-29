@@ -29,3 +29,10 @@ submission before attributing an effect.
 
 One-turn caps carry no full-game score. Strength, uncertainty, deadline eligibility
 and dashboard publication require separate activation and a new linked record.
+
+For a local preview, create a temporary directory with
+`Controller.new_simulation(folder)`, run the rehearsal in that folder and
+call `Dashboard(root=folder).slot_preview(record, rehearsal)`. The preview
+checks the planned record, checkpoint and each private swap replay digest.
+Only the digests appear alongside the comparison. It leaves the controller
+journal and measured leaderboard unchanged.
