@@ -81,3 +81,12 @@ class TrainingTest(unittest.TestCase):
         self.assertNotEqual(alone["score"], predict()["score"])
         with self.assertRaises(ValueError):
             reference(dict(self.first, format="unknown"), state, inputs, 1)
+
+    def test_native_export_scores_and_orders_match_for_both_seats(self):
+        from proposal_parity import check
+        report = check(os.environ["GODOT"], self.first)
+        self.assertEqual(set(report), {"terran", "zerg"})
+        for seat in report.values():
+            self.assertEqual(seat["sha256"], self.first["sha256"])
+            self.assertGreater(seat["scores_checked"], 3)
+            self.assertTrue(seat["early"]["early_submit"])
