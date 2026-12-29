@@ -125,6 +125,10 @@ class TrainingExportTests(unittest.TestCase):
         self.merged = self.root / "merged"
         self.inputs = dict(shards=shards, training_plan=self.root / "plan.json",
                            checkpoint=self.checkpoint, seed_base=800000)
+        self.write_neural_shards(shards, receipt)
+
+    @staticmethod
+    def write_neural_shards(shards, receipt):
         for index, (seed, family) in enumerate([(800000, "mixed_force"), (807919, "fester_siege")]):
             folder = shards / str(index)
             folder.mkdir(parents=True)
