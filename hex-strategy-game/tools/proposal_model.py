@@ -71,6 +71,16 @@ def _read(path, expected):
     return model
 
 
+def verify_parent(checkpoint, parent, datasets, source_id, ancestry):
+    """Bind the declared chain and inherited reservations to the actual parent."""
+    prior = _read(checkpoint, parent)
+    chain = [dict(sha256=parent, sources=[prior["source_id"]], parent=prior["parent"]), *prior["ancestry"]]
+    inherited = {k: v for k, v in datasets.items() if k != source_id}
+    if chain != ancestry or inherited != prior["datasets"]:
+        raise ValueError("checkpoint ancestry or reserved openings differ")
+    return prior
+
+
 def train(pairs, plan_path, godot, log, output_dir, *, epochs=3, checkpoint=None,
           resume=None, remaining_seconds=30):
     """Train through epoch epochs. Verify every registered pair once per invocation."""
@@ -97,11 +107,8 @@ def train(pairs, plan_path, godot, log, output_dir, *, epochs=3, checkpoint=None
     parent = None
     if checkpoint:
         parent = plan["record"]["frozen_conditions"]["challenger"]["model_or_checkpoint"]
-        prior = _read(checkpoint, parent)
-        chain = [dict(sha256=parent, sources=[prior["source_id"]], parent=prior["parent"]), *prior["ancestry"]]
-        inherited = {k: v for k, v in identity["datasets"].items() if k != plan["source_id"]}
-        if chain != identity["ancestry"] or inherited != prior["datasets"]:
-            raise ValueError("checkpoint ancestry or reserved openings differ")
+        prior = verify_parent(checkpoint, parent, identity["datasets"], identity["source_id"],
+                              identity["ancestry"])
         weights = prior["weights"]
     identity["parent"] = parent
     start = 0
