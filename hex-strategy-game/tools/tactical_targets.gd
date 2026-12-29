@@ -36,6 +36,19 @@ static func capture(row: Dictionary, side: String, other: String, choice: Dictio
 		row.learned = diagnostics.get("learned_proposal", {})
 		if row.learned.get("sha256") != choice.settings.proposal_checkpoint.sha256:
 			return false
+		if diagnostics.has("proposal_timing_usec"):
+			# Replay verifies orders and work independently of machine speed.
+			var times = diagnostics.proposal_timing_usec if saved.is_empty() else saved.get("proposal_timing_usec")
+			if not times is Dictionary or times.size() != 4:
+				return false
+			var total := 0
+			for phase in ["load", "encoding", "inference", "search"]:
+				if not Dev._bounded(times.get(phase), work.completed_usec):
+					return false
+				total += int(times[phase])
+			if total > work.completed_usec:
+				return false
+			row.proposal_timing_usec = times
 		# Offline ablation only. Never publish this second search to the planner.
 		var settings: Dictionary = choice.settings.duplicate(true)
 		settings.erase("proposal_checkpoint")

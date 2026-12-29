@@ -50,14 +50,14 @@ def _choices(inputs):
     return choices
 
 
-def _examples(row):
+def examples_for(row, encode=features):
     proposal = row["labels"]["proposal"]
     if proposal is None:
         return
     selected = proposal["plans"][proposal["selected_rank"]]["actions"]
     for uid, options in _choices(row["inputs"]).items():
         target = next(a for a in selected if a["unit_id"] == uid)
-        yield [features(row["state"], row["inputs"], a, selected) for a in options], options.index(target)
+        yield [encode(row["state"], row["inputs"], a, selected) for a in options], options.index(target)
 
 
 def _read(path, expected):
@@ -69,6 +69,16 @@ def _read(path, expected):
             or not all(math.isfinite(w) and abs(w) <= 1000 for w in model["weights"])):
         raise ValueError("incompatible proposal checkpoint")
     return model
+
+
+def verify_parent(checkpoint, parent, datasets, source_id, ancestry):
+    """Bind the declared chain and inherited reservations to the actual parent."""
+    prior = _read(checkpoint, parent)
+    chain = [dict(sha256=parent, sources=[prior["source_id"]], parent=prior["parent"]), *prior["ancestry"]]
+    inherited = {k: v for k, v in datasets.items() if k != source_id}
+    if chain != ancestry or inherited != prior["datasets"]:
+        raise ValueError("checkpoint ancestry or reserved openings differ")
+    return prior
 
 
 def train(pairs, plan_path, godot, log, output_dir, *, epochs=3, checkpoint=None,
@@ -97,11 +107,8 @@ def train(pairs, plan_path, godot, log, output_dir, *, epochs=3, checkpoint=None
     parent = None
     if checkpoint:
         parent = plan["record"]["frozen_conditions"]["challenger"]["model_or_checkpoint"]
-        prior = _read(checkpoint, parent)
-        chain = [dict(sha256=parent, sources=[prior["source_id"]], parent=prior["parent"]), *prior["ancestry"]]
-        inherited = {k: v for k, v in identity["datasets"].items() if k != plan["source_id"]}
-        if chain != identity["ancestry"] or inherited != prior["datasets"]:
-            raise ValueError("checkpoint ancestry or reserved openings differ")
+        prior = verify_parent(checkpoint, parent, identity["datasets"], identity["source_id"],
+                              identity["ancestry"])
         weights = prior["weights"]
     identity["parent"] = parent
     start = 0
@@ -124,10 +131,50 @@ def train(pairs, plan_path, godot, log, output_dir, *, epochs=3, checkpoint=None
             remaining()
             if row["labels"]["proposal"] is not None:
                 rows += 1
-                examples.extend(_examples(row))
+                examples.extend(examples_for(row))
     if not examples:
         raise ValueError("no supervised orders")
 
+    reports = []
+    folder = Path(output_dir).resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    for epoch, values, metric in fit_epochs(examples, weights, start, epochs, remaining):
+        model = dict(identity, epoch=epoch, rows=rows, weights=values, loss=metric)
+        raw = json.dumps(model, sort_keys=True, allow_nan=False).encode()
+        path = folder / f"epoch-{epoch}.json"
+        remaining()
+        with path.open("xb") as stream:
+            stream.write(raw)
+        reports.append(dict(epoch=epoch, path=str(path), sha256=hashlib.sha256(raw).hexdigest(),
+                            loss=metric, rows=rows, parent=parent))
+    return reports
+
+
+def linear_score(view, inputs, model, order, team):
+    values = features(view, inputs, order, team)
+    return values, sum(x*w for x, w in zip(values, model["weights"], strict=True))
+
+
+def propose(view, inputs, model, *, scorer=linear_score, trace=None):
+    """Coordinate ascent with one revision sweep and stable first-legal ties."""
+    choices = _choices(inputs)
+    team = {}
+
+    def score(order):
+        values, value = scorer(view, inputs, model, order, team.values())
+        if trace is not None:
+            trace.append(dict(features=values, score=value))
+        return value
+
+    for _ in range(2):
+        for uid, options in choices.items():
+            team[uid] = max(options, key=score)
+    return dict(actions=list(team.values()), legal_count=len(inputs["legal_actions"]),
+                score=sum(score(a) for a in team.values()))
+
+
+def fit_epochs(examples, weights, start, epochs, remaining):
+    """Shared deterministic update for original training and independent refits."""
     import torch
     # One deterministic full-batch gradient step per pass. No optimizer buffers.
     x, labels = zip(*examples)
@@ -142,9 +189,6 @@ def train(pairs, plan_path, godot, log, output_dir, *, epochs=3, checkpoint=None
         logits = (matrix @ w).masked_fill(padding, -torch.inf)
         return torch.nn.functional.cross_entropy(logits, y)
 
-    reports = []
-    folder = Path(output_dir).resolve()
-    folder.mkdir(parents=True, exist_ok=True)
     for epoch in range(start+1, epochs+1):
         remaining()
         loss().backward()
@@ -152,28 +196,4 @@ def train(pairs, plan_path, godot, log, output_dir, *, epochs=3, checkpoint=None
             w -= .25 * w.grad
             w.grad = None
             metric = loss().item()
-        model = dict(identity, epoch=epoch, rows=rows, weights=w.tolist(), loss=metric)
-        raw = json.dumps(model, sort_keys=True, allow_nan=False).encode()
-        path = folder / f"epoch-{epoch}.json"
-        remaining()
-        with path.open("xb") as stream:
-            stream.write(raw)
-        reports.append(dict(epoch=epoch, path=str(path), sha256=hashlib.sha256(raw).hexdigest(),
-                            loss=metric, rows=rows, parent=parent))
-    return reports
-
-
-def propose(view, inputs, model):
-    """Coordinate ascent with one revision sweep and stable first-legal ties."""
-    choices = _choices(inputs)
-    team = {}
-
-    def score(order):
-        values = features(view, inputs, order, team.values())
-        return sum(x*w for x, w in zip(values, model["weights"], strict=True))
-
-    for _ in range(2):
-        for uid, options in choices.items():
-            team[uid] = max(options, key=score)
-    return dict(actions=list(team.values()), legal_count=len(inputs["legal_actions"]),
-                score=sum(score(a) for a in team.values()))
+        yield epoch, w.tolist(), metric

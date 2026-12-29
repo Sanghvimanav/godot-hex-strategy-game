@@ -287,6 +287,8 @@ func _run_vanguard_checks() -> void:
 			preload("res://tests/test_hidden_fire.gd"),
 			preload("res://tests/test_hidden_home.gd"),
 			preload("res://tests/test_tactical_trade.gd"),
+			preload("res://tests/test_tactical_puzzles.gd"),
+			preload("res://tests/test_tactical_pairs.gd"),
 	]:
 		if suite.run_all(self):
 			_pass_count += 1

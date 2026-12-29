@@ -2,15 +2,19 @@
 import hashlib
 import json
 import math
+import tempfile
 import time
 from pathlib import Path
 
+from proposal_budget import Deadline
+from economy_transfer import _invoke
 from full_game_dev import digest
 from handwritten_arena import PROJECT
 from tactical_attempt import file_hash, read_attempt, run_attempt
 import tactical_calibration as calibration
 from sentinel_screen import roster
 from tactical_openings import TacticalPairs, reserve
+from tactical_reservations import reserve_openings
 
 
 class _Comparison(TacticalPairs):
@@ -34,37 +38,76 @@ class _Comparison(TacticalPairs):
         return dict(vanguard_sentinel=control, learned=learned)
 
 
-def preflight(godot, seeds, seconds_cap, checkpoint):
+def _allocation(seeds, pool, pools, history):
+    if pool not in ("development", "diagnostic", "selection"):
+        raise ValueError("expected a V2.2A comparison pool")
+    reservation = reserve_openings(pools, history)
+    for case in reserve([], seeds):
+        reservation.require(pool, case["initial"])
+    return dict(pool=pool, reservation_sha256=digest([pools, history]))
+
+
+def preflight(godot, seeds, seconds_cap, checkpoint, *, pool=None, pools=None, history=None):
     seeds = list(seeds)
-    if {20001, 20201, 20202}.intersection(seeds):
-        raise ValueError("exposed validation seed")
-    reserve([], seeds)
-    path = Path(checkpoint["path"])
-    if (not path.is_absolute() or not path.is_file() or path.stat().st_size > 1048576
-            or path.resolve().is_relative_to(PROJECT.parent) or file_hash(path) != checkpoint["sha256"]):
-        raise ValueError("expected retained checkpoint and matching digest")
+    allocation = _allocation(seeds, pool, pools, history)
+    return dict(_conditions(godot, seeds, seconds_cap, checkpoint), **allocation)
+
+
+def _conditions(godot, seeds, seconds_cap, checkpoint):
+    checkpoint = _resolve_checkpoint(godot, checkpoint)
     suite = _Comparison(checkpoint)
     plan = calibration.preflight(godot, seeds, seconds_cap)
     return dict(plan, purpose="proposal_comparison", checkpoint=checkpoint, roster=suite._roster(),
                 suite=suite.identity, timing="wall seconds including matched control searches and replay")
 
 
+def _resolve_checkpoint(godot, checkpoint, *, budget=None):
+    if not isinstance(checkpoint, dict) or not isinstance(checkpoint.get("path"), str):
+        raise ValueError("missing retained checkpoint")
+    path = Path(checkpoint["path"])
+    if (not path.is_absolute() or not path.is_file() or path.stat().st_size > 1048576
+            or path.resolve().is_relative_to(PROJECT.parent) or file_hash(path) != checkpoint.get("sha256")):
+        raise ValueError("expected retained checkpoint and matching digest")
+    # Validate with the same CPU loader as the picker before admitting any game.
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp)
+        with (folder / "identity.log.txt").open("x") as log:
+            try:
+                deadline = min(time.monotonic() + 10, budget.end) if budget else time.monotonic() + 10
+                return _invoke(folder, godot, deadline, log, "identity",
+                               map_profile=_Comparison.identity["map_profile"], checkpoint=checkpoint)
+            except ValueError as error:
+                raise ValueError("incompatible proposal checkpoint") from error
+
+
 def _check(plan, godot):
-    if digest(preflight(godot, plan["seeds"], plan["seconds_cap"], plan["checkpoint"])) != digest(plan):
+    # Historical evidence predates allocation binding. Recheck the original
+    # runtime conditions for replay without admitting a new dispatch.
+    conditions = _conditions(godot, plan["seeds"], plan["seconds_cap"], plan["checkpoint"])
+    if "reservation_sha256" in plan:
+        conditions.update(pool=plan["pool"], reservation_sha256=plan["reservation_sha256"])
+    if digest(conditions) != digest(plan):
         raise ValueError("comparison conditions changed")
 
 
-def run_pair(plan, seed, folder, godot, remaining_seconds, *, authorized=False):
+def run_pair(plan, seed, folder, godot, remaining_seconds, *, authorized=False,
+             pool=None, pools=None, history=None):
     if authorized is not True:
         raise PermissionError("separate activation and operator admission required")
+    allocation = _allocation(plan["seeds"], pool, pools, history)
+    if any(plan.get(k) != v for k, v in allocation.items()):
+        raise ValueError("comparison reservation changed")
     return _run(plan, seed, folder, godot, remaining_seconds, fixture=False)
 
 
-def rehearse(folder, godot, checkpoint):
+def rehearse(folder, godot, checkpoint, *, budget=None):
+    budget = budget or Deadline(45)
+    budget.remaining()
+    checkpoint = _resolve_checkpoint(godot, checkpoint, budget=budget)
     suite = _Comparison(checkpoint)
     plan = dict(purpose="fixture", checkpoint=checkpoint, code_revision="fixture", seeds=[20001],
                 suite=suite.fixture_identity, roster=suite._roster(), max_turns=1, seconds_cap=45)
-    return plan, _run(plan, 20001, folder, godot, 45, fixture=True)
+    return plan, _run(plan, 20001, folder, godot, min(45, budget.remaining()), fixture=True)
 
 
 def _run(plan, seed, folder, godot, seconds, *, fixture):
@@ -101,7 +144,7 @@ def verify_pair(plan, folder, godot, remaining_seconds):
     return attempt
 
 
-def _orders(actions):
+def team_digest(actions):
     # Array order is incidental to a simultaneous submission.
     return digest(sorted(actions, key=lambda a: a["unit_id"]))
 
@@ -117,13 +160,13 @@ def _game(seed, game, side, timings):
         timings["learned"].append(turn["decision_times_ms"][side])
         timings["control"].append(turn["decision_times_ms"][other])
         timings["matched_control"].append(turn["control"]["elapsed_ms"])
-        live = {_orders(p["actions"]) for p in turn["proposals"][side]["plans"]}
-        baseline = {_orders(actions) for actions in turn["control"]["candidates"]}
-        submitted = _orders(turn[side + "_actions"])
+        live = {team_digest(p["actions"]) for p in turn["proposals"][side]["plans"]}
+        baseline = {team_digest(actions) for actions in turn["control"]["candidates"]}
+        submitted = team_digest(turn[side + "_actions"])
         row["candidate_changes"] += live != baseline
         row["replacements"] += turn["learned"]["replaced"]
-        row["learned_selected"] += submitted == _orders(turn["learned"]["actions"])
-        if submitted != _orders(turn["control"]["actions"]):
+        row["learned_selected"] += submitted == team_digest(turn["learned"]["actions"])
+        if submitted != team_digest(turn["control"]["actions"]):
             row["order_changes"] += 1
             if row["first_change"] is None:
                 row["first_change"] = turn["turn"]

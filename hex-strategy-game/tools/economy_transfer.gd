@@ -70,10 +70,15 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 	if comparison:
 		if not request.get("checkpoint") is Dictionary:
 			return {}
+		var checkpoint := Arena.Proposal.resolve_checkpoint(request.checkpoint)
+		if checkpoint.is_empty():
+			return {}
+		if request.get("mode") == "identity":
+			return checkpoint
 		result.suite.map_profile = COMPARISON
 		roster.erase("balanced")
 		roster.learned = roster[Arena.SENTINEL].duplicate(true)
-		roster.learned.settings.proposal_checkpoint = request.checkpoint
+		roster.learned.settings.proposal_checkpoint = checkpoint
 		request.erase("checkpoint")
 	if request == {"mode": "identity"}:
 		return result

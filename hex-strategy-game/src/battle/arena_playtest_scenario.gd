@@ -156,8 +156,10 @@ const Proposal = preload("res://src/battle/ai/proposal_model.gd")
 static func tactical(number: int, human_group: String, checkpoint: Dictionary) -> Dictionary:
 	if number < 1 or number > Tactical.FAMILIES.size() or human_group not in ["terran", "zerg"]:
 		return {}
-	if not checkpoint.is_empty() and Proposal.load_checkpoint(checkpoint).is_empty():
-		return {}
+	if not checkpoint.is_empty():
+		checkpoint = Proposal.resolve_checkpoint(checkpoint)
+		if checkpoint.is_empty():
+			return {}
 	var state := Tactical.opening(number)
 	if state.is_empty():
 		return {}

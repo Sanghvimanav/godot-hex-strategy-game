@@ -322,6 +322,7 @@ static func search(
 	# The model sees every legal order independently of the bounded beam.
 	# Replace only an own row, after the modeled replies have been frozen.
 	var learned := {}
+	var timing := {}
 	if tactical_settings.has("proposal_checkpoint"):
 		const Model = preload("res://src/battle/ai/proposal_model.gd")
 		const Inputs = preload("res://src/battle/ai/proposal_inputs.gd")
@@ -331,10 +332,15 @@ static func search(
 				or game_state.groups.size() != 2 or evaluator_mode != EVALUATOR_HANDWRITTEN \
 				or not game_state.get("command_hexes", {}).has_all([group_name, opponent_group_name]):
 			return invalid
+		var load_start := Time.get_ticks_usec()
 		var model := Model.load_checkpoint(descriptor)
 		if model.is_empty():
 			return invalid
-		learned = Model.propose(game_state, Inputs.from_view(game_state), model)
+		var loaded := Time.get_ticks_usec()
+		var inputs := Inputs.from_view(game_state)
+		if model.format in [Model.Spatial.FORMAT, Model.Tactical.FORMAT]:
+			timing = {"load": loaded - load_start, "encoding": Time.get_ticks_usec() - loaded}
+		learned = Model.propose(game_state, inputs, model, null, timing)
 		learned.sha256 = descriptor.sha256
 		# Complete teams contain one action per unit. Submission order is incidental.
 		learned.replaced = not own_candidates.any(func(row):
@@ -700,6 +706,9 @@ static func search(
 	}
 	if not learned.is_empty():
 		diagnostics.learned_proposal = learned
+		if timing:
+			timing.search = roundi(elapsed_ms * 1000) - timing.load - timing.encoding - timing.inference
+			diagnostics.proposal_timing_usec = timing
 	if widening:
 		diagnostics.strength_width = own_max_plans
 	if retain_hold:

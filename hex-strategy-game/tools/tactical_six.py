@@ -58,9 +58,9 @@ class TacticalSuite:
         _formation(seed)
         return dict(seed=seed, map_profile=self.identity["map_profile"])
 
-    def rehearse(self, folder, godot, seed):
+    def rehearse(self, folder, godot, seed, *, remaining_seconds=45):
         with (folder / "process.log").open("x") as log:
-            return self._pair(folder, godot, "fixture", seed, 45, log, fixture=True)
+            return self._pair(folder, godot, "fixture", seed, min(45, remaining_seconds), log, fixture=True)
 
     def play_pair(self, folder, godot, revision, seed, remaining_seconds, log):
         return self._pair(folder, godot, revision, seed, remaining_seconds, log, fixture=False)

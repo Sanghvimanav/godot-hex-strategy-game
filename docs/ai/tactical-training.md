@@ -147,14 +147,25 @@ settings for a two-sided tactical Command game. Use a trusted digest from the
 retention record. An independent hash from an arbitrary download cannot
 establish provenance. The default profile is unchanged. Use GameplayAI's
 usual live seat or call `GameplayAI.choose_actions` on a seat observation.
-A completed root has `diagnostics.learned_proposal` with `sha256`, `actions`,
-`score`, `legal_count` and `replaced`. A distinct team takes the last own
+A completed root has `diagnostics.learned_proposal` with `sha256`, `format`,
+`input_schema`, `actions`, `score`, `legal_count` and `replaced`. A distinct team takes the last own
 slot after reply selection, before simulation and pruning. The handwritten
 evaluator, reply logic and simulation limits remain in force. Always reject
 invalid decisions, rest fallbacks without a completed root or digest
 mismatches as evidence of checkpoint play.
 
-For parity checks, pass only `state` and `inputs` from a verified row to
+The picker and Arena resolve each retained entry to its path, verified
+digest, model format and input schema. A report can pin `format` and
+`input_schema` alongside the digest. Conflicting declarations block that
+entry. Existing `tactical_orders_v1` files use the original 19 weights
+and imply `proposal_inputs_v1` when the schema is absent. This schema
+uses the player view, legal orders and observable capabilities.
+The engineering fixture `synthetic_move_v1` requires that explicit schema
+and uses a finite `move_bonus` in place of the weight array. It scores
+each nonempty path with that bonus and all other orders with zero.
+Both formats use the same two sweeps and candidate slot.
+
+For linear parity checks, pass only `state` and `inputs` from a verified row to
 `proposal_model.propose(state, inputs, json.loads(path.read_bytes()))`.
 Its Godot counterpart in `res://src/battle/ai/proposal_model.gd` accepts
 the same arguments after `load_checkpoint(descriptor)` returns a nonempty
