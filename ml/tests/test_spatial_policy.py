@@ -1,4 +1,5 @@
 """Synthetic replay through the shared corpus and training decoder."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -110,3 +111,17 @@ class TrainingTest(unittest.TestCase):
             self.assertEqual(set(timings), {"load", "encoding", "inference", "search"})
             self.assertTrue(all(value > 0 for value in timings.values()))
             self.assertLessEqual(sum(timings.values()), turn["work"][game["challenger_group"]]["completed_usec"])
+
+    def test_invalid_retained_identity_or_architecture_refused_before_play(self):
+        from proposal_comparison import rehearse
+        path = self.folder / "bad.json"
+        model = json.loads(Path(self.first["path"]).read_bytes())
+        for descriptor in (dict(self.first, sha256="0"*64), dict(self.first, corpus_sha256="0"*64)):
+            with self.assertRaisesRegex(ValueError, "checkpoint"):
+                rehearse(self.folder / "invalid", os.environ["GODOT"], descriptor)
+        for change in (dict(format="unsupported"), dict(attention=True), dict(hex_width=99),
+                       dict(weights={**model["weights"], "project.weight": [[0]]})):
+            path.write_text(json.dumps(model | change))
+            descriptor = dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+            with self.assertRaisesRegex(ValueError, "checkpoint"):
+                rehearse(self.folder / "invalid", os.environ["GODOT"], descriptor)
