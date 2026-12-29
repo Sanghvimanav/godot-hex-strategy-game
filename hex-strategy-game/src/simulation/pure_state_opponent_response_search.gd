@@ -321,6 +321,9 @@ static func search(
 		own_candidates[1] = hold
 	# The model sees every legal order independently of the bounded beam.
 	# Replace only an own row, after the modeled replies have been frozen.
+	var insertion := {}
+	if tactical_settings.get("audit_proposal_replies", false):
+		insertion.before = own_candidates.map(func(row): return row.actions)
 	var learned := {}
 	var timing := {}
 	if tactical_settings.has("proposal_checkpoint"):
@@ -345,10 +348,17 @@ static func search(
 		# Complete teams contain one action per unit. Submission order is incidental.
 		learned.replaced = not own_candidates.any(func(row):
 			return row.actions.size() == learned.actions.size() and learned.actions.all(row.actions.has))
+		var slot := own_candidates.size() - 1
+		if learned.replaced and tactical_settings.get("protect_command_shots", false):
+			slot = _insertion_slot(game_state, group_name, opponent_group_name, own_candidates)
+			learned.replaced = slot >= 0
 		if learned.replaced:
-			own_candidates[-1] = {"actions": learned.actions, "proposal_score": learned.score,
+			own_candidates[slot] = {"actions": learned.actions, "proposal_score": learned.score,
 				"intent": PureStatePlanIntents.classify_plan(game_state, group_name, learned.actions)}
 		invalid.error = ""
+	if not insertion.is_empty():
+		# Sentinel may append path alternatives later using spare simulations.
+		insertion.after = own_candidates.map(func(row): return row.actions)
 	var race := TRIALS.measured_guard.Guard.race_runner(game_state, group_name, own_candidates, opponent_candidates) if preserve_race else {}
 	var shot_race := TRIALS.lead_shot.shot_race(game_state, group_name, own_candidates, opponent_candidates) if race_shot else {}
 	var return_home := _early_home(game_state, group_name, opponent_candidates) if early_return else {}
@@ -704,6 +714,9 @@ static func search(
 		"best_worst_recording": (best_full.get("worst_recording", {}) as Dictionary).duplicate(true),
 		"ranked_results": ranked,
 	}
+	if tactical_settings.get("audit_proposal_replies", false):
+		diagnostics.insertion = insertion
+		diagnostics.audit_replies = opponent_candidates.map(func(row): return row.actions)
 	if not learned.is_empty():
 		diagnostics.learned_proposal = learned
 		if timing:
@@ -1084,6 +1097,23 @@ static func _threatens_kill(state: Dictionary, orders: Dictionary) -> bool:
 				if unit.health > 0 and damage.get(cell, 0) >= unit.health:
 					return true
 	return false
+
+
+## E05 only. Keep at least one candidate with enough estimated damage to
+## intercept a visible Command holder. Actual damage still requires simulation.
+static func _insertion_slot(view: Dictionary, side: String, other: String, candidates: Array) -> int:
+	const Damage = preload("res://src/simulation/damage_footprint.gd")
+	var last := candidates.size() - 1
+	var holders := PureStateCommandHexRules.occupants_on_enemy_command(view, other, side, view.command_hexes)
+	if holders.is_empty():
+		return last
+	var home: Array = view.command_hexes[side]
+	var cell := Vector2i(home[0], home[1])
+	var hp: int = TurnExecutionCore.find_unit_by_id(view, holders.front()).unit.health
+	for index in range(last, -1, -1):
+		if Damage.estimate(view, candidates[index].actions).get(cell, 0) < hp:
+			return index
+	return last if last > 0 else -1
 
 
 ## Keep one stationary order for the current holder if the entire beam

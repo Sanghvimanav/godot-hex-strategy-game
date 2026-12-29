@@ -71,4 +71,26 @@ static func run_all(tests: Node) -> bool:
 		elif outcome.winner != "terran" or (skill == "sacrifice" and 1 not in replay.casualties[0]):
 			tests._fail("The scripted %s wins, even with the Marine sacrifice" % skill)
 			return false
+	# A synthetic linear proposal moves toward home, displacing the only winning shot.
+	const Arena = preload("res://src/battle/arena_playtest_scenario.gd")
+	var interception := Positions.position("interception")
+	var model := {"format": "tactical_orders_v1", "epoch": 1, "rows": 1, "parent": null,
+		"plan_sha256": "0".repeat(64), "source_id": "fixture", "datasets": {"fixture": []},
+		"ancestry": [], "weights": [1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0]}
+	var file := FileAccess.create_temp(FileAccess.READ_WRITE, "interception", "json")
+	file.store_string(JSON.stringify(model))
+	file.flush()
+	var settings := Arena.search_settings(Arena.SENTINEL, "handwritten")
+	var path := file.get_path_absolute()
+	settings.proposal_checkpoint = {"path": path, "sha256": FileAccess.get_sha256(path)}
+	var last := GameplayAI.new().plan_turn(interception.world, "last", 1, "terran", "zerg", settings)
+	settings.protect_command_shots = true
+	var guard := GameplayAI.new().plan_turn(interception.world, "guard", 1, "terran", "zerg", settings)
+	var answer := Puzzles.evaluate(interception.world, "terran", guard.actions, [interception.orders.zerg])
+	if not last.valid or not guard.valid or not last.diagnostics.learned_proposal.replaced \
+			or last.diagnostics.learned_proposal != guard.diagnostics.learned_proposal \
+			or last.diagnostics.ranked_results.size() != 4 or guard.diagnostics.ranked_results.size() != 4 \
+			or answer.best_orders.has(last.actions) or answer.selected[0].winner != "terran":
+		tests._fail("Only the opt-in slot rule preserves the winning interception at fixed width")
+		return false
 	return true
