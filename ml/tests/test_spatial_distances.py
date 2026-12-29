@@ -71,7 +71,7 @@ class DistanceTest(unittest.TestCase):
         from spatial_distances import explain
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         godot = os.environ["GODOT"]
-        args = folder, synthetic_pair(folder, godot), godot, folder / "verify.log"
+        args = folder, synthetic_pair(folder, godot), godot, self.enterContext((folder / "verify.log").open("w"))
         pair = verify_pair(export_pair(*args), *args)
         for row in pair["rows"][:2]:
             orders = row["inputs"]["legal_actions"]
