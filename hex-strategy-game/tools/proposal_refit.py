@@ -7,6 +7,7 @@ import time
 
 from proposal_budget import Deadline
 from full_game_dev import digest
+from proposal_comparison import rehearse, team_digest, verify_pair
 from handwritten_arena import clean_revision
 from proposal_model import FORMAT, examples_for, features, fit_epochs
 
@@ -85,8 +86,6 @@ def fit(corpus, output_dir, *, seed, epochs=3, resume=None, limit=None, repeat=F
 
 
 def replay(godot, folder, descriptor, *, budget=None):
-    from proposal_comparison import rehearse, verify_pair
-
     budget = budget or Deadline(45)
     plan, attempt = rehearse(folder, godot, descriptor, budget=budget)
     verify_pair(plan, folder, godot, budget.remaining())
@@ -137,16 +136,13 @@ def compare(godot, folder, control, reference, *, parity=None, rehearsal_seconds
 
 
 def differences(left, right):
-    def orders(actions):
-        return digest(sorted(actions, key=lambda action: action["unit_id"]))
-
     seats = {}
     for side in ("terran", "zerg"):
         a, b = left[side], right[side]
         if a["inputs_sha256"] != b["inputs_sha256"]:
             raise ValueError("unmatched replay observations or legal orders")
         seats[side] = dict(control=a, reference=b, score_delta=a["score"]-b["score"],
-                           proposal_changed=orders(a["proposal"]) != orders(b["proposal"]),
-                           orders_changed=orders(a["submitted"]) != orders(b["submitted"]),
-                           candidate_changes=set(map(orders, a["candidates"])) != set(map(orders, b["candidates"])))
+                           proposal_changed=team_digest(a["proposal"]) != team_digest(b["proposal"]),
+                           orders_changed=team_digest(a["submitted"]) != team_digest(b["submitted"]),
+                           candidate_changes=set(map(team_digest, a["candidates"])) != set(map(team_digest, b["candidates"])))
     return seats

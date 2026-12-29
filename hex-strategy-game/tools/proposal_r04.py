@@ -5,10 +5,10 @@ from pathlib import Path
 
 from proposal_budget import Deadline
 from full_game_dev import digest
-from proposal_comparison import rehearse, verify_pair
+from proposal_comparison import rehearse, team_digest, verify_pair
 from proposal_dry_run import planned, validate
 from proposal_parity import check
-from proposal_r02 import paired_probes
+from proposal_r02 import paired_probes, validate_probes
 from proposal_r03 import arm_settings, fit_arms
 
 
@@ -24,26 +24,22 @@ def r04_plan():
                       diagnostics=dict(pairs=5, side="terran", reply="rest", turns=1, unfinished="unresolved")))
 
 
-def _orders(actions):
-    return digest(sorted(actions, key=lambda action: action["unit_id"]))
-
-
 def _decision(turn, side):
     learned, disabled = turn["learned"], turn["control"]
     submitted = turn[side + "_actions"]
     plans = turn["proposals"][side]["plans"]
-    proposed = _orders(learned["actions"])
-    candidates = {_orders(plan["actions"]) for plan in plans}
-    matches = [plan for plan in plans if _orders(plan["actions"]) == proposed]
+    proposed = team_digest(learned["actions"])
+    candidates = {team_digest(plan["actions"]) for plan in plans}
+    matches = [plan for plan in plans if team_digest(plan["actions"]) == proposed]
     if not matches or learned["legal_count"] != len(turn["inputs"][side]["legal_actions"]):
         raise ValueError("missing proposal or incomplete legal alternatives")
-    selected = _orders(submitted) == proposed
-    unchanged = _orders(submitted) == _orders(disabled["actions"])
+    selected = team_digest(submitted) == proposed
+    unchanged = team_digest(submitted) == team_digest(disabled["actions"])
     return dict(inputs_sha256=digest([turn["views"][side], turn["inputs"][side]]),
                 legal_count=learned["legal_count"], proposal=learned, submitted=submitted,
                 work=turn["work"][side], elapsed_ms=turn["decision_times_ms"][side], disabled=disabled,
                 proposed=True, inserted=learned["replaced"], pruned=all(p["pruned"] for p in matches),
-                candidate_change=candidates != set(map(_orders, disabled["candidates"])),
+                candidate_change=candidates != set(map(team_digest, disabled["candidates"])),
                 selected=selected, direct=selected and not unchanged, indirect=not selected and not unchanged,
                 unchanged=unchanged, fallback=turn["work"][side]["completed_stage"] == 0)
 
@@ -72,6 +68,7 @@ def _replay(godot, folder, checkpoint, frozen, budget):
 
 
 def _diagnostics(enabled, disabled):
+    validate_probes(enabled, disabled)
     effects = dict(beneficial=0, harmful=0, neutral=0, unresolved=0)
     pairs = {}
     unchanged = 0
@@ -79,11 +76,9 @@ def _diagnostics(enabled, disabled):
         pair = pairs[fact] = {}
         for phase in ("before", "after"):
             on, off = probe[phase], disabled[fact][phase]
-            if any(on[key] != off[key] for key in ("observation", "reply", "alternatives")):
-                raise ValueError("unmatched diagnostic observation, reply or alternatives")
             a, = on["selected"]
             b, = off["selected"]
-            if _orders(on["orders"]) == _orders(off["orders"]):
+            if team_digest(on["orders"]) == team_digest(off["orders"]):
                 if a != b:
                     raise ValueError("unchanged orders have different outcomes")
                 effect = "unchanged"

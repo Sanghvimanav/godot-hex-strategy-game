@@ -42,6 +42,15 @@ def paired_probes(godot, checkpoint, *, budget=None):
     return pairs
 
 
+def validate_probes(left, right):
+    """Each arm must face the same legal choices and scripted reply."""
+    for fact in EXPECTED_SWITCH:
+        for phase in ("before", "after"):
+            a, b = left[fact][phase], right[fact][phase]
+            if any(a[k] != b[k] for k in ("observation", "reply", "alternatives")):
+                raise ValueError(f"unmatched diagnostic controls for {fact} {phase}")
+
+
 def r02_plan():
     import proposal_refit
     import tactical_policy
@@ -94,11 +103,7 @@ def rehearse_r02(record, godot, folder, corpus):
                 or seat["private_orders"] != seat["arena"]["submitted"]):
             raise ValueError("private orders influenced B")
 
-    for fact in EXPECTED_SWITCH:
-        for phase in ("before", "after"):
-            a, b = (pairs[arm][fact][phase] for arm in ("A", "B"))
-            if any(a[k] != b[k] for k in ("observation", "reply", "alternatives")):
-                raise ValueError("unmatched diagnostic positions or replies")
+    validate_probes(pairs["A"], pairs["B"])
     validate(record, r02_plan())
     return dict(**checkpoints, corpus_sha256=corpus.sha256, datasets=models["A"]["datasets"],
                 parity=parity, pairs=pairs)

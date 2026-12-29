@@ -144,7 +144,7 @@ def verify_pair(plan, folder, godot, remaining_seconds):
     return attempt
 
 
-def _orders(actions):
+def team_digest(actions):
     # Array order is incidental to a simultaneous submission.
     return digest(sorted(actions, key=lambda a: a["unit_id"]))
 
@@ -160,13 +160,13 @@ def _game(seed, game, side, timings):
         timings["learned"].append(turn["decision_times_ms"][side])
         timings["control"].append(turn["decision_times_ms"][other])
         timings["matched_control"].append(turn["control"]["elapsed_ms"])
-        live = {_orders(p["actions"]) for p in turn["proposals"][side]["plans"]}
-        baseline = {_orders(actions) for actions in turn["control"]["candidates"]}
-        submitted = _orders(turn[side + "_actions"])
+        live = {team_digest(p["actions"]) for p in turn["proposals"][side]["plans"]}
+        baseline = {team_digest(actions) for actions in turn["control"]["candidates"]}
+        submitted = team_digest(turn[side + "_actions"])
         row["candidate_changes"] += live != baseline
         row["replacements"] += turn["learned"]["replaced"]
-        row["learned_selected"] += submitted == _orders(turn["learned"]["actions"])
-        if submitted != _orders(turn["control"]["actions"]):
+        row["learned_selected"] += submitted == team_digest(turn["learned"]["actions"])
+        if submitted != team_digest(turn["control"]["actions"]):
             row["order_changes"] += 1
             if row["first_change"] is None:
                 row["first_change"] = turn["turn"]

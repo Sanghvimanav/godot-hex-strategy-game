@@ -74,11 +74,19 @@ static func _valid_weight(weight: Variant) -> bool:
 
 static func propose(view: Dictionary, inputs: Dictionary, model: Dictionary, trace: Variant = null, timing: Variant = null) -> Dictionary:
 	var started := Time.get_ticks_usec()
-	var tactical := Tactical.new() if model.format == Tactical.FORMAT else null
+	var scorer: Callable
 	var spatial: Spatial
-	if model.format == Spatial.FORMAT:
-		spatial = Spatial.new()
-		spatial.embed(view, inputs, model)
+	var linear: LinearScorer
+	match model.format:
+		Spatial.FORMAT:
+			spatial = Spatial.new()
+			spatial.embed(view, inputs, model)
+			scorer = spatial.score.bind(trace)
+		SYNTHETIC:
+			scorer = _move_score.bind(model.move_bonus, trace)
+		_:
+			linear = LinearScorer.new(view, inputs, model)
+			scorer = linear.score.bind(trace)
 	var choices := {}
 	for action in inputs.legal_actions:
 		if not choices.has(action.unit_id):
@@ -90,73 +98,89 @@ static func propose(view: Dictionary, inputs: Dictionary, model: Dictionary, tra
 		for uid in choices:
 			var best := -INF
 			for option in choices[uid]:
-				var score := _score(view, inputs, model, option, team, trace, spatial, tactical)
+				var score: float = scorer.call(option, team)
 				if score > best:
 					team[uid] = option
 					best = score
 	var total := 0.0
 	for order in team.values():
-		total += _score(view, inputs, model, order, team, trace, spatial, tactical)
-	if (spatial or tactical) and timing != null:
-		var encoding := spatial.encoding_usec if spatial else tactical.encoding_usec
+		total += scorer.call(order, team)
+	if timing != null and (spatial or (linear and linear.tactical)):
+		var encoding := spatial.encoding_usec if spatial else linear.tactical.encoding_usec
 		timing.encoding += encoding
 		timing.inference = Time.get_ticks_usec() - started - encoding
 	return {"format": model.format, "input_schema": model.input_schema,
 		"actions": team.values(), "legal_count": inputs.legal_actions.size(), "score": total}
 
 
-static func _distance(a: Array, b: Array) -> int:
-	return HexGrid.hex_distance(a[0], a[1], b[0], b[1])
-
-
-static func _score(view: Dictionary, inputs: Dictionary, model: Dictionary, order: Dictionary, team: Dictionary, trace: Variant, spatial: Spatial, tactical: Tactical) -> float:
-	if spatial:
-		return spatial.score(order, team, trace)
-	if model.format == SYNTHETIC:
-		var moving := int(not order.path.is_empty())
-		var bonus: float = moving * model.move_bonus
-		if trace != null:
-			trace.append({"features": [moving], "score": bonus})
-		return bonus
-	var weights: Array = model.weights
-	var side: String = view.observer_group
-	var own_index := int(view.groups[0].name != side)
-	var enemy: Dictionary = view.groups[1 - own_index]
-	var unit: Dictionary = TurnExecutionCore.find_unit_by_id(view, order.unit_id).unit
-	var capabilities: Dictionary = inputs.capabilities[str(int(order.unit_id))]
-	var action: Dictionary = capabilities.actions[order.action_key]
-	var target: Array = order.end_point
-	var move := int(not order.path.is_empty())
-	var home: Array = view.command_hexes[side]
-	var goal: Array = view.command_hexes[enemy.name]
-	var nearest := 12
-	for visible in enemy.units:
-		nearest = mini(nearest, _distance(target, visible.cell))
-	var same := 0
-	var adjacent := 0
-	var overlap := 0
-	for uid in team:
-		if uid == order.unit_id:
-			continue
-		var distance := _distance(target, team[uid].end_point)
-		same += int(distance == 0)
-		adjacent += int(distance == 1)
-		overlap += int(move == 1 and not team[uid].path.is_empty() and distance == 0)
-	var features := [
-		move, int(action.type.begins_with("fast")), action.get("max_range", 0),
-		action.get("damage", 0), action.get("energy_consumption", 0),
-		action.get("stun_duration", 0), action.get("recharge", 0),
-		move * unit.health / 4.0, move * unit.energy / 4.0, move * capabilities.sight_range / 4.0,
-		move * (_distance(unit.cell, goal) - _distance(target, goal)),
-		move * (_distance(unit.cell, home) - _distance(target, home)),
-		int(target == goal), int(target == home), int(nearest == 0), int(nearest == 1),
-		same, adjacent, overlap,
-	]
-	if tactical:
-		tactical.append_features(features, model.settings.groups, view, inputs, order, team)
-	var score := 0.0
-	for index in features.size():
-		score += features[index] * weights[index]
+static func _move_score(order: Dictionary, _team: Dictionary, move_bonus: float, trace: Variant) -> float:
+	var moving := int(not order.path.is_empty())
+	var bonus := moving * move_bonus
 	if trace != null:
-		trace.append({"features": features, "score": score})
-	return score
+		trace.append({"features": [moving], "score": bonus})
+	return bonus
+
+
+class LinearScorer:
+	var view: Dictionary
+	var inputs: Dictionary
+	var weights: Array
+	var tactical: Tactical
+	var groups: Dictionary
+	var enemy: Dictionary
+	var home: Array
+	var goal: Array
+
+	func _init(observation: Dictionary, options: Dictionary, model: Dictionary):
+		view = observation
+		inputs = options
+		weights = model.weights
+		if model.format == Tactical.FORMAT:
+			tactical = Tactical.new()
+			groups = model.settings.groups
+		var side: String = view.observer_group
+		var own_index := int(view.groups[0].name != side)
+		enemy = view.groups[1 - own_index]
+		home = view.command_hexes[side]
+		goal = view.command_hexes[enemy.name]
+
+	func _distance(a: Array, b: Array) -> int:
+		return HexGrid.hex_distance(a[0], a[1], b[0], b[1])
+
+	func score(order: Dictionary, team: Dictionary, trace: Variant) -> float:
+		var unit: Dictionary = TurnExecutionCore.find_unit_by_id(view, order.unit_id).unit
+		var capabilities: Dictionary = inputs.capabilities[str(int(order.unit_id))]
+		var action: Dictionary = capabilities.actions[order.action_key]
+		var target: Array = order.end_point
+		var move := int(not order.path.is_empty())
+		var nearest := 12
+		for visible in enemy.units:
+			nearest = mini(nearest, _distance(target, visible.cell))
+		var same := 0
+		var adjacent := 0
+		var overlap := 0
+		for uid in team:
+			if uid == order.unit_id:
+				continue
+			var distance := _distance(target, team[uid].end_point)
+			same += int(distance == 0)
+			adjacent += int(distance == 1)
+			overlap += int(move == 1 and not team[uid].path.is_empty() and distance == 0)
+		var features := [
+			move, int(action.type.begins_with("fast")), action.get("max_range", 0),
+			action.get("damage", 0), action.get("energy_consumption", 0),
+			action.get("stun_duration", 0), action.get("recharge", 0),
+			move * unit.health / 4.0, move * unit.energy / 4.0, move * capabilities.sight_range / 4.0,
+			move * (_distance(unit.cell, goal) - _distance(target, goal)),
+			move * (_distance(unit.cell, home) - _distance(target, home)),
+			int(target == goal), int(target == home), int(nearest == 0), int(nearest == 1),
+			same, adjacent, overlap,
+		]
+		if tactical:
+			tactical.append_features(features, groups, view, inputs, order, team)
+		var total := 0.0
+		for index in features.size():
+			total += features[index] * weights[index]
+		if trace != null:
+			trace.append({"features": features, "score": total})
+		return total
