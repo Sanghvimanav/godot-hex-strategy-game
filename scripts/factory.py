@@ -442,7 +442,7 @@ def review_gate(result, pr, ticket, review_id):
         lines = review["body"].splitlines()
         if (review["id"] != review_id or review["user"]["login"] != PROJECT.split("/")[0]
                 or review["created_at"] != review["updated_at"] or lines[:4] != expected
-                or any("<!-- hex-" in line for line in lines[4:])):
+                or any("<!-- hex-" in line for line in lines[5:])):
             return dict(result, task="hold")
         if not trusted_checks(pr):
             return dict(result, task="hold")
@@ -468,6 +468,8 @@ def review_gate(result, pr, ticket, review_id):
               discussion(f'issues/{ticket["number"]}/comments'),
               discussion(f"pulls/{number}/comments")]
     result["review_context"] = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    if review_id is not None and lines[4:5] != [f'<!-- hex-context:{result["review_context"]} -->']:
+        return dict(result, task="hold")
     return result
 
 
