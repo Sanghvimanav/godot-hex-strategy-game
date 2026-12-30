@@ -27,8 +27,14 @@ training, neural checkpoints, fresh validation, sealed or human games here.
 Record unsupported objectives as proposals requiring a separate adapter.
 
 Validate the proposed JSON object with milestone_ticket and entry via stdin.
-The draft command reads controller history and checks policy compatibility.
-It never queues games. Preview reads the first eligible live ticket. Neither
+Finalize the experiment ticket before drafting. The draft command checks
+controller history and policy, reads the ticket from GitHub and returns a
+copy of the proposed entry with `ticket_sha256`. This digest covers the
+project, issue number, exact title and body, including whitespace. Draft
+writes nothing to GitHub or the controller. Use the returned `entry` in the
+planning comment and owner-reviewed main configuration. Use the matching
+`binding` for the private permit. Preview reads the first eligible live ticket.
+Neither command
 guarantees capacity, executable availability, private permission or success.
 
 ```sh
@@ -45,6 +51,15 @@ root. Its scope must equal factory-development. expires_at is an ISO timestamp
 with offset. bindings maps decimal ticket strings to the exact digest from
 draft. The digest covers project, parent and entire entry. Recheck preview
 against the approved digest. Regenerating a plan changes its digest.
+
+A missing digest or changed ticket stops admission. The bridge checks ticket
+identity again at delivery and after closure. The receipt identifies the
+entire approved entry. A changed closed ticket or old receipt leaves an
+evidence gap. Stop for owner review. A revised comparison needs a new draft,
+unused experiment IDs and fresh approvals. GitHub reads and writes are
+separate, so an edit can race a comment or closure. Reconcile any such
+partial delivery before continuing.
+
 Only the owner can enable the task and approve a running controller.
 No task creates a root, grants permission, starts or resumes the controller.
 Pause or stop the controller for immediate interruption. Disabling the task
