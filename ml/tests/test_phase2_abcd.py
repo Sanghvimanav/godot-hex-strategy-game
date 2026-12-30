@@ -90,12 +90,14 @@ class MatchedComparison(unittest.TestCase):
 
     def analyze(self, *options):
         return subprocess.run([sys.executable, TOOLS / "phase2_abcd.py", *options, *self.arms],
-                              cwd=self.root, env=self.env, capture_output=True, text=True)
+                              cwd=TOOLS.parents[1], env=self.env, capture_output=True, text=True)
 
     def test_openings_are_matched_before_resampling(self):
         process = self.analyze()
         self.assertEqual(process.returncode, 0, process.stderr)
         data = json.loads(process.stdout)
+        self.assertFalse(data["replay_transport_changed"])
+        self.assertFalse(data["reply_verification_changed"])
         self.assertEqual(data["arms"]["A"]["primary"]["interval"], [.5, .5])
         effects = data["contrasts"]
         self.assertEqual(effects["B-A"]["primary"], dict(mean=1/12, interval=[0, .25],
@@ -154,24 +156,9 @@ class MatchedComparison(unittest.TestCase):
         self.reject_change("games", lambda x: x["primary"].update(mean=0))
 
     def test_only_the_declared_replay_change_can_separate_ab_from_cd(self):
-        # Temporary tree objects reference public blob IDs. No history or measured data needed.
-        def git(*args):
-            return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
-                                            *args], cwd=self.root, env=self.env, text=True).strip()
-
-        git("init", "--quiet")
-        files = ("hex-strategy-game/tools/economy_transfer.py", "hex-strategy-game/tools/tactical_six.py",
-                 "ml/tests/test_tactical_six.py")
-
-        def commit(*blobs):
-            for path, blob in zip(files, blobs):
-                git("update-index", "--add", "--cacheinfo", "100644", blob, path)
-            return git("commit-tree", git("write-tree", "--missing-ok"), "-m", "fixture")
-
-        original = commit("b47792311c299b358377f73364a338162290567f", "d01d0d43c4936ec9551d588dbb8379e11960549b",
-                          "adac666ada1eb4dff76194b91df790af34619b34")
-        revised = commit("fa3f7ae0800f2a2d2d88ca344e17a0e28fd47394", "83a736f141295becddce28f955324454edd3b835",
-                         "0eea2968c86db6c02934516b4f76862ef6a5a949")
+        original = "2bc8bd3a3aa9143f73fc14d564489100bff0d7df"
+        revised = "20aa3d0ccdc657614e845832adb81685264d393e"
+        transport_only = "9f7ba5b00403768045a87407e2f34aa1900f193b"
 
         def bind(folder, revision):
             plan = json.loads((folder / "frozen.json").read_bytes())
@@ -183,14 +170,21 @@ class MatchedComparison(unittest.TestCase):
         for folder in self.arms:
             bind(folder, original if folder.name in "AB" else revised)
         self.assertNotEqual(self.analyze().returncode, 0)
+        for folder in self.arms[2:]:
+            bind(folder, transport_only)
+        self.assertNotEqual(self.analyze("--replay-revisions", original, transport_only).returncode, 0)
+        for folder in self.arms[2:]:
+            bind(folder, revised)
         reviewed = self.analyze("--replay-revisions", original, revised)
+        # A shallow checkout must fail closed when it cannot inspect the commits.
+        if any(subprocess.run(["git", "cat-file", "-e", rev], cwd=TOOLS, env=self.env,
+                              capture_output=True).returncode for rev in (original, revised)):
+            self.assertNotEqual(reviewed.returncode, 0)
+            self.assertEqual(reviewed.stdout, "")
+            return
         self.assertEqual(reviewed.returncode, 0, reviewed.stderr)
         self.assertTrue(json.loads(reviewed.stdout)["replay_transport_changed"])
+        self.assertTrue(json.loads(reviewed.stdout)["reply_verification_changed"])
         self.assertNotIn(revised, reviewed.stdout)
         bind(self.arms[1], revised)
         self.assertNotEqual(self.analyze("--replay-revisions", original, revised).returncode, 0)
-        bind(self.arms[1], original)
-        unrelated = commit("d"*40)
-        for folder in self.arms[2:]:
-            bind(folder, unrelated)
-        self.assertNotEqual(self.analyze("--replay-revisions", original, unrelated).returncode, 0)
