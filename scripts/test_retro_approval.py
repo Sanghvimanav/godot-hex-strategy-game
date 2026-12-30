@@ -138,6 +138,10 @@ class RetroApproval(unittest.TestCase):
         self.report["body"] += "\n"+self.line()+"\n"+self.line()
         self.assertEqual(self.run_task()["task"], "complete")
 
+    def test_ambiguous_approval_report_holds_planning(self):
+        self.report["body"] += "\n" + self.line()
+        self.assertEqual(self.run_task("plan")["task"], "hold")
+
     def test_helper_round_trip_and_existing_test(self):
         import retro_approval
         report = dict(task="retro", marker=self.marker, tickets=[1], main="base", training_frozen=False)
@@ -146,6 +150,7 @@ class RetroApproval(unittest.TestCase):
                 retro_approval.subprocess, "check_output", return_value="") as files:
             line = retro_approval.prepare("retro", 11, "development", "test", self.path)
             self.assertEqual(line, self.line())
+            self.assertEqual(files.call_args.args[0][0], "/usr/bin/git")
             files.return_value = "100644 blob existing"
             with self.assertRaises(ValueError):
                 retro_approval.prepare("retro", 11, "development", "test", self.path)

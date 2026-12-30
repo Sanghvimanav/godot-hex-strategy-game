@@ -199,17 +199,17 @@ def report(task, config, main, today):
                 return dict(task=gate, main=main, ticket=number)
             if gate:
                 break
-    pages = gh("api", "--paginate", "--slurp",
-               f"repos/{PROJECT}/issues/{parent}/comments?per_page=100")
-    comments = [c for page in pages for c in page
-                if c["user"]["login"] == PROJECT.split("/")[0]]
+    comments = owner_comments(parent)
     if gate in ("creator-test", "evidence-gap"):
         marker = f"<!-- hex-{gate}:{parent}:{number} -->"
         if any(c["body"].startswith(marker) for c in comments):
             return {"task": "waiting", "main": main}
         return dict(task=gate, main=main, ticket=parent, source=number, marker=marker)
     if task == "plan":
-        for entry in retro_entries(config, comments):
+        approved = retro_entries(config, comments, planning=True)
+        if approved is None:
+            return dict(task="hold", main=main)
+        for entry in approved:
             n = entry["number"]
             item = gh("issue", "view", str(n), "-R", PROJECT, "--json", "number,state,stateReason")
             if item["number"] != n or item["state"] != "CLOSED":
@@ -361,7 +361,8 @@ def work_entries(config, task):
     yield from retro_entries(config, owner_comments(parent))
 
 
-def retro_entries(config, comments):
+def retro_entries(config, comments, *, planning=False):
+    entries = []
     parent = config["milestone_ticket"]
     seen = {parent, *(e["number"] for e in config["tickets"])}
     for comment in comments:
@@ -371,15 +372,18 @@ def retro_entries(config, comments):
             continue
         approvals = [m for line in lines[1:] if (m := APPROVAL.fullmatch(line))]
         if len({m[2] for m in approvals}) != len(approvals):
+            if planning:
+                return None
             continue
         for m in approvals:
             n, category, path = int(m[1]), m[3], m[4]
             if n in seen:
                 continue
             seen.add(n)
-            yield dict(number=n, kind="engineering", scope=RETRO_LIMITS[category][2],
-                       retro_auto_merge=config.get("retro_auto_merge", True),
-                       retro=(lines[0], m[0], m[2], category, path))
+            entries.append(dict(number=n, kind="engineering", scope=RETRO_LIMITS[category][2],
+                                retro_auto_merge=config.get("retro_auto_merge", True),
+                                retro=(lines[0], m[0], m[2], category, path)))
+    return entries
 
 
 def retro_allowed(ticket, entry):

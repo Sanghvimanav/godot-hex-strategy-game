@@ -47,7 +47,11 @@ exit 17
         self.git("worktree", "add", "-q", "--detach", self.work)
 
     def git(self, *args):
-        subprocess.run(["/usr/bin/git", *args], cwd=self.root, check=True)
+        subprocess.run(
+            ["/usr/bin/git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", *args],
+            cwd=self.root, check=True,
+            env={"PATH": "/usr/bin:/bin", "HOME": str(self.root), "GIT_CONFIG_NOSYSTEM": "1"},
+        )
 
     def invoke(self, *args, work=None):
         return subprocess.run(
