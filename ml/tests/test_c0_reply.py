@@ -36,6 +36,43 @@ class ReplyTest(unittest.TestCase):
         self.assertEqual(model, other)
         self.assertAlmostEqual(changed["held"]["accuracy"], 5/6)
 
+    def test_empty_reply_plan_requires_active_stun_on_every_visible_opponent(self):
+        import hashlib
+        import tempfile
+        from c0_reply import verify_samples
+
+        view = pair(10202)[0]["history"][0]["terran"]["state"]
+        enemy = view["groups"][1]
+        actor, other = enemy["units"][:2]
+        stun = dict(kind="Stun", duration=1, pending_first_tick=False)
+        actor.update(is_active=True, effects=[stun])
+        enemy["units"] = [actor]
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "model"
+            file.write_text('{"format":"c0_reply_v1"}')
+            sha = hashlib.sha256(file.read_bytes()).hexdigest()
+            descriptor = dict(path=str(file), sha256=sha)
+            trace = dict(sha256=sha, evaluations=0, sample={}, width=1, pool_size=1, selected=[0])
+
+            def check(**changes):
+                turn = dict(reply=dict(trace, **changes), views=dict(terran=view))
+                verify_samples(descriptor, [dict(challenger_group="terran", history=[turn])])
+
+            check()
+            for change in [dict(selected=[]), dict(selected=[1]), dict(width=0),
+                           dict(pool_size=2), dict(sample=dict(unit_id=4)), dict(evaluations=1)]:
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    check(**change)
+            for effects in [[], [dict(stun, pending_first_tick=True)], [dict(stun, duration=0)],
+                            [dict(stun, kind="Slow")]]:
+                actor["effects"] = effects
+                with self.subTest(effects=effects), self.assertRaises(ValueError):
+                    check()
+            actor["effects"] = [stun]
+            enemy["units"].append(other)
+            with self.assertRaises(ValueError):
+                check()
+
     def test_engine_ranks_observed_actions_and_checks_samples(self):
         import hashlib
         import json
