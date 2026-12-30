@@ -55,6 +55,8 @@ class _Comparison(TacticalPairs):
             raise ValueError("shared reply must use the challenger policy")
         if (reply is not None) != (ablation in ("D", "F")):
             raise ValueError("reply checkpoint required exclusively for D and F")
+        if ablation == "D" and json.loads(Path(reply["path"]).read_bytes()).get("format") != "c0_reply_v1":
+            raise ValueError("D requires a dedicated reply checkpoint")
         if reply is not None:
             self.extra["reply"] = reply
         self.checkpoint = checkpoint

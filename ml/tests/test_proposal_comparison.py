@@ -389,7 +389,7 @@ class ComparisonTest(unittest.TestCase):
                 opts = turn["work"][game[team]]["effective_settings"]
                 self.assertLessEqual(trace["width"], opts["opponent_max_plans"])
                 self.assertEqual(opts.get("reply_checkpoint"), reply if team == "challenger_group" else None)
-        for arm, descriptor in [("C", reply), ("D", None), ("D", value)]:
+        for arm, descriptor in [("C", reply), ("D", None), ("D", value), ("D", self.checkpoint)]:
             with self.assertRaisesRegex(ValueError, "reply"):
                 comparison.rehearse(self.root / arm, self.godot, self.checkpoint,
                                     control=control, ablation=arm, value=value, reply=descriptor)

@@ -18,6 +18,8 @@ static func _layer(layer: Dictionary, prefix: String, width: int, count: int) ->
 
 
 static func valid(model: Dictionary) -> bool:
+	if model.has("_encoder") or model.has("_weights"):
+		return false
 	if model.get("format") not in [FORMAT, FULL, MAP] or not model.get("project") is Dictionary or not model.get("head") is Dictionary:
 		return false
 	for key in ["policy_sha256", "train_sha256"]:

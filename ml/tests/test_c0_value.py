@@ -96,6 +96,8 @@ class C0ValueTest(unittest.TestCase):
         source = policy()
         model, _ = fit(train, held, self.reservation, source, full=True, evidence=evidence(train, held))
         self.assertEqual(model["format"], FULL)
+        for field in ("_encoder", "_weights"):
+            self.assertFalse(valid(dict(model, **{field: None})))
         self.assertTrue(valid(model))
         for key in ("convs.0.weight", "convs.1.weight", "qkv.weight"):
             self.assertEqual(model["spatial"][key], source["weights"][key])
@@ -108,6 +110,7 @@ class C0ValueTest(unittest.TestCase):
         from ml.tests.test_phase2_replies import run_scene
         train, held = [reference(10202)], [reference(10201)]
         model, _ = fit(train, held, self.reservation, policy(), full=True, evidence=evidence(train, held))
+        self.assertEqual(run_scene("../tests/c0_value", dict(model, _encoder=None)), [])
         samples = run_scene("../tests/c0_value", model)
         self.assertEqual(len(samples), 4)
         for sample in samples:

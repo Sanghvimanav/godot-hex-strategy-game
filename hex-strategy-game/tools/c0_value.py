@@ -25,6 +25,8 @@ RECIPE = dict(seed=225, updates=150, rate=.01, decay=.01)
 def valid(model):
     if not isinstance(model, dict) or model.get("format") not in (FORMAT, FULL, MAP) or model.get("recipe") != RECIPE:
         return False
+    if "_encoder" in model or "_weights" in model:
+        return False
     for key in ("policy_sha256", "train_sha256"):
         pin = model.get(key)
         if not isinstance(pin, str) or not re.fullmatch("[0-9a-f]{64}", pin):
