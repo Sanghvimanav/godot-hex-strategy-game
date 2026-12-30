@@ -122,6 +122,8 @@ factory lock for your entire run. Never reacquire or remove it. Recheck fresh
 admission before every write.
 For supporting GitHub reads use python3.11 -B scripts/factory_dispatch.py --status
 from the trusted checkout, which reads fresh admission, ticket and PR metadata.
+The dispatcher fetched the pinned Git objects. Use git show SHA:PATH for main,
+the local checkout for trusted tools, and gh with explicit -R for additional reads.
 Use quoted API paths, structured JSON and the canonical repository URL without a
 trailing slash. Never pipe numeric IDs into text filters. Do not change the trusted checkout.
 After a rework claim use the documented claimed transition. Use the exact build,
@@ -150,13 +152,25 @@ def preflight(role, job):
     metadata = factory.gh("api", "repos/" + factory.PROJECT)
     if metadata["private"] is not False or metadata["full_name"] != factory.PROJECT:
         raise RuntimeError("Expected the approved public project")
-    if role == "preview":
+    revisions = [job["main"]]
+    if "head" in job:
+        revisions.append(job["head"])
+    if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in revisions):
+        raise ValueError("Expected pinned commit IDs")
+    subprocess.run(
+        ["/usr/bin/git", "fetch", "--no-tags", "origin", *revisions],
+        check=True,
+        cwd=ROOT,
+        timeout=90,
+    )
+    for sha in revisions:
         subprocess.run(
-            ["/usr/bin/git", "fetch", "--no-tags", "origin", job["main"], job["head"]],
+            ["/usr/bin/git", "cat-file", "-e", sha + "^{commit}"],
             check=True,
             cwd=ROOT,
-            timeout=90,
+            timeout=15,
         )
+    if role == "preview":
         flags = ["--sandbox", "read-only"]
     else:
         flags = ["--approve-for-me", "--subagents"]
@@ -236,10 +250,28 @@ def main():
             job["repository"] = factory.gh("api", "repos/" + factory.PROJECT)[
                 "visibility"
             ]
+            job["ticket_details"] = factory.gh(
+                "issue",
+                "view",
+                str(job["ticket"]),
+                "-R",
+                factory.PROJECT,
+                "--json",
+                "number,title,body,state,url,labels,assignees,blockedBy,closedByPullRequestsReferences",
+            )
             job["ticket_comments"] = factory.discussion(
                 f'issues/{job["ticket"]}/comments'
             )
             if "pr" in job:
+                job["pr_details"] = factory.gh(
+                    "pr",
+                    "view",
+                    str(job["pr"]),
+                    "-R",
+                    factory.PROJECT,
+                    "--json",
+                    "number,title,body,author,baseRefOid,headRefOid,state,files,statusCheckRollup",
+                )
                 job["pr_comments"] = factory.discussion(f'issues/{job["pr"]}/comments')
                 job["reviews"] = factory.discussion(f'pulls/{job["pr"]}/reviews')
         print(json.dumps(job))

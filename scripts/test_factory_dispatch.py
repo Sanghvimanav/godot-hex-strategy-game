@@ -223,3 +223,60 @@ class Routing(unittest.TestCase):
         self.assertEqual(settings["WorkingDirectory"], str(dispatch.ROOT))
         self.assertEqual(settings["ProgramArguments"][-1], "--run")
         self.assertEqual(settings["StartInterval"], 30)
+
+
+class WorkerInputs(unittest.TestCase):
+    def test_pinned_revisions_fetched_before_each_role(self):
+        import subprocess
+
+        public = dict(private=False, full_name=factory.PROJECT)
+        base, head = "a" * 40, "b" * 40
+        for role in ("build", "preview", "review", "rework", "owner"):
+            job = {"main": base} if role == "build" else {"main": base, "head": head}
+            with self.subTest(role=role), patch.object(
+                dispatch.shutil, "which", return_value="/bin/codex"
+            ), patch.object(factory, "gh", return_value=public), patch.object(
+                subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    [], 0, "Logged in using ChatGPT", ""
+                ),
+            ) as run:
+                dispatch.preflight(role, job)
+                self.assertEqual(
+                    run.call_args_list[1].args[0],
+                    ["/usr/bin/git", "fetch", "--no-tags", "origin", *job.values()],
+                )
+                self.assertEqual(
+                    [c.args[0][-1] for c in run.call_args_list[2:]],
+                    [sha + "^{commit}" for sha in job.values()],
+                )
+
+    def test_status_supplies_complete_ticket_and_publication_context(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import sys
+
+        job = dict(task="rework", ticket=307, pr=312)
+
+        def gh(*args):
+            if args[0] == "issue":
+                self.assertTrue(
+                    {"title", "body", "labels", "blockedBy"} <= set(args[-1].split(","))
+                )
+                return dict(number=307, title="Guide", body="Both links")
+            if args[0] == "pr":
+                return dict(number=312, body="Closes #307")
+            return dict(visibility="public")
+
+        with patch.object(sys, "argv", ["dispatcher", "--status"]), patch.object(
+            factory, "snapshot", return_value=job
+        ), patch.object(factory, "gh", side_effect=gh), patch.object(
+            factory, "discussion", return_value=[]
+        ), redirect_stdout(
+            StringIO()
+        ) as out:
+            dispatch.main()
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["ticket_details"]["body"], "Both links")
+        self.assertEqual(result["pr_details"]["body"], "Closes #307")
