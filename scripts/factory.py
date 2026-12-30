@@ -6,7 +6,7 @@ import json
 import re
 import subprocess
 
-from github_reads import read_json
+from github_reads import read_json, verified_reads
 
 PROJECT = "Sanghvimanav/godot-hex-strategy-game"
 REQUIRED = {"Headless test suite", "Python value-model tests"}
@@ -479,6 +479,7 @@ def review_gate(result, pr, ticket, review_id):
     return result
 
 
+@verified_reads
 def snapshot(task="work", *, review_id=None):
     # Read authorization only from the git host's main branch.
     main = gh("api", f"repos/{PROJECT}/commits/main", "--jq", ".sha | @json")

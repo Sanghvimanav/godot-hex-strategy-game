@@ -6,6 +6,7 @@ import re
 import subprocess
 
 import factory
+from github_reads import verified_reads
 
 
 def trusted_git(*args):
@@ -48,9 +49,8 @@ def claim_review(review_id):
         raise ValueError("Review already used. Reconcile manually.") from error
 
 
-def merge(pr, base, head, review_id, context):
-    # A rejected or interrupted attempt consumes the pass, even if inputs revert.
-    claim_review(review_id)
+@verified_reads
+def verify_merge(pr, base, head, review_id, context):
     if not all(re.fullmatch("[0-9a-f]{40}", sha) for sha in (base, head)):
         raise ValueError("Expected full base and head SHAs")
     project = factory.PROJECT
@@ -66,10 +66,18 @@ def merge(pr, base, head, review_id, context):
     if (latest["state"] != "OPEN" or latest["baseRefName"] != "main" or latest["baseRefOid"] != base
             or latest["headRefOid"] != head or latest["mergeStateStatus"] != "CLEAN"):
         raise ValueError("PR changed during review")
+    return job["ticket"]
+
+
+def merge(pr, base, head, review_id, context):
+    # A rejected or interrupted attempt consumes the pass, even if inputs revert.
+    claim_review(review_id)
+    ticket = verify_merge(pr, base, head, review_id, context)
+    project = factory.PROJECT
     subprocess.run(["gh", "pr", "merge", str(pr), "-R", project, "--squash",
                     "--match-head-commit", head], check=True, timeout=45)
     if (factory.gh("pr", "view", str(pr), "-R", project, "--json", "state")["state"] != "MERGED"
-            or factory.gh("issue", "view", str(job["ticket"]), "-R", project,
+            or factory.gh("issue", "view", str(ticket), "-R", project,
                           "--json", "state")["state"] != "CLOSED"):
         raise RuntimeError("Check merge and ticket state manually. Do not retry.")
 

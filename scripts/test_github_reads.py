@@ -56,7 +56,8 @@ class GitHubReads(unittest.TestCase):
 
     def test_roster_read_and_malformed_json(self):
         self.out.side_effect = ['"base"', '[{"path":"docs/agents/factory.json"}]',
-                                failure("HTTP 504"), '{"active":false}']
+                                failure("HTTP 504"), '"base"', '[{"path":"docs/agents/factory.json"}]',
+                                '{"active":false}']
         self.assertEqual(factory.snapshot()["task"], "paused")
         self.sleep.assert_called_once_with(1)
         self.out.side_effect = ["PRIVATE"]

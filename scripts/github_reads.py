@@ -1,4 +1,6 @@
 """Read-only gh adapter. Writes have separate, single-attempt call sites."""
+from contextvars import ContextVar
+from functools import wraps
 import json
 import re
 import subprocess
@@ -43,22 +45,48 @@ def classify(exc):
     return False, "unclassified CLI error"
 
 
+_group = ContextVar("github_read_group", default=False)
+
+
+class ReadFailure(RuntimeError):
+    def __init__(self, label, transient, reason, code):
+        super().__init__(f"GitHub {label} exit={code}: {reason}")
+        self.transient = transient
+
+
+def verified_reads(check):
+    """Restart the outermost read-only check. Never wrap a claim or a write."""
+    @wraps(check)
+    def verify(*args, **kwargs):
+        if _group.get():
+            return check(*args, **kwargs)
+        token = _group.set(True)
+        try:
+            for attempt in range(1, 4):
+                try:
+                    return check(*args, **kwargs)
+                except ReadFailure as exc:
+                    detail = f"{exc} attempt {attempt}/3"
+                    if not exc.transient or attempt == 3:
+                        print(detail + " (stopped)", file=sys.stderr)
+                        raise
+                    delay = 2 ** (attempt - 1)
+                    print(f"{detail} (retry in {delay}s)", file=sys.stderr)
+                    time.sleep(delay)
+        finally:
+            _group.reset(token)
+    return verify
+
+
+@verified_reads
 def read_json(*args):
     label = operation(args)
-    for attempt in range(1, 4):
-        try:
-            raw = subprocess.check_output(["gh", *args], text=True, stderr=subprocess.PIPE,
-                                          timeout=45)
-            return json.loads(raw)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-            transient, reason = classify(exc)
-            code = getattr(exc, "returncode", "timeout")
-        except (UnicodeError, json.JSONDecodeError):
-            transient, reason, code = False, "invalid JSON response", 0
-        detail = f"GitHub {label} attempt {attempt}/3 exit={code}: {reason}"
-        if not transient or attempt == 3:
-            print(detail + " (stopped)", file=sys.stderr)
-            raise RuntimeError(detail)
-        delay = 2 ** (attempt - 1)
-        print(f"{detail} (retry in {delay}s)", file=sys.stderr)
-        time.sleep(delay)
+    try:
+        raw = subprocess.check_output(["gh", *args], text=True, stderr=subprocess.PIPE,
+                                      timeout=45)
+        return json.loads(raw)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        transient, reason = classify(exc)
+        raise ReadFailure(label, transient, reason, getattr(exc, "returncode", "timeout")) from None
+    except (UnicodeError, json.JSONDecodeError):
+        raise ReadFailure(label, False, "invalid JSON response", 0) from None

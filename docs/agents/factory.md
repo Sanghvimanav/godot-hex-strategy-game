@@ -194,6 +194,8 @@ Rework and owner-only reviews still post their own comment and stop.
 
 The shared GitHub reader retries transient connection errors, timeouts and
 HTTP 408, 429, 500, 502, 503 and 504 up to twice after one and two seconds.
+A transient failure restarts the entire admission or final verification
+with one shared retry budget. Claims and writes remain outside this loop.
 Keep local stderr for diagnosis. It records the operation, attempt, exit code,
 HTTP status when supplied by gh and a safe error category. Permanent and
 unknown failures stop immediately. Never repeat a write on an error.
