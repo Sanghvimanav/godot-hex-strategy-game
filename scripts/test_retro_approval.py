@@ -73,14 +73,41 @@ class RetroApproval(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.line(kind, path)
 
-    def test_approval_never_grants_merge_or_out_of_scope_rework(self):
+    def prepare_pr(self):
         self.ticket["closedByPullRequestsReferences"] = [dict(number=12)]
         self.pr = dict(number=12, headRefOid="head", baseRefOid="base", state="OPEN",
             author=dict(login="Sanghvimanav"), isCrossRepository=False, headRefName="factory/11",
             baseRefName="main", closingIssuesReferences=[dict(url="ticket")], isDraft=False,
             mergeStateStatus="CLEAN", reviewDecision="", changedFiles=1, additions=10, deletions=0,
             files=[dict(path=self.path, changeType="ADDED")], statusCheckRollup=[
-                dict(status="COMPLETED", conclusion="SUCCESS", name=n) for n in factory.REQUIRED])
+                dict(status="COMPLETED", conclusion="SUCCESS", name=n, workflowName=workflow)
+                for n, workflow in [("Headless test suite", "Godot Tests"),
+                                    ("Python value-model tests", "Value Model Tests")]])
+
+    def test_retro_categories_enter_independent_review_for_merge(self):
+        self.prepare_pr()
+        for category, path, change in [("test", self.path, "ADDED"),
+                                       ("docs", "docs/ai/checks.md", "MODIFIED"),
+                                       ("tool", "scripts/dev/show_counts.py", "ADDED")]:
+            with self.subTest(category=category):
+                self.report["body"] = self.marker+"\n"+self.line(category, path)
+                self.pr["files"] = [dict(path=path, changeType=change)]
+                self.assertEqual(self.run_task()["task"], "independent-review-before-merge")
+
+    def test_retro_merge_vetoes(self):
+        self.prepare_pr()
+        for changes in (dict(isDraft=True), dict(reviewDecision="CHANGES_REQUESTED"),
+                        dict(mergeStateStatus="BLOCKED"), dict(additions=101), dict(changedFiles=2),
+                        dict(baseRefOid="stale"), dict(isCrossRepository=True),
+                        dict(files=[dict(path=self.path, changeType="MODIFIED")])):
+            with self.subTest(changes=changes), patch.dict(self.pr, changes):
+                self.assertNotEqual(self.run_task()["task"], "independent-review-before-merge")
+        check = self.pr["statusCheckRollup"][0]
+        for changes in (dict(status="IN_PROGRESS"), dict(conclusion="FAILURE"),
+                        dict(conclusion="SKIPPED"), dict(workflowName="Unknown")):
+            with patch.dict(check, changes):
+                self.assertNotEqual(self.run_task()["task"], "independent-review-before-merge")
+        self.config["retro_auto_merge"] = False
         self.assertEqual(self.run_task()["task"], "independent-review-for-owner")
         self.pr["files"][0]["path"] = "scripts/factory.py"
         self.assertEqual(self.run_task("rework")["task"], "hold")

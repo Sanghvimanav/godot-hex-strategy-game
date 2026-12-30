@@ -46,6 +46,18 @@ def small_change(pr, allowed):
     return True
 
 
+def merge_candidate(entry, pr):
+    if "retro" not in entry:
+        return small_change(pr, entry.get("auto_merge_files", []))
+    # The retro scope was checked against the report and exact diff in snapshot.
+    # Only the independent reviewer may merge after both review axes pass.
+    required = {("Godot Tests", "Headless test suite"),
+                ("Value Model Tests", "Python value-model tests")}
+    passed = {(c.get("workflowName"), c.get("name")) for c in pr["statusCheckRollup"]
+              if c.get("status") == "COMPLETED" and c.get("conclusion") == "SUCCESS"}
+    return entry.get("retro_auto_merge") is True and required <= passed
+
+
 def decide(ticket, entry, pr, main):
     number = ticket["number"]
     if ticket["state"] != "OPEN" or number != entry["number"]:
@@ -72,7 +84,7 @@ def decide(ticket, entry, pr, main):
         return "check-ci"
     if (pr["mergeStateStatus"] == "CLEAN" and not pr["isDraft"] and
             pr["reviewDecision"] in ("", "APPROVED") and
-            small_change(pr, entry.get("auto_merge_files", []))):
+            merge_candidate(entry, pr)):
         return "independent-review-before-merge"
     return "independent-review-for-owner"
 
@@ -313,6 +325,7 @@ def work_entries(config, task):
                 continue
             seen.add(n)
             yield dict(number=n, kind="engineering", scope=RETRO_LIMITS[category][2],
+                       retro_auto_merge=config.get("retro_auto_merge", True),
                        retro=(lines[0], m[0], m[2], category, path))
 
 

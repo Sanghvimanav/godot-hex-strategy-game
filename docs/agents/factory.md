@@ -131,7 +131,9 @@ End after any finding. Only the rework task can push corrections.
 
 Only a fresh independent pass in this run with independent-review-before-merge
 may merge. The path and size filter is necessary but insufficient. Allow only
-non-policy prose corrections or new deterministic, isolated regression tests.
+non-policy prose corrections, new deterministic isolated regression tests,
+or a standalone read-only tool admitted under the retro tool policy below.
+Ordinary engineering tickets cannot use the retro tool exception.
 Reject changes to instructions, decisions, evidence, thresholds, evaluation,
 fixtures, dependencies, CI, runtime, permissions, file modes, symlinks or
 binary data. Reject tests with side effects, external access, private data,
@@ -364,8 +366,16 @@ Do not split a risky change into superficially eligible pieces.
    editing. Verify the exact diff against the admitted base before running
    tests, pushing or reworking. On drift or unsafe scope, stop and escalate
    on the original ticket. Use the existing branch, checks, review and bounded
-   rework protocol. Retro approval grants implementation only. It supplies no
-   auto_merge_files. The owner retains the merge decision.
+   rework protocol. Only the independent review task can merge an eligible
+   retro PR. Require independent-review-before-merge, successful Godot Tests
+   and Value Model Tests, all other applicable checks and fresh passes on
+   both Standards and Spec for this exact base and head. Verify the tool
+   restrictions by reading the complete diff. Require no outstanding owner
+   objections or unresolved findings. After posting the pass, repeat admission
+   and verify the same approval, base, head and checks immediately before the
+   SHA-bound squash merge. On uncertainty leave the PR to the owner.
+   Set retro_auto_merge to false on main to keep automatic implementation
+   while requiring human merges. Only the retro path uses this setting.
 
 ## Experiment documentation and creator tests
 
