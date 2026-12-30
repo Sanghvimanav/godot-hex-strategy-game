@@ -313,6 +313,37 @@ class ComparisonTest(unittest.TestCase):
         path.write_text(json.dumps(model))
         return dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
+    def test_spatial_value_and_shared_policy_replay(self):
+        import proposal_comparison as comparison
+        from ml.tests.test_c0_value import policy, reference, evidence
+        from ml.tests.test_phase2_value import ValueTest
+        from c0_value import fit
+        from shared_reply import verify_samples
+        import spatial_policy
+        ValueTest.setUpClass()
+        src = policy()
+        src.update(input_schema="proposal_inputs_v1", source_id="fixture", datasets={"fixture": {}},
+                   plan_sha256="f"*64, parent=None, ancestry=[], train_ids_sha256="d"*64, corpus_sha256="e"*64,
+                   parameters=sum(p.numel() for p in spatial_policy._model(225, True).parameters()),
+                   dtype="float64", hex_width=12, hex_layers=2)
+        train, held = [reference(10202)], [reference(10201)]
+        model, _ = fit(train, held, ValueTest.reservation, src, full=True, evidence=evidence(train, held))
+        candidate = self._save_model("shared.json", src)
+        value = self._save_model("spatial.json", model)
+        for arm in "EF":
+            folder = self.root / arm
+            plan, attempt = comparison.rehearse(folder, self.godot, candidate, control=self.checkpoint,
+                                                  ablation=arm, value=value, reply=candidate if arm == "F" else None)
+            self.assertEqual(comparison.verify_pair(plan, folder, self.godot, 45), attempt)
+            games = json.loads((folder / "rehearse.json").read_bytes())["games"]
+            for game in games:
+                self.assertEqual("reply" in game["history"][0], arm == "F")
+        with self.assertRaisesRegex(ValueError, "shared reply"):
+            comparison._Comparison(candidate, control=self.checkpoint, value=value, ablation="F", reply=self.checkpoint)
+        games[0]["history"][0]["reply"]["sha256"] = "0"*64
+        with self.assertRaises(ValueError):
+            verify_samples(candidate, games)
+
     def _neural_models(self):
         from full_game_dev import digest
         policy = json.loads(Path(self.checkpoint["path"]).read_bytes())
@@ -358,7 +389,7 @@ class ComparisonTest(unittest.TestCase):
                 opts = turn["work"][game[team]]["effective_settings"]
                 self.assertLessEqual(trace["width"], opts["opponent_max_plans"])
                 self.assertEqual(opts.get("reply_checkpoint"), reply if team == "challenger_group" else None)
-        for arm, descriptor in [("C", reply), ("D", None), ("D", value)]:
+        for arm, descriptor in [("C", reply), ("D", None), ("D", value), ("D", self.checkpoint)]:
             with self.assertRaisesRegex(ValueError, "reply"):
                 comparison.rehearse(self.root / arm, self.godot, self.checkpoint,
                                     control=control, ablation=arm, value=value, reply=descriptor)

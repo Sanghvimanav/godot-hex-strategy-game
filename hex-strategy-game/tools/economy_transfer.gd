@@ -70,10 +70,17 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 	if comparison:
 		const Value = preload("res://src/battle/ai/position_value.gd")
 		if request.has("reply"):
-			if not request.reply is Dictionary or Value.load_reply(request.reply).is_empty():
+			if not request.reply is Dictionary:
+				return {}
+			var shared_policy := not Arena.Proposal.resolve_checkpoint(request.reply).is_empty()
+			if not shared_policy and Value.load_reply(request.reply).is_empty():
 				return {}
 			if request.mode == "identity":
 				return request.reply
+			if shared_policy != (request.get("ablation") == "F"):
+				return {}
+			if shared_policy and (not request.get("checkpoint") is Dictionary or request.reply.sha256 != request.checkpoint.sha256):
+				return {}
 		if request.has("value"):
 			if not request.value is Dictionary:
 				return {}
@@ -82,6 +89,10 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 				return {}
 			if request.mode == "identity":
 				return request.value
+			if (request.get("ablation") == "G") != (value_model.format == Value.Neural.MAP):
+				return {}
+			if (request.get("ablation") in ["E", "F"]) != (value_model.format == Value.Neural.FULL):
+				return {}
 			if (request.get("ablation") in ["C", "D"]) != (value_model.format == Value.Neural.FORMAT):
 				return {}
 		if not request.get("checkpoint") is Dictionary:
@@ -105,13 +116,13 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 			roster[Arena.SENTINEL].settings.proposal_checkpoint = control
 			request.erase("control")
 		var baseline = roster[Arena.SENTINEL].settings.get("proposal_checkpoint")
-		if request.has("reply") != (request.get("ablation") == "D"):
+		if request.has("reply") != (request.get("ablation") in ["D", "F"]):
 			return {}
 		if request.has("reply"):
 			roster.learned.settings.reply_checkpoint = request.reply
 			request.erase("reply")
 		if request.has("ablation"):
-			if request.ablation not in ["A", "B", "C", "D"] or request.has("value") != (request.ablation != "A"):
+			if request.ablation not in ["A", "B", "C", "D", "E", "F", "G"] or request.has("value") != (request.ablation != "A"):
 				return {}
 			if not baseline is Dictionary or baseline.sha256 == checkpoint.sha256:
 				return {}

@@ -117,12 +117,20 @@ static func search(
 				or not fixed_other_group_actions.is_empty() or evaluator_mode != EVALUATOR_HANDWRITTEN \
 				or not game_state.get("command_hexes", {}).has_all([group_name, opponent_group_name]):
 			return invalid
-		var model := Position.load_reply(source)
+		const Policy = preload("res://src/battle/ai/proposal_model.gd")
+		var policy_source = tactical_settings.get("proposal_checkpoint")
+		var shared: bool = policy_source is Dictionary and source.get("sha256") == policy_source.get("sha256")
+		var model := Policy.load_checkpoint(source) if shared else Position.load_reply(source)
+		if shared and (model.get("format") != Policy.Spatial.FORMAT or not model.get("attention")):
+			return invalid
 		if model.is_empty():
 			return invalid
 		reply_trace = {"sha256": source.sha256, "evaluations": 0, "sample": {},
 			"width": opponent_candidates.size(), "selected": [], "pool_size": opponent_pool.size()}
-		ranker = Position.Reply.rank.bind(model, reply_trace)
+		if shared:
+			ranker = Policy.rank_replies.bind(model, reply_trace)
+		else:
+			ranker = Position.Reply.rank.bind(model, reply_trace)
 	if ranker != null and not opponent_candidates.is_empty():
 		invalid.error = "invalid_reply_selection"
 		var width := opponent_candidates.size()

@@ -14,6 +14,7 @@ const MECHANICS := ["min_range", "max_range", "damage", "energy_consumption",
 var encoding_usec := 0
 var _weights: Dictionary
 var _embeddings := {}
+var _value_cache := {}
 
 
 static func _vector(values: Variant, size: int) -> bool:
@@ -132,19 +133,36 @@ static func _board(view: Dictionary, inputs: Dictionary, sources: Dictionary) ->
 	return board
 
 
-func _convolve(board: Dictionary) -> Dictionary:
+# A leaf readout needs only unit and Command cells. Compute their exact
+# two-hop receptive fields and reuse identical inputs within this search.
+func _leaf_dense(layer: String, x: PackedFloat64Array) -> PackedFloat64Array:
+	var cache: Dictionary = _value_cache[layer]
+	if not cache.has(x):
+		if cache.size() >= 4096:
+			cache.clear()
+		cache[x] = _dense(layer, x)
+	return cache[x]
+
+
+func _convolve(board: Dictionary, focus: Dictionary = {}) -> Dictionary:
+	var neighbors := focus.duplicate()
+	for point in ([] if focus.size() == board.size() else focus.keys()):
+		for direction in HexGrid.AXIAL_DIRECTIONS:
+			if board.has(point + direction):
+				neighbors[point + direction] = true
 	var cells := {}
 	for point in board:
-		cells[point] = _dense("project", board[point])
+		cells[point] = _dense("project", board[point]) if focus.is_empty() else _leaf_dense("project", board[point])
 	var padding := PackedFloat64Array()
 	padding.resize(WIDTH)
 	for layer in ["convs.0", "convs.1"]:
 		var output := {}
-		for point in cells:
+		var points := cells if focus.is_empty() else (focus if layer == "convs.1" else neighbors)
+		for point in points:
 			var x: PackedFloat64Array = cells[point].duplicate()
 			for direction in HexGrid.AXIAL_DIRECTIONS:
 				x.append_array(cells.get(point + direction, padding))
-			output[point] = _dense(layer, x)
+			output[point] = _dense(layer, x) if focus.is_empty() else _leaf_dense(layer, x)
 		cells = output
 	return cells
 
@@ -173,14 +191,14 @@ func _token(cells: Dictionary, point: Vector2i, role: int, stats: PackedFloat64A
 	return _dense("qkv", x)
 
 
-func _attend(view: Dictionary, inputs: Dictionary, cells: Dictionary) -> Dictionary:
+func _attend(view: Dictionary, inputs: Dictionary, cells: Dictionary, both := false) -> Dictionary:
 	# Build only observed tokens. Keep co-located units and objectives distinct.
 	var tokens: Array[PackedFloat64Array] = []
 	var actors := {}
 	for group in view.groups:
 		var own: bool = group.name == view.observer_group
 		for unit in group.units:
-			if own:
+			if own or both:
 				actors[unit.unit_id] = tokens.size()
 			var capability: Dictionary = inputs.capabilities[str(int(unit.unit_id))]
 			tokens.append(_token(cells, _cell(unit.cell), 0 if own else 1, _condition(unit, capability)))
@@ -214,6 +232,68 @@ func _attend(view: Dictionary, inputs: Dictionary, cells: Dictionary) -> Diction
 			values[i] /= total
 		context[uid] = values
 	return context
+
+
+func value_features(view: Dictionary, inputs: Dictionary, weights: Dictionary, gate: Array = []) -> PackedFloat64Array:
+	if _value_cache.is_empty():
+		_weights = weights
+		_value_cache = {"project": {}, "convs.0": {}, "convs.1": {}}
+	var sources := {}
+	var board := _board(view, inputs, sources)
+	var focus := {}
+	for point in sources.values():
+		focus[point] = true
+	for cell in view.command_hexes.values():
+		focus[_cell(cell)] = true
+	var cells := _convolve(board, focus if gate.is_empty() else board)
+	var context := _attend(view, inputs, cells, true)
+	var pooled := PackedFloat64Array()
+	pooled.resize(4 * WIDTH)
+	for group in view.groups:
+		var offset := 0 if group.name == view.observer_group else 2 * WIDTH
+		var target := _cell(view.command_hexes["zerg" if group.name == "terran" else "terran"])
+		for unit in group.units:
+			var point: Vector2i = sources[unit.unit_id]
+			var proximity := 1.0 / (1.0 + HexGrid.hex_distance(point.x, point.y, target.x, target.y))
+			for i in WIDTH:
+				var activation: float = cells[point][i] + context[unit.unit_id][i]
+				pooled[offset+i] += activation
+				pooled[offset+WIDTH+i] += proximity * activation
+	if not gate.is_empty():
+		pooled.append_array(_map_summary(view, cells, gate))
+	return pooled
+
+
+# Normalize over all real cells, including empty and fogged approach lanes.
+static func _map_summary(view: Dictionary, cells: Dictionary, gate: Array) -> PackedFloat64Array:
+	var home := _cell(view.command_hexes[view.observer_group])
+	var goal := _cell(view.command_hexes["zerg" if view.observer_group == "terran" else "terran"])
+	var span: float = 2.0 * view.hex_radius
+	var peak := -INF
+	var logits := PackedFloat64Array()
+	for point: Vector2i in cells:
+		var x: PackedFloat64Array = cells[point]
+		var score := 0.0
+		for i in WIDTH:
+			score += gate[i] * x[i]
+		score += gate[WIDTH] * HexGrid.hex_distance(point.x, point.y, home.x, home.y) / span
+		score += gate[WIDTH+1] * HexGrid.hex_distance(point.x, point.y, goal.x, goal.y) / span
+		logits.append(score)
+		peak = maxf(peak, score)
+	var summary := PackedFloat64Array()
+	summary.resize(WIDTH)
+	var total := 0.0
+	var j := 0
+	for point in cells:
+		var weight := exp(logits[j] - peak)
+		j += 1
+		total += weight
+		var x: PackedFloat64Array = cells[point]
+		for i in WIDTH:
+			summary[i] += weight * x[i]
+	for i in WIDTH:
+		summary[i] /= total
+	return summary
 
 
 func embed(view: Dictionary, inputs: Dictionary, model: Dictionary) -> void:
