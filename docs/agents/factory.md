@@ -13,11 +13,11 @@ orchestrator on this Mac. Each runner uses a fresh disposable worktree for
 implementation or read-only Git objects for review. Codex run history and
 GitHub checks suffice without a separate observability platform.
 
-All four triggers start paused. Keep the local factory checkout fixed and
+All five triggers start paused. Keep the local factory checkout fixed and
 owner controlled. Only the owner can change its instructions. To activate,
 the owner approves a PR to main containing docs/agents/factory.json with
 active true and ordered tickets, then enables the desired Codex tasks.
-For planning and retro, set milestone_ticket to the number of a dedicated
+For planning, research and retro, set milestone_ticket to the number of a dedicated
 open milestone ticket, distinct from its work tickets. Keep it open through
 the exit decision. Use a new parent for each milestone. Each ticket
 has a positive integer number, a scope string with acceptance checks and
@@ -37,7 +37,7 @@ controller remain separate and require separate authority. Do not use the
 ## Shared protocol
 
 For build and review run `python3 scripts/factory.py` in the trusted factory checkout. It only
-reads GitHub. Take the first incomplete approved ticket. Never skip a hold.
+reads GitHub and verifies any completed comparisons against local evidence. Take the first incomplete approved ticket. Never skip a hold.
 Verify the ticket still matches scope, every textual dependency is complete,
 and no other branch, linked PR or maintainer discussion conflicts. Check that
 the project remains public and the existing checks use free standard runners.
@@ -131,7 +131,29 @@ evidence summaries. A missing deliverable, failed objective or inconclusive
 measurement calls for a recovery proposal. Never infer success from closure.
 Record the proposed exit decision and link the generation tracker for the owner.
 
-Use grill-with-docs (grilling and domain-modeling) autonomously for a draft.
+Every planning and recovery run reads the local SKILL.md for grill-with-docs,
+grilling, domain-modeling, to-spec and to-tickets from ~/.codex/skills.
+Use them in this order. End with a local blocker if any skill is missing.
+
+1. Use grill-with-docs with grilling and domain-modeling to challenge the goal.
+2. Use to-spec to synthesize the problem, solution, user stories, implementation
+   and testing decisions, exclusions and notes. Choose the highest observable
+   test boundary and justify it. Reuse an existing scope ticket or create a
+   proposal linked to the milestone. If the parent already covers this scope,
+   include the specification directly in the marked planning comment.
+3. Use to-tickets to decompose that specification into independently testable
+   vertical slices. Review granularity, acceptance criteria, blockers and order
+   autonomously. Link new proposals as native sub-issues of the specification
+   and use native blocked-by edges for genuine prerequisites. Do not modify
+   existing tickets or their relationships. Check existing links on restart.
+   Stay within the three-new-ticket cap including any new specification.
+   Include all remaining slices and their dependencies in the parent comment.
+   Prepare supported comparisons per the [research protocol](factory-research.md).
+
+Skip interactive approval rounds. The proposal-only rules above override
+skill defaults about labels and publication. Never mark a proposed ticket
+ready, or treat a recommendation as an owner decision.
+
 Read AI_ROADMAP.md, CONTEXT.md, docs/agents/domain.md, relevant ADRs,
 implementation plan, learning plan, operating limits and current results.
 Map decisions and dependencies. For each round, challenge all decisions whose
@@ -180,8 +202,12 @@ Read [the historical evidence index](../experiments/learning-evidence.md) and
 the [record lifecycle](../experiments/record-lifecycle.md) before planning.
 Use a dedicated open milestone_ticket and classify every entry on main with
 kind engineering or experiment. Only engineering may enter implementation.
-An open experiment waits for the separately authorized research process.
-These schedules never launch or retry research. Keep experiment entries in
+An open experiment waits for the [research task](factory-research.md).
+Only this separate task can launch privately approved controller comparisons.
+The other four tasks cannot dispatch research. No task retries a measured attempt.
+For entries with comparison, the verified controller reports and the exact
+ticket receipt replace the manual record summary below. For all other
+experiments retain the separately activated process and manual record gate. Keep experiment entries in
 measurement order. Put the candidate checkpoint before dependent training.
 
 Before measurement, link the approved question, frozen protocol, controls,

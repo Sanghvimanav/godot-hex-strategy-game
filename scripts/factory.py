@@ -85,6 +85,12 @@ def checkpoint_gate(entry):
     """Check owner-reviewed summaries from main, never untrusted ticket prose."""
     if entry.get("kind") == "engineering":
         return None
+    if entry.get("kind") == "experiment" and "comparison" in entry:
+        from factory_research import delivered
+        try:
+            return None if delivered(entry) else "evidence-gap"
+        except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError):
+            return "evidence-gap"
     record = entry.get("record", {})
     if entry.get("kind") != "experiment" or not isinstance(record, dict):
         return "evidence-gap"
@@ -187,6 +193,12 @@ def snapshot(task="work"):
     numbers = [item["number"] for item in config["tickets"]]
     if len(numbers) != len(set(numbers)):
         raise ValueError("Duplicate milestone ticket")
+    comparisons = [e for e in config["tickets"] if "comparison" in e]
+    if comparisons:
+        ids = [plan["record"]["experiment_id"] for entry in comparisons for plan in entry["comparison"]]
+        if (len(set(ids)) != len(ids) or config.get("milestone_ticket") in numbers
+                or any(e["kind"] != "experiment" for e in comparisons)):
+            raise ValueError("Invalid comparison roster")
     if task in ("plan", "retro"):
         return report(task, config, main, date.today())
     for entry in config["tickets"]:
@@ -203,6 +215,13 @@ def snapshot(task="work"):
                 return {"task": gate, "main": main, "ticket": n}
             continue
         if entry["kind"] == "experiment":
+            if task == "research" and "comparison" in entry:
+                from factory_research import binding, eligible
+                parent = config.get("milestone_ticket")
+                if eligible(ticket, parent, entry):
+                    return dict(task="research", main=main, ticket=n, entry=entry,
+                                binding=binding(parent, entry))
+                return dict(task="hold", main=main, ticket=n)
             return {"task": "await-experiment", "main": main, "ticket": n}
         prs = gh("pr", "list", "-R", PROJECT, "--head", f"factory/{n}", "--state", "all",
                  "--limit", "2", "--json", "number")

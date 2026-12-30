@@ -1,0 +1,240 @@
+"""One explicitly approved local development comparison per GitHub ticket."""
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import factory
+
+ROOT = Path(__file__).resolve().parents[1]
+PRIVATE = Path(f"/private/tmp/strategy-game-shared-research-{os.getuid()}")
+GODOT = "/Applications/Godot.app/Contents/MacOS/Godot"
+sys.path.insert(0, str(ROOT / "hex-strategy-game/tools"))
+from research_controller import Controller
+from research_execution import digest, encode, match, private_root
+import weakness_report
+import research_iteration
+
+
+def plans(controller, entry):
+    control, trial = entry["comparison"]
+    for plan in (control, trial):
+        controller.dry_run(plan)
+        match(plan)
+    ids = [p["record"]["experiment_id"] for p in (control, trial)]
+    if ids[0] == ids[1] or trial["iteration"]["control"] != ids[0] or "iteration" in control:
+        raise ValueError("Expected a matched pair")
+    # Perform the controller's cross-arm freeze check on a read-only snapshot.
+    state = controller.status()
+    for exp, plan in zip(ids, (control, trial)):
+        prior = state["experiments"].get(exp)
+        if prior and (prior["plan"] != plan or prior["attempt_id"] != exp + ":1"):
+            raise ValueError("Conflicting prior experiment")
+    if ids[1] not in state["experiments"]:
+        state["experiments"].setdefault(ids[0], dict(plan=control, evidence=[]))
+        research_iteration.freeze(state, trial)
+    return dict(zip(ids, (control, trial)))
+
+
+def binding(parent, entry):
+    return digest(encode(dict(project=factory.PROJECT, milestone=parent, entry=entry)))
+
+
+def draft(data):
+    """Validate a planner proposal without GitHub writes or controller changes."""
+    parent, entry = data["milestone_ticket"], data["entry"]
+    if (type(parent) is not int or parent <= 0 or type(entry["number"]) is not int
+            or entry["number"] <= 0 or entry["number"] == parent
+            or entry["kind"] != "experiment" or not entry["scope"].strip()):
+        raise ValueError("Expected a milestone and distinct experiment ticket")
+    controller = Controller(PRIVATE)
+    pair = plans(controller, entry)
+    if any(exp in controller.status()["experiments"] for exp in pair):
+        raise ValueError("Draft requires unused experiment IDs")
+    return dict(task="draft", ticket=entry["number"], binding=binding(parent, entry),
+                arms=[controller.dry_run(p) for p in pair.values()])
+
+
+def eligible(ticket, parent, entry):
+    labels = {row["name"] for row in ticket["labels"]}
+    deps = ticket["blockedBy"]
+    return (ticket["state"] == "OPEN" and ticket["number"] == entry["number"]
+            and type(parent) is int and parent > 0 and parent != ticket["number"]
+            and "ready-for-agent" in labels and "ready-for-human" not in labels
+            and not ticket["assignees"] and not ticket["closedByPullRequestsReferences"]
+            and len(deps["nodes"]) == deps["totalCount"]
+            and all(d["state"] == "CLOSED" for d in deps["nodes"])
+            and factory.gh("issue", "view", str(parent), "-R", factory.PROJECT,
+                           "--json", "state")["state"] == "OPEN")
+
+
+def authorize(controller, job, seconds=0):
+    private_root(controller)
+    state = controller.read_snapshot()
+    permit = controller.root / "factory-approval.json"
+    if (state["mode"] != "running" or state.get("simulation") or not permit.is_file()
+            or permit.is_symlink() or permit.stat().st_mode & 0o077):
+        raise ValueError("Research inactive")
+    scope = json.loads(permit.read_text())
+    remaining = (datetime.fromisoformat(scope["expires_at"]) - datetime.now(timezone.utc)).total_seconds()
+    if (scope["scope"] != "factory-development" or remaining <= seconds
+            or scope["bindings"].get(str(job["ticket"])) != job["binding"]):
+        raise ValueError("No matching unexpired private approval")
+    return state
+
+
+def check_current(controller, job, seconds=0):
+    if factory.snapshot("research") != job:
+        raise ValueError("Admission changed")
+    return authorize(controller, job, seconds)
+
+
+def run_pair(controller, job, pair):
+    # Freeze both arms before playing. Never retry even one reserved attempt.
+    for plan in pair.values():
+        check_current(controller, job)
+        controller.queue(plan, f"Approved factory ticket {job['ticket']}")
+    for exp, plan in pair.items():
+        state = check_current(controller, job)
+        item = state["experiments"][exp]
+        if item["attempt_id"] != exp + ":1" or item["plan"] != plan:
+            raise ValueError("Plan or attempt changed")
+        if controller.report(exp)["record"]["status"] == "planned":
+            if item["evidence"] or any(e.get("attempt") == exp + ":1" for e in state["events"]):
+                raise ValueError("Reconcile prior attempt")
+            check_current(controller, job, plan["budget"]["compute_seconds"])
+            controller.execute(exp, godot=GODOT)
+        if controller.report(exp)["record"]["status"] != "completed":
+            raise ValueError("Incomplete attempt. Operator reconciliation required")
+
+
+def evidence(controller, pair):
+    state = controller.read_snapshot()
+    for exp, plan in pair.items():
+        item = state["experiments"][exp]
+        if item["plan"] != plan or item["attempt_id"] != exp + ":1":
+            raise ValueError("Unbound evidence")
+        run = controller.report(exp)
+        if run["record"]["status"] != "completed" or "arena:" + run["sha256"] not in item["evidence"]:
+            raise ValueError("Missing completed Arena evidence")
+    trial = list(pair)[1]
+    decisions = [e["decision"] for e in state["events"]
+                 if e["action"] == "iteration" and e["experiment_id"] == trial]
+    report = weakness_report.report([tuple(pair)], controller, [])
+    return report, decisions[0] if decisions else None
+
+
+def result_body(controller, entry, pair, report, decision):
+    events = controller.read_snapshot()["events"]
+    totals = [e for e in events if e["action"] == "finish"
+              and e["attempt"] in {exp + ":1" for exp in pair}]
+    if len(totals) != 2 or any(t["failed"] for t in totals):
+        raise ValueError("Incomplete settlement")
+    if decision["overall"] != report["overall"] or decision["evidence"] != [
+            exp + ":1:" + controller.report(exp)["sha256"] for exp in pair]:
+        raise ValueError("Inconsistent decision")
+    trial = entry["comparison"][1]
+    frozen = trial["record"]["frozen_conditions"]
+    # Never serialize the private decision, findings, game IDs or replay notes.
+    lines = [f'<!-- hex-result:{entry["number"]}:{digest(encode(entry["comparison"]))} -->',
+             '## Development comparison',
+             trial["record"]["hypothesis"], trial["success"], trial["failure"],
+             f'Control and trial: {" / ".join(pair)}. Revision {frozen["code_revision"]}.',
+             f'Fixed opponent {trial["opponents"][0]}, {frozen["execution"]["decision_time_budget_ms"]} ms per decision.',
+             f'{sum(t["games"] for t in totals)} games, {sum(t["seconds"] for t in totals)} charged seconds, USD 0.',
+             '| Group | Wins / draws / losses / caps | Resolved score | Caps as losses |',
+             '|---|---|---|---|']
+    for group in ("overall", "terran", "zerg"):
+        scores = report["overall"] if group == "overall" else report["faction"][group]
+        for arm in ("control", "trial"):
+            row = scores[arm]
+            counts = " / ".join(str(row[k]) for k in ("wins", "draws", "losses", "unresolved"))
+            lines.append(f'| {group} {arm} | {counts} | {row["score"]} | {row["caps_as_losses"]} |')
+    error = decision["uncertainty"]
+    lines += ["", f'Paired difference {decision["overall"]["delta_pp"]} pp. '
+              f'Opening SE {error["se_pp"]} pp across {error["openings"]} openings.',
+              f'New losses reviewed: {len(decision["new_losses"])}. Blocks: {", ".join(decision["blocks"]) or "none"}.',
+              f'Diagnostic verdict: {decision["outcome"]}. Next: {decision["next_action"]}.',
+              "Familiar openings only. No qualification, promotion or change to defaults.",
+              "Evidence references: " + ", ".join(decision["evidence"])]
+    return "\n".join(lines)
+
+
+def comments(number):
+    pages = factory.gh("api", "--paginate", "--slurp",
+                       f"repos/{factory.PROJECT}/issues/{number}/comments?per_page=100")
+    return [c["body"] for page in pages for c in page
+            if c["user"]["login"] == factory.PROJECT.split("/")[0]]
+
+
+def delivered(entry):
+    """Recheck the controller and exact public receipt before advancing."""
+    controller = Controller(PRIVATE)
+    pair = plans(controller, entry)
+    report, decision = evidence(controller, pair)
+    return bool(decision and result_body(controller, entry, pair, report, decision)
+                in comments(entry["number"]))
+
+
+def deliver(controller, job, body):
+    n = job["ticket"]
+    args = [str(n), "-R", factory.PROJECT]
+    seen = comments(n)
+    if body not in seen:
+        if any(c.startswith(f"<!-- hex-result:{n}:") for c in seen):
+            raise ValueError("Conflicting receipt")
+        check_current(controller, job)
+        subprocess.run(["gh", "issue", "comment", *args, "--body-file", "-"],
+                       input=body, text=True, check=True, timeout=45, stdout=subprocess.DEVNULL)
+    if body not in comments(n):
+        raise ValueError("Delivery unverified")
+    check_current(controller, job)
+    subprocess.run(["gh", "issue", "close", *args, "--reason", "completed"],
+                   check=True, timeout=45)
+    closed = factory.gh("issue", "view", *args, "--json", "state,stateReason")
+    if closed != {"state": "CLOSED", "stateReason": "COMPLETED"}:
+        raise ValueError("Closure unverified")
+
+
+def cycle(action, review=None):
+    job = factory.snapshot("research")
+    if job["task"] != "research":
+        return {"task": job["task"]}
+    controller = Controller(PRIVATE)
+    pair = plans(controller, job["entry"])
+    if action == "preview":
+        return dict(task="preview", ticket=job["ticket"], binding=job["binding"],
+                    arms=[controller.dry_run(p) for p in pair.values()])
+    if factory.gh("api", "user")["login"] != factory.PROJECT.split("/")[0]:
+        raise ValueError("Unexpected publishing identity")
+    check_current(controller, job)
+    if action == "run":
+        run_pair(controller, job, pair)
+    report, decision = evidence(controller, pair)
+    if decision is None:
+        trial = list(pair)[1]
+        if action == "run":
+            return dict(task="review", ticket=job["ticket"], trial=trial,
+                        new_losses=report["new_losses"], measures=report["measures"],
+                        faction=report["faction"], family=report["family"], blocks=report["blocks"])
+        if (set(review) != {"trial", "findings", "replays", "tradeoffs", "regression_review"}
+                or review["trial"] != trial):
+            raise ValueError("Expected review of current trial")
+        check_current(controller, job)
+        decision = controller.iterate(review)
+    body = result_body(controller, job["entry"], pair, report, decision)
+    deliver(controller, job, body)
+    return dict(task="delivered", ticket=job["ticket"], outcome=decision["outcome"])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=("draft", "preview", "run", "finish"), default="preview", nargs="?")
+    action = parser.parse_args().action
+    if action == "draft":
+        print(json.dumps(draft(json.load(sys.stdin))))
+    else:
+        print(json.dumps(cycle(action, json.load(sys.stdin) if action == "finish" else None)))
