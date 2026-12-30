@@ -127,8 +127,7 @@ func _play(seat: String, block_splash := false, instant := false, sentinel := fa
 	)
 	for turn in range(1, 21):
 		var expected := {}
-		var world := units._build_game_state_from_scene()
-		world.hex_radius = battle.hex_map.hex_radius
+		var world := units.match_session.state()
 		for unit in units.get_active_units():
 			var uid: int = unit.get_meta("unit_id")
 			if uid in expected or uid != ["Marine", "Scout", "Mage", "Zergling"].find(unit.def.name) + 1:
@@ -188,7 +187,20 @@ func _play(seat: String, block_splash := false, instant := false, sentinel := fa
 				frames += 1
 			if frames < 2:
 				return false
+		# A display correction just before Execute cannot become a gameplay change.
+		var actor: Unit = units.get_active_units()[0]
+		if turn <= 2:
+			actor.health = 99
 		ui.execute_button.pressed.emit()
+		if units.get("match_session") == null or units.match_session.history().size() != turn:
+			push_error("Execute must commit exactly once before playback")
+			return false
+		if turn <= 2:
+			var committed: Dictionary = units.match_session.state()
+			var found := TurnExecutionCore.find_unit_by_id(committed, actor.get_meta("unit_id"))
+			if not found.is_empty() and found.unit.health > actor.max_health:
+				push_error("Display health entered committed state")
+				return false
 		EventBus.execute_turn_requested.emit()
 		for frame in range(400):
 			await get_tree().process_frame
@@ -312,8 +324,7 @@ func _interrupt() -> bool:
 	Scenarios.offline_opponent = true
 	var battle = preload("res://src/battle/battle.tscn").instantiate()
 	add_child(battle)
-	var world: Dictionary = battle.units._build_game_state_from_scene()
-	world.hex_radius = battle.hex_map.hex_radius
+	var world: Dictionary = battle.units.match_session.state()
 	var definitions := []
 	for side in world.groups:
 		for unit in side.units:

@@ -33,12 +33,13 @@ class MatchedComparison(unittest.TestCase):
             return dict(path=str(path), sha256=digest(fields))
 
         policy = dict(format="tactical_hex_v1", seed=225, optimizer="SGD", rows=1000, attention=True)
+        policy.update(epoch_unit="optimizer_updates", weights={"project.weight": [[1.]], "project.bias": [0.]})
         suite = dict(seeds=seeds, policy=model("policy", epoch=1000, **policy),
                      control=model("control", epoch=200, **policy), budget_per_arm=[875, 24],
                      arms=["A-policy", "B-logistic", "C-neural", "D-neural-reply"],
                      allocation_sha256="a"*64)
         logistic = model("logistic", format="tactical_position_value_v1")
-        neural = model("neural", format="c0_position_value_v1", policy_sha256=suite["policy"]["sha256"])
+        neural = model("neural", project=dict(weight=[[1.]], bias=[0.]), format="c0_position_value_v1", policy_sha256=suite["policy"]["sha256"])
         reply = model("reply", format="c0_reply_v1")
         for folder in self.arms:
             folder.mkdir()
@@ -91,6 +92,16 @@ class MatchedComparison(unittest.TestCase):
     def analyze(self, *options):
         return subprocess.run([sys.executable, TOOLS / "phase2_abcd.py", *options, *self.arms],
                               cwd=TOOLS.parents[1], env=self.env, capture_output=True, text=True)
+
+    def test_rehashed_projection_cannot_replace_frozen_weights(self):
+        model = json.loads((self.root / "neural").read_bytes())
+        before = digest(model)
+        model["project"]["weight"][0][0] += 1
+        save(self.root / "neural", model)
+        for folder in self.arms:
+            for path in folder.glob("*.json"):
+                path.write_text(path.read_text().replace(before, digest(model)))
+        self.assertNotEqual(self.analyze().returncode, 0)
 
     def test_openings_are_matched_before_resampling(self):
         process = self.analyze()

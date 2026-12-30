@@ -11,9 +11,7 @@ const _RulesCatalog = preload("res://src/llm_ai/llm_planning_rules_catalog.gd")
 static func _stable_unit_id(u: Unit) -> int:
 	if u == null:
 		return 0
-	if u.has_meta("unit_id"):
-		return int(u.get_meta("unit_id"))
-	return u.get_instance_id()
+	return int(u.get_meta("unit_id", 0))
 
 
 static func _merge_enemies_for_threat(visible: Array, last_known: Array) -> Array:
@@ -689,7 +687,7 @@ static func build_for_llm(units: Node) -> Dictionary:
 
 	var enemy_intel: Dictionary = {
 		"initial_count": int(units.get("_ai_initial_enemy_count") if units.get("_ai_initial_enemy_count") != null else 0),
-		"confirmed_kills": int(units.get("_ai_confirmed_enemy_kills") if units.get("_ai_confirmed_enemy_kills") != null else 0),
+		"confirmed_kills": units.confirmed_kills(observer_group) if units is UnitsContainer else 0,
 		"currently_visible": enemies_visible.size(),
 	}
 

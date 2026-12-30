@@ -95,8 +95,7 @@ func _measure() -> bool:
 		Scenarios.offline_preview = true
 		var battle = preload("res://src/battle/battle.tscn").instantiate()
 		add_child(battle)
-		var world: Dictionary = battle.units._build_game_state_from_scene()
-		world.hex_radius = battle.hex_map.hex_radius
+		var world: Dictionary = battle.units.match_session.state()
 		battle.free()
 		inputs.append([world, seat])
 		var arena := ArenaPlaytestScenario.build(1701, seat)
@@ -204,7 +203,7 @@ func _arena() -> bool:
 			EventBus.execute_turn_requested.emit()
 			for frame in range(400):
 				await get_tree().process_frame
-				if results.size() == turn:
+				if turns.size() == turn:
 					break
 			if results.size() != turn or turns.size() != turn:
 				return false
@@ -214,9 +213,14 @@ func _arena() -> bool:
 			if turn == 2 and choice.completed_stage == 0:
 				return false
 			world = PureStateSimulator.simulate_turn(world, turns.back()[0]).next_state
-			if results.back()[1] != world:
+			if turn == 1:
+				world.turn = 2
+			var history := units.match_session.history()
+			if history.size() != turn or history.back().orders != turns.back()[0] or history.back().diagnostics != choice.diagnostics:
 				return false
-		if results.back()[0].status == "playing":
+			if results.back()[1] != world or units.match_session.state() != world or history.back().outcome != results.back()[0]:
+				return false
+		if results.back()[0].status != "turn_limit" or results.back()[0].draw:
 			return false
 		battle.free()
 		Scenarios.available_scenarios.pop_back()
@@ -390,11 +394,11 @@ func _play_tactical(battle: Node, world: Dictionary, digest: String) -> bool:
 	for folder in DirAccess.get_directories_at("user://arena_playtests"):
 		var trace = JSON.parse_string(FileAccess.get_file_as_string("user://arena_playtests/" + folder + "/trace.json"))
 		if trace.source.map_profile == "tactical_six_v1":
-			var replay := PureStateGameRollout.replay_turns(world, "terran", "zerg",
-				trace.turns.map(func(row): return row.submitted_actions))
+			var restored: Dictionary = preload("res://src/battle/mistake_report.gd")._restore(trace)
+			var replay := PureStateReplayV1.verify(PureStateReplayV1.build(world, restored.turns))
 			if not _stale_rematch_blocked(battle):
 				return false
-			return replay.valid and trace.source.training_allowed == false and trace.source.evaluation_allowed == false \
+			return replay.verified and trace.source.training_allowed == false and trace.source.evaluation_allowed == false \
 				and trace.source.policy_identity.proposal_sha256 == digest \
 				and trace.source.policy_identity.get("proposal_format") == "tactical_orders_v1" \
 				and trace.source.policy_identity.get("proposal_input_schema") == "proposal_inputs_v1" \

@@ -17,6 +17,7 @@ signal action_key_selected(action_key)
 signal turn_changed(turn_number)
 signal replay_available_changed(available: bool)
 signal replay_history_changed(turn_numbers: Array, selected_turn: int)
+signal replay_started
 signal replay_finished
 ## LLM opponent planning (Phase 2). `status` examples: idle, requesting, waiting, parsing, ready, failed, partial.
 signal llm_planning_status(status: String, detail: String)
@@ -33,3 +34,12 @@ signal tile_resource_deplete_requested(q: int, r: int, amount: int, reason: Stri
 signal tile_resource_changed(q: int, r: int, resource_type: String, amount: int, max_amount: int, reason: String)
 signal tile_resource_depleted(q: int, r: int, resource_type: String, reason: String)
 @warning_ignore_restore("unused_signal")
+
+signal playback_changed(active: bool)
+signal skip_playback_requested
+signal cycle_playback_speed_requested
+signal toggle_replay_pause_requested
+signal replay_step_requested(direction: int)
+signal replay_restart_requested
+signal replay_navigation_changed(can_previous: bool, can_next: bool)
+signal playback_controls_changed(rate: float, replay: bool, paused: bool)

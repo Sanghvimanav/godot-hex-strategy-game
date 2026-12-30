@@ -1,8 +1,10 @@
 # Training export contract v1
 
-Issue #156 covers engineering only. The local dry run costs USD 0 incremental.
-No calibration or training is authorized. Use synthetic fixtures for checks.
+The local dry run costs USD 0 incremental. No new calibration or training
+is authorized by this contract. Use synthetic fixtures for checks.
 Keep plans, traces, examples and checkpoints private.
+
+For local diagnostics, see [Mac training](mac-training.md).
 
 ## Prepare a plan
 
@@ -48,10 +50,12 @@ presets ignore seed overrides and are rejected, as is the Arena default 1701.
 Handwritten smoke is a CI diagnostic only. Its value rows go to
 `diagnostic.jsonl` and its training file is empty.
 
-The report describes a **future** calibration ceiling of one local worker,
-four games or 600 aggregate seconds, whichever comes first. No games are
-launched by dry run. Rates, failures and actual cost remain unmeasured.
-After separate approval use an external deadline across the entire run,
+The dry run launches no games. Its calibration limits describe the one-time
+#156 measurement, capped at one local worker, four games or 600 aggregate
+seconds, whichever came first. The measurement finished on `6f19c34` with
+four jobs in 321.30 seconds. That authorization is exhausted.
+
+For any separately approved calibration, use an external deadline across the entire run,
 a fresh private `--out` directory and one shard. Count all attempted games,
 failed and capped games separately, and usable labeled rows. Divide completed
 games and usable rows by total elapsed hours, including failures. Record

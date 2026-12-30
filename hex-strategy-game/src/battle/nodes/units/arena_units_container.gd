@@ -10,8 +10,6 @@ func apply_scenario(scenario: Dictionary) -> void:
 	set_meta("arena_playtest_enabled", arena_enabled)
 	set_meta("arena_playtest_ai_variant", str((arena_variant as Dictionary).get("ai_variant", "handwritten")) if arena_variant is Dictionary else "handwritten")
 	super(scenario)
-	if arena_enabled:
-		_restore_stable_unit_ids(scenario)
 
 
 func _should_run_llm_batch_for_sp() -> bool:
@@ -74,28 +72,3 @@ func _arena_ai_variant() -> String:
 func _is_forced_no_action(unit: Unit) -> bool:
 	var disabled: Array = unit.get_disabled_action_types()
 	return not disabled.is_empty() and disabled.size() >= Actions.ACTION_ORDER.size()
-
-
-func _restore_stable_unit_ids(scenario: Dictionary) -> void:
-	# apply_scenario spawns in scenario order. Preserve the Arena IDs so GUI actions,
-	# pure-state actions, traces, and future training examples all share one identity.
-	for group_variant in scenario.get("groups", []):
-		if not (group_variant is Dictionary):
-			continue
-		var group_spec: Dictionary = group_variant
-		var group_node := get_node_or_null(str(group_spec.get("name", "")))
-		if group_node == null:
-			continue
-		var live_units: Array = []
-		for child in group_node.get_children():
-			if child is Unit:
-				live_units.append(child)
-		var unit_specs: Array = group_spec.get("units", [])
-		var count := mini(live_units.size(), unit_specs.size())
-		for index in range(count):
-			var spec_variant = unit_specs[index]
-			if not (spec_variant is Dictionary):
-				continue
-			var spec: Dictionary = spec_variant
-			if spec.has("unit_id"):
-				(live_units[index] as Unit).set_meta("unit_id", int(spec.get("unit_id", 0)))

@@ -40,6 +40,16 @@ def checkpoint(descriptor, **expected):
     return model
 
 
+def verify_projection(policy, model):
+    """Require the exported projection itself, even for a rehashed descriptor."""
+    from c0_value import SOURCE
+    require(all(policy.get(k) == v for k, v in SOURCE.items()))
+    weights, project = policy.get("weights"), model.get("project")
+    require(isinstance(weights, dict) and isinstance(project, dict) and set(project) == {"weight", "bias"})
+    for key in ("weight", "bias"):
+        require(isinstance(project[key], list) and project[key] and project[key] == weights.get("project." + key))
+
+
 def verify_replay_changes(original, revised):
     # Pin both contents and modes of the complete 2bc8bd3 → 20aa3d0 delta.
     # An allowlist of filenames alone would permit gameplay changes.
@@ -85,7 +95,8 @@ def conditions(folders, revisions=None):
             checkpoint(plan["value"], format="tactical_position_value_v1")
         if arm == "C":
             neural = plan["value"]
-            checkpoint(neural, format="c0_position_value_v1", policy_sha256=digest(policy))
+            value = checkpoint(neural, format="c0_position_value_v1", policy_sha256=digest(policy))
+            verify_projection(policy, value)
         if arm == "D":
             require(plan["value"] == neural)
             checkpoint(plan["reply"], format="c0_reply_v1")

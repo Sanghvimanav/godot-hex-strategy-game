@@ -20,19 +20,41 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Validate documentation or select full tests
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          scope=full
+          trusted=$(mktemp -d)
+          if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] &&
+             git show "$BASE:scripts/docs_checks.py" > "$trusted/docs_checks.py" &&
+             git show "$BASE:scripts/factory_runner.py" > "$trusted/factory_runner.py"; then
+            scope=$(python3 -B "$trusted/docs_checks.py" "$BASE" "$GITHUB_SHA")
+          fi
+          echo "Validation scope is $scope"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
+        if: steps.scope.outputs.scope != 'docs'
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
       - name: Install CPU PyTorch
+        if: steps.scope.outputs.scope != 'docs'
         run: python -m pip install -r ml/requirements.txt --index-url https://download.pytorch.org/whl/cpu
 
       - name: Run value-model tests
+        if: steps.scope.outputs.scope != 'docs'
         run: python -m unittest discover -s ml/tests -v
 
       - name: Set up Godot 4.6
+        if: steps.scope.outputs.scope != 'docs'
         uses: chickensoft-games/setup-godot@v2.4.1
         with:
           version: 4.6.0
@@ -40,4 +62,5 @@ jobs:
           include-templates: false
 
       - name: Import project and require synthetic proposal and demonstration tests
+        if: steps.scope.outputs.scope != 'docs'
         run: python -m scripts.check_godot_learning
