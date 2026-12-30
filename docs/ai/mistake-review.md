@@ -43,7 +43,7 @@ On Godot 4.6 the isolated scene above recorded 13 simulations at stage 2.
 The Zergling chose Fast Move to (-2, 1), scoring −313.64 in the worst
 case across four replies. Rest was pruned after one reply scored −394.44.
 Its full average is unavailable. In play the Terrans rested, the Zergling
-arrived with 3 HP and the match continued. The script prints the actual
+arrived with 3 HP and the match continued. [The script](../../hex-strategy-game/tests/run_mistake_review.sh) prints the actual
 panel text. An early submission may produce a smaller search or Rest
 without scores.
 
