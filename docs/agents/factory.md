@@ -33,6 +33,11 @@ active runs. Remove authorization on main before resuming. Research and its
 controller remain separate and require separate authority. Do not use the
 20,000-decision dataset. The Phase 2 stack and Phase 3 are outside this pilot.
 
+For lower latency use [GitHub events on the Mac](factory-events.md) instead
+of the three engineering timers. Keep both modes off during migration.
+Run optional integration for affected behavior or explicit acceptance criteria.
+Link-only edits need link validation and the normal required suites.
+
 ## Shared protocol
 
 For build and review run `python3.11 -B scripts/factory.py` in the trusted factory checkout. It only
