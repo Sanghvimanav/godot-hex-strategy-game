@@ -67,28 +67,31 @@ class TacticalSuite:
 
     def replay_saved(self, folder, godot, revision, remaining_seconds, log, *, fixture=False):
         deadline = time.monotonic() + remaining_seconds
-        pair = json.loads((folder / ("rehearse.json" if fixture else "play.json")).read_bytes())
+        record = (folder / ("rehearse.json" if fixture else "play.json")).read_text(encoding="utf-8")
+        pair = json.loads(record)
         if not isinstance(pair, dict) or "seed" not in pair:
             raise ValueError("missing tactical opening seed")
         with tempfile.TemporaryDirectory() as temp:
-            return self._verify(Path(temp), godot, deadline, log, pair, pair["seed"], revision, fixture)
+            return self._verify(Path(temp), godot, deadline, log, record, pair["seed"], revision, fixture)
 
     def _pair(self, folder, godot, revision, seed, seconds, log, *, fixture):
         deadline = time.monotonic() + seconds
-        pair = _invoke(folder, godot, deadline, log, "rehearse" if fixture else "play",
-                       **self._request(seed))
-        return self._verify(folder, godot, deadline, log, pair, seed, revision, fixture)
+        record = _invoke(folder, godot, deadline, log, "rehearse" if fixture else "play",
+                         raw_output=True, **self._request(seed))
+        return self._verify(folder, godot, deadline, log, record, seed, revision, fixture)
 
     def _roster(self):
         return {p: roster()["terran"][p] for p in self.profiles}
 
-    def _verify(self, folder, godot, deadline, log, pair, seed, revision, fixture):
+    def _verify(self, folder, godot, deadline, log, record, seed, revision, fixture):
+        pair = json.loads(record)
+        json.dumps(pair, allow_nan=False)  # Reject non-finite values before embedding raw JSON.
         expected = dict(suite=self.fixture_identity if fixture else self.identity, cap=1 if fixture else CAP,
                         **self._case(seed), roster=self._roster())
         if digest({k: v for k, v in pair.items() if k != "games"}) != digest(expected):
             raise ValueError("unexpected tactical formation, rules or policies")
         result = _invoke(folder, godot, deadline, log, "recheck" if fixture else "replay",
-                         **self._request(seed), record=pair)
+                         **self._request(seed), record_json=record)
         if result != {"verified": True}:
             raise ValueError("tactical replay failed")
         return _evidence(pair, revision, self.profiles)

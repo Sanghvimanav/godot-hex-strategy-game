@@ -17,6 +17,10 @@ def verify_value_samples(descriptor, games):
     if hashlib.sha256(raw).hexdigest() != descriptor["sha256"]:
         raise ValueError("retained value checkpoint changed")
     model = json.loads(raw)
+    predictor = phase2_value.predict
+    if model["format"] == "c0_position_value_v1":
+        from c0_value import predict
+        predictor = predict
     for game in games:
         for turn in game["history"]:
             trace = turn["value"]
@@ -31,7 +35,7 @@ def verify_value_samples(descriptor, games):
                     or sample["state"]["observer_group"] != game["challenger_group"]
                     or sample["turn"] - turn["turn"] not in (1, 2)):
                 raise ValueError("invalid value sample")
-            predicted = phase2_value.predict(model, sample["state"], sample["inputs"], sample["turn"])
+            predicted = predictor(model, sample["state"], sample["inputs"], sample["turn"])
             if not math.isclose(predicted, sample["prediction"], rel_tol=1e-6, abs_tol=1e-6):
                 raise ValueError("value prediction differs from Python")
 

@@ -38,6 +38,11 @@ static func capture(row: Dictionary, side: String, other: String, choice: Dictio
 		if row.insertion.before.size() != row.insertion.after.size() \
 				or row.insertion.before.size() > choice.settings.own_max_plans:
 			return false
+	if choice.settings.has("reply_checkpoint"):
+		var reply: Dictionary = diagnostics.get("reply", {})
+		if reply.get("sha256") != choice.settings.reply_checkpoint.sha256 or row.has("reply"):
+			return false
+		row.reply = reply
 	if choice.settings.has("value_checkpoint"):
 		var trace: Dictionary = diagnostics.get("value", {})
 		if trace.get("sha256") != choice.settings.value_checkpoint.sha256 or row.has("value"):

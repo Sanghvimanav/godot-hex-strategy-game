@@ -40,7 +40,8 @@ PATH, run
 
 Set `GODOT` to override the executable. The runner resolves and exports it,
 adds its directory to PATH and imports the project headlessly before loading
-`test_proposal_e05`, `test_proposal_comparison` and `test_phase1_demos`.
+`test_proposal_e05`, `test_proposal_comparison`, `test_phase1_demos`, `test_c0_value`
+and `test_c0_reply`.
 These modules use public and synthetic fixtures, including temporary snapshots.
 They need no private demonstrations. The verbose output lists tests and totals.
 A missing executable, failed import, skip, failure or missing required case

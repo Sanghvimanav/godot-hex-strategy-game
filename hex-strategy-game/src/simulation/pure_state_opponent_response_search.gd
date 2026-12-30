@@ -105,18 +105,41 @@ static func search(
 		opponent_pool,
 		opponent_max_plans
 	)
-	# Offline reply diagnostic. Limit selection to indices in the ordinary source pool.
-	if tactical_settings.has("reply_ranker") and not opponent_candidates.is_empty():
-		var indices: Array = tactical_settings.reply_ranker.call(game_state, opponent_pool, opponent_candidates.size())
-		if indices.size() != opponent_candidates.size():
+	# Only re-rank the observer's ordinary root pool. Keep the same width and
+	# freeze replies before our own candidate generation or proposal inference.
+	const Position = preload("res://src/battle/ai/position_value.gd")
+	var reply_trace := {}
+	var ranker = tactical_settings.get("reply_ranker")
+	if tactical_settings.has("reply_checkpoint"):
+		invalid.error = "invalid_reply_checkpoint"
+		var source = tactical_settings.reply_checkpoint
+		if not source is Dictionary or ranker != null or game_state.get("observer_group") != group_name \
+				or not fixed_other_group_actions.is_empty() or evaluator_mode != EVALUATOR_HANDWRITTEN \
+				or not game_state.get("command_hexes", {}).has_all([group_name, opponent_group_name]):
+			return invalid
+		var model := Position.load_reply(source)
+		if model.is_empty():
+			return invalid
+		reply_trace = {"sha256": source.sha256, "evaluations": 0, "sample": {},
+			"width": opponent_candidates.size(), "selected": [], "pool_size": opponent_pool.size()}
+		ranker = Position.Reply.rank.bind(model, reply_trace)
+	if ranker != null and not opponent_candidates.is_empty():
+		invalid.error = "invalid_reply_selection"
+		var width := opponent_candidates.size()
+		var indices: Array = ranker.call(game_state, opponent_pool, width)
+		if indices.size() != width:
 			return invalid
 		var selected := []
 		for i in indices:
-			if i < 0 or i >= opponent_pool.size() or opponent_pool[i] in selected:
+			if not i is int or i < 0 or i >= opponent_pool.size() or opponent_pool[i] in selected:
 				return invalid
 			selected.append(opponent_pool[i])
 		opponent_candidates = PureStatePlanIntents.select_opponent_candidates(
 			game_state, opponent_group_name, selected, opponent_max_plans)
+		if opponent_candidates.size() != width:
+			return invalid
+		if not reply_trace.is_empty():
+			reply_trace.selected = indices
 	if opponent_candidates.is_empty():
 		opponent_candidates = [{"actions": [], "proposal_score": 0.0, "intent": PureStatePlanIntents.HOLD}]
 	var counter_condition_cells := PureStateCounterConditioning.get_condition_cells(opponent_candidates)
@@ -337,7 +360,6 @@ static func search(
 	if tactical_settings.get("audit_proposal_replies", false):
 		insertion.before = own_candidates.map(func(row): return row.actions)
 	var learned := {}
-	const Position = preload("res://src/battle/ai/position_value.gd")
 	var value_model := {}
 	var value_trace := {}
 	if tactical_settings.has("value_checkpoint"):
@@ -634,7 +656,7 @@ static func search(
 						return_active = true
 				if not value_model.is_empty() and breakdown.terminal == 0 and not breakdown.draw and breakdown.termination_reason == "":
 					var prediction := Position.predict(value_model, next_state)
-					if prediction < 0:
+					if not is_finite(prediction) or prediction < 0 or prediction > 1:
 						invalid.error = "invalid_value_observation"
 						return invalid
 					# One objective weight at either extreme, neutral at a draw.
@@ -796,6 +818,8 @@ static func search(
 				if ranked[rank].worst_response_actions == reply:
 					trace.distinct_threats.worst_ranks.append(rank)
 		diagnostics.replacement_trace = trace
+	if not reply_trace.is_empty():
+		diagnostics.reply = reply_trace
 	if not value_trace.is_empty():
 		diagnostics.value = value_trace
 	return diagnostics

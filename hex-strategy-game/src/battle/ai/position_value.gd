@@ -1,13 +1,27 @@
 extends RefCounted
 ## L01. Score only a seat observation or its hypothetical successor.
+const Reply = preload("res://src/battle/ai/c0_reply.gd")
+const Neural = preload("res://src/battle/ai/c0_value.gd")
 const FORMAT := "tactical_position_value_v1"
 
 
+static func load_reply(descriptor: Dictionary) -> Dictionary:
+	var model := _read(descriptor, 1048576)
+	return model if Reply.valid(model) else {}
+
+
 static func load_checkpoint(descriptor: Dictionary) -> Dictionary:
+	var model := _read(descriptor, 65536)
+	if model.get("format") == Neural.FORMAT:
+		return model if Neural.valid(model) else {}
+	return model if valid(model) else {}
+
+
+static func _read(descriptor: Dictionary, limit: int) -> Dictionary:
 	if not descriptor.get("path") is String or not descriptor.get("sha256") is String:
 		return {}
 	var file := FileAccess.open(descriptor.path, FileAccess.READ)
-	if not file or file.get_length() > 65536:
+	if not file or file.get_length() > limit:
 		return {}
 	var raw := file.get_buffer(file.get_length())
 	var hash := HashingContext.new()
@@ -16,7 +30,7 @@ static func load_checkpoint(descriptor: Dictionary) -> Dictionary:
 	if hash.finish().hex_encode() != descriptor.sha256:
 		return {}
 	var model = JSON.parse_string(raw.get_string_from_utf8())
-	return model if model is Dictionary and valid(model) else {}
+	return model if model is Dictionary else {}
 
 
 static func valid(model: Dictionary) -> bool:
@@ -33,7 +47,8 @@ static func valid(model: Dictionary) -> bool:
 
 static func predict(checkpoint: Dictionary, view: Dictionary) -> float:
 	var side: String = view.get("observer_group", "")
-	if not valid(checkpoint) or side not in ["terran", "zerg"] or view.get("hex_radius", 0) <= 0:
+	var neural: bool = checkpoint.get("format") == Neural.FORMAT
+	if (not neural and not valid(checkpoint)) or side not in ["terran", "zerg"] or view.get("hex_radius", 0) <= 0:
 		return -1.0
 	if not view.get("groups") is Array or view.groups.size() != 2 or not view.get("command_hexes") is Dictionary:
 		return -1.0
@@ -42,6 +57,8 @@ static func predict(checkpoint: Dictionary, view: Dictionary) -> float:
 			return -1.0
 	# A simulated enemy can move into fog. Reapply the canonical visibility rule.
 	var seen := GameplayAI.new().observe(view, "value", 1, side)
+	if neural:
+		return Neural.predict(checkpoint, seen)
 	var own := int(seen.groups[0].name != side)
 	var span: float = 2.0 * seen.hex_radius
 	var x := [1.0, float(side == "zerg")]
