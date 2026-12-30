@@ -216,6 +216,8 @@ def preflight(role, job):
     if not cli:
         raise RuntimeError("Codex CLI unavailable")
     env = dict(os.environ, HEX_EVENT_DISPATCH="1")
+    if job.get("paths"):
+        env["HEX_PREPARATION"] = json.dumps(dict(base=job["main"], paths=job["paths"]))
     for name in ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"):
         env.pop(name, None)
     login = subprocess.run(

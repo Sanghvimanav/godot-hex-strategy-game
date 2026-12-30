@@ -25,12 +25,12 @@ def owners(config):
         if first["number"] != group["comparison"] or "comparison" not in first:
             raise ValueError("Expected the reviewed leading comparison")
     specs = group["preparations"]
-    if not specs or [s["number"] for s in specs] != [e["number"] for e in entries]:
+    if not 1 <= len(specs) <= 3 or [s["number"] for s in specs] != [e["number"] for e in entries]:
         raise ValueError("Every independent ticket must be reviewed together")
     claimed = set()
     for spec, entry in zip(specs, entries):
         paths = spec["paths"]
-        if (entry["kind"] != "engineering" or entry.get("auto_merge_files") or "retro" in entry
+        if (type(spec["number"]) is not int or entry["kind"] != "engineering" or entry.get("auto_merge_files") or "retro" in entry
                 or type(entry["number"]) is not int or entry["number"] <= 0
                 or not entry["scope"].strip() or not isinstance(paths, list) or not paths
                 or not re.fullmatch("[a-f0-9]{64}", spec["ticket_sha256"])):
@@ -45,7 +45,7 @@ def owners(config):
 
 def measurement(entry, ticket, parent):
     """Allow light drafts on battery, never past a stop, invalid permit or uncertain attempt."""
-    if not bridge.eligible(ticket, parent, entry):
+    if not bridge.matches_ticket(ticket, entry):
         return "hold"
     controller = bridge.Controller(bridge.PRIVATE)
     job = dict(ticket=entry["number"], binding=bridge.binding(parent, entry))
@@ -61,6 +61,10 @@ def measurement(entry, ticket, parent):
                 item = bridge.verify_arm(state, exp, plan, entry)
                 if item["evidence"] or any(e.get("attempt") == exp + ":1" for e in state["events"]):
                     return "hold"
+        if not bridge.eligible(ticket, parent, entry):
+            return "blocked"
+        # Require enough permit lifetime for the entire unstarted comparison.
+        bridge.authorize(controller, job, sum(p["budget"]["compute_seconds"] for p in pair.values()))
         return "battery" if conditions.on_battery else "AC"
     except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError):
         return "hold"
@@ -99,6 +103,9 @@ def select(config, main, details, review_id):
             status = measurement(entry, ticket, parent)
             if status == "hold":
                 return dict(hold, ticket=n, request=parent)
+            if status == "blocked":
+                blocked.append(n)
+                continue
             pending.append(n)
             if status == "AC" and config["independent"].get("wake_comparison") is True:
                 wake = dict(task="wake-comparison", ticket=n, main=main,
@@ -109,6 +116,8 @@ def select(config, main, details, review_id):
         spec = specs[n]
         if not bridge.matches_ticket(ticket, spec):
             return dict(hold, ticket=n, request=parent)
+        if ticket["state"] != "OPEN":
+            return hold
         job = factory.engineering(entry, ticket, main, "work", True, True, review_id)
         pr = job.get("pr_details")
         if pr and (len(pr["files"]) != pr["changedFiles"] or not pr["files"] or any(

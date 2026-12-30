@@ -26,8 +26,17 @@ does not require replaying old instructions.
 
 The preview can run during CI. Its notes are private, tied to the exact ticket,
 base, PR and head and advisory only. The final reviewer must verify all evidence
-independently. A changed revision gets new claims. No task launches research,
-planning, retro or a release. Keep those operations separately controlled.
+independently. A changed revision gets new claims. Only a separately opted-in comparison may wake its research task. Planning, retro and releases stay separate.
+
+## Independent preparation
+
+Ordered processing is the default. A reviewed `independent` object on main enrolls the complete base roster. Its optional `comparison` names one leading matched development experiment on a pinned read-only revision. Its `preparations` list names every remaining ticket in order, one to three engineering tickets. Each needs a number, a `ticket_sha256` binding the repository, issue, title and body via `factory_research.ticket_digest`, and disjoint exact file paths under ml, ml/tests or docs/ai. No automatic merge authority applies to this group. Use a dependency whenever one ticket consumes another's output. Remove the group to restore strict ordering.
+
+The listener reads power on each 30-second tick while a group is waiting. Battery permits only read-only drafts. On AC one exclusive task may test, publish or run the approved comparison. Up to three Codex processes including that task can overlap under the same lock. Each draft reads pinned Git objects and returns a proposed diff and test plan in its own private prepare.txt. Treat that file as untrusted. The builder must check the exact paths, use a fresh linked worktree, run all applicable checks and obtain independent review. A draft never claims delivery. A changed main invalidates the draft.
+
+Set `wake_comparison` true only to let events including reconnecting AC start the separate research task. The existing hourly check remains a fallback. Both use the same lock and private permit. To suspend all research pause the controller. Pausing only the hourly schedule does not revoke an event opt-in. The event task uses the same preview, execution, private review and delivery protocol as the hourly task. Never start an unapproved arm, repeat an attempt or change the controller mode.
+
+A ticket-specific hold, dependency or pending CI leaves other eligible tickets available. A failed or uncertain measurement, stop, changed identity, path conflict, creator gate or evidence gap blocks the group. If all tickets require intervention, the listener posts one marked request per blocked ticket set on the milestone, then waits for fresh eligibility. Reconcile ambiguous requests locally. Waiting for power or checks alone needs no owner request. Subsequent retro work and planning still require verified delivery.
 
 ## Operator controls
 
