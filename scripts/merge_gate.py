@@ -39,8 +39,11 @@ def merge(pr, base, head, review_id, context):
             or job["head"] != head or job["review_context"] != context):
         raise ValueError("Review is missing, blocked or stale")
     verify_diff(base, head, job["review_files"])
-    if factory.gh("api", f"repos/{project}/commits/main", "--jq", ".sha | @json") != base:
-        raise ValueError("Main changed during review")
+    latest = factory.gh("pr", "view", str(pr), "-R", project, "--json",
+                        "state,baseRefName,baseRefOid,headRefOid,mergeStateStatus")
+    if (latest["state"] != "OPEN" or latest["baseRefName"] != "main" or latest["baseRefOid"] != base
+            or latest["headRefOid"] != head or latest["mergeStateStatus"] != "CLEAN"):
+        raise ValueError("PR changed during review")
     subprocess.run(["gh", "pr", "merge", str(pr), "-R", project, "--squash",
                     "--match-head-commit", head], check=True, timeout=45)
     if (factory.gh("pr", "view", str(pr), "-R", project, "--json", "state")["state"] != "MERGED"
