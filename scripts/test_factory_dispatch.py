@@ -257,26 +257,30 @@ class WorkerInputs(unittest.TestCase):
         from io import StringIO
         import sys
 
-        job = dict(task="rework", ticket=307, pr=312)
+        import test_merge_gate
+
+        f = test_merge_gate.MergeGate()
+        f.setUp()
+        f.pr["body"] = "Closes #1"
+        cfg = dict(active=True, tickets=[f.entry], event_dispatch=True)
 
         def gh(*args):
-            if args[0] == "issue":
-                self.assertTrue(
-                    {"title", "body", "labels", "blockedBy"} <= set(args[-1].split(","))
-                )
-                return dict(number=307, title="Guide", body="Both links")
-            if args[0] == "pr":
-                return dict(number=312, body="Closes #307")
-            return dict(visibility="public")
+            if args == ("api", "repos/" + factory.PROJECT):
+                return dict(visibility="public")
+            return f.gh(*args)
 
         with patch.object(sys, "argv", ["dispatcher", "--status"]), patch.object(
-            factory, "snapshot", return_value=job
-        ), patch.object(factory, "gh", side_effect=gh), patch.object(
-            factory, "discussion", return_value=[]
+            factory, "gh", side_effect=gh
+        ) as reads, patch.object(
+            factory, "read_json", return_value=cfg
         ), redirect_stdout(
             StringIO()
         ) as out:
             dispatch.main()
         result = json.loads(out.getvalue())
-        self.assertEqual(result["ticket_details"]["body"], "Both links")
-        self.assertEqual(result["pr_details"]["body"], "Closes #307")
+        self.assertEqual(result["ticket_details"]["body"], f.ticket["body"])
+        self.assertEqual(result["pr_details"]["headRefOid"], result["head"])
+        for kind in ("issue", "pr"):
+            self.assertEqual(
+                sum(c.args[:2] == (kind, "view") for c in reads.call_args_list), 1
+            )

@@ -245,33 +245,15 @@ def main():
         sys.stdout.buffer.write(plistlib.dumps(agent()))
         return
     if not args.run:
-        job = factory.snapshot(dispatch=True)
+        job = factory.snapshot(dispatch=True, details=args.status)
         if args.status and job["task"] in ROLES:
             job["repository"] = factory.gh("api", "repos/" + factory.PROJECT)[
                 "visibility"
             ]
-            job["ticket_details"] = factory.gh(
-                "issue",
-                "view",
-                str(job["ticket"]),
-                "-R",
-                factory.PROJECT,
-                "--json",
-                "number,title,body,state,url,labels,assignees,blockedBy,closedByPullRequestsReferences",
-            )
             job["ticket_comments"] = factory.discussion(
                 f'issues/{job["ticket"]}/comments'
             )
             if "pr" in job:
-                job["pr_details"] = factory.gh(
-                    "pr",
-                    "view",
-                    str(job["pr"]),
-                    "-R",
-                    factory.PROJECT,
-                    "--json",
-                    "number,title,body,author,baseRefOid,headRefOid,state,files,statusCheckRollup",
-                )
                 job["pr_comments"] = factory.discussion(f'issues/{job["pr"]}/comments')
                 job["reviews"] = factory.discussion(f'pulls/{job["pr"]}/reviews')
         print(json.dumps(job))
