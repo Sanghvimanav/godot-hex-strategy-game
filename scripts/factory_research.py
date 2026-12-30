@@ -43,6 +43,21 @@ def binding(parent, entry):
     return digest(encode(dict(project=factory.PROJECT, milestone=parent, entry=entry)))
 
 
+def ticket_digest(issue, number):
+    if (type(issue.get("number")) is not int or issue["number"] != number
+            or not isinstance(issue.get("title"), str) or not isinstance(issue.get("body"), str)):
+        raise ValueError("Expected the requested ticket number, title and body")
+    return digest(encode(dict(project=factory.PROJECT, number=issue["number"],
+                              title=issue["title"], body=issue["body"])))
+
+
+def matches_ticket(issue, entry):
+    try:
+        return entry.get("ticket_sha256") == ticket_digest(issue, entry["number"])
+    except ValueError:
+        return False
+
+
 def draft(data):
     """Validate a planner proposal without GitHub writes or controller changes."""
     parent, entry = data["milestone_ticket"], data["entry"]
@@ -54,14 +69,17 @@ def draft(data):
     pair = plans(controller, entry)
     if any(exp in controller.status()["experiments"] for exp in pair):
         raise ValueError("Draft requires unused experiment IDs")
-    return dict(task="draft", ticket=entry["number"], binding=binding(parent, entry),
+    issue = factory.gh("issue", "view", str(entry["number"]), "-R", factory.PROJECT,
+                       "--json", "number,title,body")
+    entry = dict(entry, ticket_sha256=ticket_digest(issue, entry["number"]))
+    return dict(task="draft", ticket=entry["number"], entry=entry, binding=binding(parent, entry),
                 arms=[controller.dry_run(p) for p in pair.values()])
 
 
 def eligible(ticket, parent, entry):
     labels = {row["name"] for row in ticket["labels"]}
     deps = ticket["blockedBy"]
-    return (ticket["state"] == "OPEN" and ticket["number"] == entry["number"]
+    return (ticket["state"] == "OPEN" and matches_ticket(ticket, entry)
             and type(parent) is int and parent > 0 and parent != ticket["number"]
             and "ready-for-agent" in labels and "ready-for-human" not in labels
             and not ticket["assignees"] and not ticket["closedByPullRequestsReferences"]
@@ -139,7 +157,7 @@ def result_body(controller, entry, pair, report, decision):
     trial = entry["comparison"][1]
     frozen = trial["record"]["frozen_conditions"]
     # Never serialize the private decision, findings, game IDs or replay notes.
-    lines = [f'<!-- hex-result:{entry["number"]}:{digest(encode(entry["comparison"]))} -->',
+    lines = [f'<!-- hex-result:{entry["number"]}:{digest(encode(entry))} -->',
              '## Development comparison',
              trial["record"]["hypothesis"], trial["success"], trial["failure"],
              f'Control and trial: {" / ".join(pair)}. Revision {frozen["code_revision"]}.',
@@ -194,8 +212,9 @@ def deliver(controller, job, body):
     check_current(controller, job)
     subprocess.run(["gh", "issue", "close", *args, "--reason", "completed"],
                    check=True, timeout=45)
-    closed = factory.gh("issue", "view", *args, "--json", "state,stateReason")
-    if closed != {"state": "CLOSED", "stateReason": "COMPLETED"}:
+    closed = factory.gh("issue", "view", *args, "--json", "state,stateReason,number,title,body")
+    if (closed["state"] != "CLOSED" or closed["stateReason"] != "COMPLETED"
+            or not matches_ticket(closed, job["entry"])):
         raise ValueError("Closure unverified")
 
 
