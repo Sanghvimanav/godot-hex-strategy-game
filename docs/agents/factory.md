@@ -270,10 +270,27 @@ approves the next scope separately on main. Nothing activates research.
 
 ## Retro task daily at 15:15 local
 
-Run `python3 scripts/factory.py retro`. Review activity since the previous retro (up to seven days) across ticket,
-PR and CI activity plus the last retro. Report once per local date on
-the milestone ticket. At milestone close the plan task also summarizes lessons
-since the latest retro. Reuse its tickets. With no activity, end quietly.
+Run `python3 scripts/factory.py retro`. Check for activity across all three
+perspectives since the last retro, looking back up to seven days. End quietly
+if all three were inactive. Report once per local date on the milestone ticket.
+At milestone close, review the full milestone and build on prior daily reports.
+
+Include three sections in the marked comment for both daily and closing retros.
+Use ticket history, PRs, CI, available run summaries and verified experiment
+records. Report missing evidence separately from zero activity. Keep private
+traces, model data and local operator records off GitHub.
+
+1. **Software factory.** Check trigger timing, duplicate or stalled runs,
+   lock contention, task handoffs, avoidable owner interventions and resource
+   use where measured. Distinguish unnecessary delays from intentional holds.
+2. **Development process.** Check specification clarity, ticket size and
+   dependencies, delivery time, CI failures, rework, review escapes and
+   recurring findings. Measure blocked time only with reliable timestamps.
+3. **Experiment lifecycle.** Check whether hypotheses led to useful decisions,
+   whether controls, opening pairs, sample sizes and uncertainty supported
+   the conclusions, and whether negative results shaped later plans. Compare
+   cost per useful result and gameplay improvement per compute hour only
+   across comparable runs. Check evidence completeness and creator-test timing.
 
 Both daily and milestone retros inspect recurring_findings. The helper counts
 each category once per distinct PR across the last 30 days, including closed
@@ -284,13 +301,19 @@ attempts on one PR, and check whether a previous fix prevented recurrence.
 Use new activity to decide whether to report. Do not repeat an old proposal.
 Prefer a regression test or clearer review guidance for a demonstrated cause.
 
-Compare prior fixes against their success measures. Count delivered work,
-blocked time where timestamps support it, repeated failures, rework and
-review escapes. Separate missing data from zero. Identify the highest-cost
-recurring failure and propose at most one improvement ticket with evidence,
-root cause, a regression check, baseline, expected effect, verification date
-and rollback. If no change is justified, say so. Link prior improvements
-and assess their effects in later retros. Never weaken a check or expand
+For each perspective, assess earlier fixes against their measures and explain
+which problem most warrants action, if any. Create at most one justified
+improvement ticket per perspective, up to three total. Unused slots cannot
+transfer between perspectives. Link a shared root cause to one ticket under
+its primary perspective. Reuse open or closed work and check daily reports
+before proposing anything at milestone close. Count tickets already created
+for this report after an interruption. The three-new-ticket cap per run
+includes any planning tickets. Record excess proposals on the parent.
+
+Each improvement ticket names its perspective, evidence, root cause, baseline,
+expected effect, regression check, verification date and rollback. Revisit it
+in subsequent retros. If evidence is insufficient, record that limitation
+without creating a speculative ticket. Never weaken a check or expand
 authority. No retro triggers another retro.
 
 ## Experiment documentation and creator tests
