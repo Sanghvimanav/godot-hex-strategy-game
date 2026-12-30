@@ -26,12 +26,23 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: Validate documentation or select full tests
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          scope=$(python3 -B scripts/docs_checks.py "$BASE" "$GITHUB_SHA")
+          echo "Validation scope is $scope"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+
       - name: Set up Python for research fixture
+        if: steps.scope.outputs.scope != 'docs'
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
       - name: Set up Godot 4.6
+        if: steps.scope.outputs.scope != 'docs'
         uses: chickensoft-games/setup-godot@v2.4.1
         with:
           version: 4.6.0
@@ -39,13 +50,16 @@ jobs:
           include-templates: false
 
       - name: Verify Godot version
+        if: steps.scope.outputs.scope != 'docs'
         run: godot --version
 
       - name: Import project
+        if: steps.scope.outputs.scope != 'docs'
         working-directory: hex-strategy-game
         run: godot --headless --import
 
       - name: Run headless test suite
+        if: steps.scope.outputs.scope != 'docs'
         working-directory: hex-strategy-game
         shell: bash
         run: |
@@ -53,9 +67,11 @@ jobs:
           godot --headless --path . res://tests/test_runner.tscn 2>&1 | tee test-output.log
 
       - name: Verify synthetic Arena recordings through the local CLI
+        if: steps.scope.outputs.scope != 'docs'
         run: GODOT="$(command -v godot)" timeout 120s python -m unittest -v ml.tests.test_replay_verify
 
       - name: Check reproducibility of the tiny mirrored research fixture
+        if: steps.scope.outputs.scope != 'docs'
         shell: bash
         env:
           PUSH_BASE: ${{ github.event.before }}
@@ -78,6 +94,7 @@ jobs:
             ml.tests.test_research_execution.ResearchExecutionTests.test_mirrored_orders_and_results_reproduce
 
       - name: Smoke-test search-decision export
+        if: steps.scope.outputs.scope != 'docs'
         shell: bash
         run: |
           set -euo pipefail

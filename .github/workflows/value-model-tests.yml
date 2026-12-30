@@ -20,14 +20,28 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Validate documentation or select full tests
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          scope=$(python3 -B scripts/docs_checks.py "$BASE" "$GITHUB_SHA")
+          echo "Validation scope is $scope"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
+        if: steps.scope.outputs.scope != 'docs'
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
       - name: Install CPU PyTorch
+        if: steps.scope.outputs.scope != 'docs'
         run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 
       - name: Run value-model tests
+        if: steps.scope.outputs.scope != 'docs'
         run: python -m unittest discover -s ml/tests -v

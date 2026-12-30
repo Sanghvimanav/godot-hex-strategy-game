@@ -36,7 +36,7 @@ controller remain separate and require separate authority. Do not use the
 For lower latency use [GitHub events on the Mac](factory-events.md) instead
 of the three engineering timers. Keep both modes off during migration.
 Run optional integration for affected behavior or explicit acceptance criteria.
-Link-only edits need link validation and the normal required suites.
+Select local checks from the final Git diff as described below.
 
 ## Shared protocol
 
@@ -63,8 +63,15 @@ Use Apple Git at /usr/bin/git throughout. Create a disposable linked worktree
 in the same repository as this trusted checkout. Keep the Python 3.11 virtual
 environment in hex-factory-env under the absolute shared Git directory.
 The tested Mac environment uses torch 2.5.1 and Godot 4.6 in Applications.
-Only the owner provisions the environment. From the trusted checkout run
-these commands with WORK set to the disposable worktree's absolute path.
+Only the owner provisions the environment. From the trusted checkout use the admitted main SHA as BASE, the final committed SHA as HEAD_SHA and the disposable worktree's absolute path as WORK. Run this before generating any test files, for both build and rework.
+
+```sh
+python3.11 -B scripts/docs_checks.py "$BASE" "$HEAD_SHA" --worktree "$WORK"
+```
+
+On `docs`, skip doctor and the game and Python suites. Verify claims, relative links and preserved commands manually too. Record the scope and evidence on the PR or rework ticket. The check accepts only added or modified regular Markdown guides directly under docs/ai. It checks whitespace, text and inline local link targets against the committed tree. Keep explicit ticket checks. Both named CI checks run this validation. A validation error blocks publication.
+
+On `full` (including mixed changes, removals, policy files outside the guide directory or missing history), run both commands below.
 
 ```sh
 python3.11 -B scripts/factory_runner.py --worktree "$WORK" doctor
@@ -103,7 +110,7 @@ rule and publication limits apply to every skill and subagent.
 4. Commit with the ticket reference. Use `code-review` against the admitted
    base SHA for standards and ticket compliance. Commit in-scope fixes and
    rerun affected tests. This review cannot authorize a merge or replace the
-   independent review task. Run the Mac runner doctor and test commands plus
+   independent review task. Use the Mac runner selection above plus
    focused checks per AGENTS.md on the final revision. Inspect errors and skips.
 
 Allow two local attempts in this run only. On persistent failure replace
@@ -245,7 +252,7 @@ Never run PR code before inspecting the diff and confirming trusted provenance.
    implement and diagnosing-bugs skills to isolate the cause. Use tdd for
    behavioral fixes at the agreed boundary. Change only the named defects.
    Commit with the ticket reference. Use code-review against the prior head,
-   then run focused checks and the Mac runner doctor and test commands on the final revision.
+   then run focused checks and the Mac runner selection above on the final revision.
    A failed local fix goes to the owner. No speculative second push.
 4. Verify unchanged claimed admission and remote SHA immediately before a
    single fast-forward push to the existing factory/N branch. Never force,
