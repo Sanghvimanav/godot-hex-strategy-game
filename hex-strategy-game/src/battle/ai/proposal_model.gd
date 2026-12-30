@@ -184,3 +184,31 @@ class LinearScorer:
 		if trace != null:
 			trace.append({"features": features, "score": total})
 		return total
+
+
+# Use only the observer's visible roster. Reapply sight from the other
+# side, without copying memories, hidden actors or either submitted plan.
+static func rank_replies(view: Dictionary, pool: Array, width: int, model: Dictionary, trace: Dictionary) -> Array:
+	var side := "zerg" if view.observer_group == "terran" else "terran"
+	var proxy := GameplayAI.new().observe(view, "reply", 1, side)
+	var inputs := Inputs.from_view(proxy)
+	var net := Spatial.new()
+	net.embed(proxy, inputs, model)
+	var scores := []
+	var teams := []
+	for plan in pool:
+		var team := {}
+		for action in plan.actions:
+			if not action in inputs.legal_actions or team.has(action.unit_id):
+				return []
+			team[action.unit_id] = action
+		var total := 0.0
+		for order in team.values():
+			total += net.score(order, team, null)
+		scores.append(total)
+		teams.append(plan.actions)
+		trace.evaluations += team.size()
+	trace.sample = {"plans": teams, "scores": scores}
+	var indices := range(pool.size())
+	indices.sort_custom(func(a, b): return a < b if scores[a] == scores[b] else scores[a] > scores[b])
+	return indices.slice(0, width)

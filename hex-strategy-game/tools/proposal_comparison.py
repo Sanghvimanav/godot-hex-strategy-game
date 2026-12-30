@@ -26,7 +26,7 @@ class _Comparison(TacticalPairs):
     def __init__(self, checkpoint, *, control=None, value=None, ablation=None, reply=None):
         self.extra = {} if control is None else dict(control=control)
         if ablation is not None:
-            if ablation not in ("A", "B", "C", "D") or (value is None) != (ablation == "A"):
+            if ablation not in ("A", "B", "C", "D", "E", "F") or (value is None) != (ablation == "A"):
                 raise ValueError("unexpected ablation model selection")
             if not control or checkpoint["sha256"] == control["sha256"]:
                 raise ValueError("ablation requires a distinct control policy")
@@ -35,15 +35,24 @@ class _Comparison(TacticalPairs):
             if ablation is None and control != checkpoint:
                 raise ValueError("value comparison requires the same policy")
             model = json.loads(Path(value["path"]).read_bytes())
-            if ablation in ("C", "D"):
+            if ablation in ("C", "D", "E", "F"):
                 policy = json.loads(Path(checkpoint["path"]).read_bytes())
-                if model["format"] != "c0_position_value_v1" or model.get("policy_sha256") != digest(policy):
+                expected = "c0_spatial_value_v1" if ablation in ("E", "F") else "c0_position_value_v1"
+                if model["format"] != expected or model.get("policy_sha256") != digest(policy):
                     raise ValueError("neural value does not match the proposal policy")
+                if ablation in ("E", "F"):
+                    from c0_value import valid, SOURCE
+                    if (not valid(model) or any(policy.get(k) != v for k, v in SOURCE.items())
+                            or any(policy["weights"].get(k) != v for k, v in model["spatial"].items())
+                            or any(policy["weights"].get("project."+k) != v for k, v in model["project"].items())):
+                        raise ValueError("value encoder differs from frozen C0")
             elif model["format"] != "tactical_position_value_v1":
                 raise ValueError("expected logistic value checkpoint")
             self.extra["value"] = value
-        if (reply is not None) != (ablation == "D"):
-            raise ValueError("reply checkpoint required exclusively for D")
+        if ablation == "F" and reply != {k: checkpoint[k] for k in ("path", "sha256")}:
+            raise ValueError("shared reply must use the challenger policy")
+        if (reply is not None) != (ablation in ("D", "F")):
+            raise ValueError("reply checkpoint required exclusively for D and F")
         if reply is not None:
             self.extra["reply"] = reply
         self.checkpoint = checkpoint
@@ -202,7 +211,10 @@ def verify_pair(plan, folder, godot, remaining_seconds):
     if "value" in plan:
         phase2_comparison.verify_value_samples(plan["value"], pair["games"])
     if "reply" in plan:
-        from c0_reply import verify_samples
+        if plan.get("ablation") == "F":
+            from shared_reply import verify_samples
+        else:
+            from c0_reply import verify_samples
         verify_samples(plan["reply"], pair["games"])
     with (folder / "audit.log").open("a") as log:
         _Comparison.from_plan(plan).replay_saved(folder, godot, plan["code_revision"],
