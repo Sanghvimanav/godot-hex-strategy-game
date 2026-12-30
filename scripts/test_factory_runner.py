@@ -14,9 +14,16 @@ class RunnerTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.work = self.root / "test worktree"
-        self.runner = self.root / "scripts/factory_runner.py"
+        self.runner = self.root / "scripts/fixture_runner.py"
         self.runner.parent.mkdir()
-        shutil.copy(Path(__file__).with_name(self.runner.name), self.runner)
+        shutil.copy(Path(__file__).with_name("factory_runner.py"), self.runner.parent)
+        # Both invocations share this fixture's lock, even across linked worktrees.
+        self.runner.write_text("""from pathlib import Path
+import factory_runner
+
+factory_runner.LOCK = Path(__file__).with_name("runner.lock")
+raise SystemExit(factory_runner.main())
+""")
         ai = self.root / "scripts/ai"
         ai.write_text("""#!/bin/sh
 set -eu
@@ -71,6 +78,7 @@ exit 17
         ai.write_text(f'#!/bin/sh\n"$PYTHON" "{self.runner}" --worktree "{other}" doctor\n')
         nested = self.invoke("test")
         self.assertEqual(nested.returncode, 75, nested.stderr)
+        self.assertIn(str(self.runner.with_name("runner.lock")), nested.stderr)
         self.assertNotIn("engine", nested.stdout)
         self.assertEqual(self.invoke("doctor", work=other).returncode, 17)
 
