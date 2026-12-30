@@ -3,6 +3,8 @@ from copy import deepcopy
 from pathlib import Path
 import tempfile
 import threading
+import os
+import json
 import unittest
 from unittest.mock import Mock, patch
 
@@ -27,6 +29,7 @@ class Parallel(unittest.TestCase):
         self.signal = self.enterContext(patch.object(events, "signal", return_value=1))
         self.prepare = self.enterContext(patch.object(events, "preflight"))
         self.launch = Mock()
+        self.enterContext(patch.object(events, "claim_folder", return_value=self.root / "factory-events"))
 
     def add(self, n):
         issue = dict(number=n, title=f"Job {n}", body="scope", state="OPEN",
@@ -127,7 +130,7 @@ class Parallel(unittest.TestCase):
         self.launch.side_effect = overlap
         with patch.object(parallel, "measurement", return_value="AC"):
             self.tick()
-            self.tick(1000)
+            self.tick(30)
         self.assertCountEqual([c.args[0] for c in self.launch.call_args_list],
                               ["research", "prepare", "prepare"])
         self.assertFalse((self.root / "hex-factory.lock").exists())
@@ -144,7 +147,8 @@ class Parallel(unittest.TestCase):
         for gate in ("creator-test", "evidence-gap", "freeze"):
             with patch.object(factory, "completion_gate", return_value=gate):
                 self.assertEqual(self.snapshot()["task"], gate)
-        self.tick()
+        with patch.object(events.subprocess, "run"):
+            self.tick()
         self.launch.assert_not_called()
 
     def test_controller_stop_or_failed_measurement_blocks_drafts(self):
@@ -202,6 +206,8 @@ class Parallel(unittest.TestCase):
         def read(*args):
             if args[:3] == ("pr", "list", "-R") and "factory/1" in args:
                 return [dict(number=2)]
+            if "compare/" in args[1] and f.pr["baseRefOid"] == "old":
+                return dict(status="diverged")
             if args[:2] == ("pr", "view") or "compare/" in args[1] or "--paginate" in args:
                 return f.gh(*args)
             return self.gh(*args)
@@ -214,3 +220,66 @@ class Parallel(unittest.TestCase):
             self.assertEqual(self.snapshot()["ticket"], 2)
             f.pr["files"][0]["path"] = "ml/task_2.py"
             self.assertEqual(self.snapshot()["task"], "hold")
+            f.pr["baseRefOid"] = "old"
+            self.assertEqual(self.snapshot()["task"], "hold")
+
+
+    def test_interrupted_claim_cannot_starve_sibling_or_be_reused(self):
+        self.tick()
+        self.tick(1000)
+        self.assertEqual([(c.args[0], c.args[1]["ticket"]) for c in self.launch.call_args_list
+                          if c.args[0] == "build"], [("build", 1), ("build", 2)])
+        with patch.object(events.subprocess, "run") as write:
+            self.tick(2000)
+            write.assert_called_once()
+
+    def test_running_worker_can_recheck_its_own_admission(self):
+        def recheck(role, item, run, prepared):
+            if role == "build":
+                with patch.dict(os.environ, HEX_CURRENT_CLAIM=str(run / "build.claim")):
+                    self.assertEqual(self.snapshot()["ticket"], 1)
+        self.launch.side_effect = recheck
+        self.tick()
+        self.assertEqual(self.snapshot()["ticket"], 2)
+
+    def test_delivery_hold_requests_owner_once(self):
+        self.issues[2].update(state="CLOSED", stateReason="COMPLETED")
+        with patch.object(factory, "completion_gate", return_value="hold"), patch.object(
+                events.subprocess, "run") as write:
+            self.tick()
+            self.tick(1000)
+            write.assert_called_once()
+            self.launch.assert_not_called()
+
+    def test_no_draft_queued_past_admission(self):
+        self.add(4)
+        self.experiment()
+        with patch.object(parallel, "measurement", return_value="AC"):
+            self.tick()
+            self.assertEqual(self.launch.call_count, 3)
+        with patch.object(parallel, "measurement", return_value="hold"), patch.object(
+                events.subprocess, "run"):
+            self.tick(1000)
+            self.assertEqual(self.launch.call_count, 3)
+
+
+class PreparationRunner(unittest.TestCase):
+    def test_runner_rechecks_power_and_paths(self):
+        import factory_runner as runner
+        spec = dict(base="a"*40, paths=["ml/task.py"])
+        with patch.dict(os.environ, HEX_PREPARATION=json.dumps(spec)), patch.object(
+                runner.subprocess, "check_output") as read:
+            read.return_value = "Now drawing from 'Battery Power'\n"
+            with self.assertRaisesRegex(ValueError, "AC power"):
+                runner.check_preparation(Path.cwd())
+            read.assert_called_once()
+            read.side_effect = ["Now drawing from 'AC Power'\n", b" M scripts/ai"]
+            with self.assertRaisesRegex(ValueError, "clean"):
+                runner.check_preparation(Path.cwd())
+            for row in ("", ":000000 100644 000 a00 A\tml/other.py",
+                        ":000000 120000 000 a00 A\tml/task.py"):
+                read.side_effect = ["Now drawing from 'AC Power'\n", b"", row]
+                with self.assertRaises(ValueError):
+                    runner.check_preparation(Path.cwd())
+            read.side_effect = ["Now drawing from 'AC Power'\n", b"", ":000000 100644 000 a00 A\tml/task.py"]
+            runner.check_preparation(Path.cwd())

@@ -39,6 +39,9 @@ def check_preparation(work):
                                      env=SYSTEM_ENV, timeout=2)
     if not supply.startswith("Now drawing from 'AC Power'\n"):
         raise ValueError("Wait for AC power")
+    if subprocess.check_output(["/usr/bin/git", "status", "--porcelain", "--untracked-files=all"],
+                               cwd=work, env=SYSTEM_ENV):
+        raise ValueError("Expected a clean preparation worktree")
     diff = subprocess.check_output(
         ["/usr/bin/git", "diff", "--raw", "--no-renames", "--ignore-submodules=none",
          spec["base"], "HEAD", "--"], cwd=work, text=True, env=SYSTEM_ENV)

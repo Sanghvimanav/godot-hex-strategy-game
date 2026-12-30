@@ -4,6 +4,7 @@ import re
 import subprocess
 
 import factory
+import factory_dispatch as events
 import factory_research as bridge
 from research_execution import local_conditions
 from research_resources import resource_blockers
@@ -11,7 +12,7 @@ from research_resources import resource_blockers
 
 def power():
     try:
-        return "battery" if local_conditions(bridge.PRIVATE).on_battery else "AC"
+        return "battery" if local_conditions(bridge.ROOT).on_battery else "AC"
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return "unknown"
 
@@ -76,7 +77,7 @@ def select(config, main, details, review_id):
     hold = dict(task="hold", main=main)
     try:
         specs = owners(config)
-    except (ValueError, KeyError, TypeError, IndexError):
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
         return hold
     if (type(parent) is not int or parent <= 0 or parent in specs
             or factory.gh("issue", "view", str(parent), "-R", factory.PROJECT,
@@ -97,7 +98,10 @@ def select(config, main, details, review_id):
                 return hold
             gate = factory.completion_gate(entry, ticket, main)
             if gate:
-                return dict(task=gate, main=main, ticket=n)
+                # Planning owns creator-test and evidence-gap markers and linked tickets.
+                if gate in ("creator-test", "evidence-gap"):
+                    return dict(task=gate, main=main, ticket=n)
+                return dict(task=gate, main=main, ticket=n, request=parent)
             continue
         if n not in specs:
             status = measurement(entry, ticket, parent)
@@ -106,10 +110,14 @@ def select(config, main, details, review_id):
             if status == "blocked":
                 blocked.append(n)
                 continue
-            pending.append(n)
             if status == "AC" and config["independent"].get("wake_comparison") is True:
                 wake = dict(task="wake-comparison", ticket=n, main=main,
                             binding=bridge.binding(parent, entry))
+                if events.claimed(wake):
+                    wake = None
+                    blocked.append(n)
+                    continue
+            pending.append(n)
             if status != "AC":
                 supply = status
             continue
@@ -133,7 +141,7 @@ def select(config, main, details, review_id):
             job.pop("ticket_details", None)
             job.pop("pr_details", None)
         job["paths"] = spec["paths"]
-        if job["task"] in ("hold", "refresh", "blocked"):
+        if job["task"] in ("hold", "refresh", "blocked") or events.claimed(job):
             blocked.append(n)
         elif job["task"] in ("waiting", "check-ci", "preview-review"):
             pending.append(n)
@@ -144,7 +152,7 @@ def select(config, main, details, review_id):
     if not (ready or pending or blocked):
         return None
     if supply == "unknown":
-        return hold
+        return dict(hold, power=supply)
     if wake and supply == "AC":
         result = wake
     elif supply == "AC" and ready:

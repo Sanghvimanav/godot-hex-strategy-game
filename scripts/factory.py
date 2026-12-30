@@ -556,6 +556,8 @@ def engineering(entry, ticket, main, task, dispatch, details, review_id):
                 "baseRefOid,closingIssuesReferences,statusCheckRollup,mergeStateStatus,"
                 "reviewDecision,isDraft,files,changedFiles,additions,deletions,title,body")
         result.update(pr=pr["number"], head=pr["headRefOid"])
+        if dispatch and details:
+            result["pr_details"] = pr
         if pr["state"] == "OPEN" and not pr["isCrossRepository"]:
             comparison = gh("api", f"repos/{PROJECT}/compare/{main}...{pr['headRefOid']}")
             if comparison["status"] != "ahead":
@@ -573,8 +575,6 @@ def engineering(entry, ticket, main, task, dispatch, details, review_id):
             return result
     if dispatch and details:
         result["ticket_details"] = ticket
-        if pr:
-            result["pr_details"] = pr
     result["task"] = decide(ticket, entry, pr, main)
     if dispatch and pr:
         if pr["mergeStateStatus"] == "UNKNOWN":
