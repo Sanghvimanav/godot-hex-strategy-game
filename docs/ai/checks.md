@@ -19,12 +19,19 @@ PATH. Set `GODOT` to an executable if `godot` on PATH and the standard
 imports PyTorch.
 
 Both test modes import the project first, run the headless Godot suite and
-run verbose Python discovery. The default skips the mirrored fixture even
-when `GODOT` is set. Integration additionally plays the same tiny mirrored
-fixture twice in temporary workspaces using committed HEAD. Commit local
-changes before relying on that result. Python reports skips for missing
-private T20 and human recordings in both modes. Godot Tests runs the
-mirrored fixture on relevant changes. It needs no private data or PyTorch.
+run verbose Python discovery in `ml/tests`. By default, the launcher removes
+`GODOT` from the Python test environment even if you set it in your shell.
+Python tests that require `GODOT` skip. With `--integration`, the launcher
+passes the resolved Godot executable in `GODOT` so those tests can run.
+
+In both modes, tests that need the private T20 screen skip if `T20_SCREEN`
+is unset. Tests that need private human Arena recordings skip if
+`ARENA_PLAYTESTS` is unset.
+
+Integration plays the same tiny mirrored fixture twice in temporary
+workspaces using committed HEAD. Commit local changes before relying on
+that result. Godot Tests runs the mirrored fixture on relevant changes.
+It needs no private data or PyTorch.
 
 See [read-only research status](research-status.md) for the controller and dashboard snapshot.
 
