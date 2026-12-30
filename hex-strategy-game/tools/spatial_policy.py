@@ -80,13 +80,18 @@ class _Policy(nn.Module):
         query, key, value = self.qkv(torch.stack(tokens)).chunk(3, dim=1)
         return (query @ key.T / WIDTH**0.5).softmax(1) @ value
 
-    def embed(self, board):
+    def spatial_cells(self, board):
         cells = self.project(_cells(board)).relu()
         gather = torch.tensor([(i, *neighbors) for i, neighbors in enumerate(board.neighbors)])
         for conv in self.convs:
             # -1 always indexes a fresh zero, never a real hex or a projected bias.
             padded = torch.cat([cells, cells.new_zeros((1, WIDTH))])
             cells = conv(padded[gather].flatten(1)).relu()
+
+        return cells
+
+    def embed(self, board):
+        cells = self.spatial_cells(board)
 
         def pool(indices):
             return cells[list(indices)].mean(0) if indices else cells.new_zeros(WIDTH)

@@ -18,7 +18,7 @@ def verify_value_samples(descriptor, games):
         raise ValueError("retained value checkpoint changed")
     model = json.loads(raw)
     predictor = phase2_value.predict
-    if model["format"] == "c0_position_value_v1":
+    if model["format"] in ("c0_position_value_v1", "c0_spatial_value_v1"):
         from c0_value import predict
         predictor = predict
     for game in games:

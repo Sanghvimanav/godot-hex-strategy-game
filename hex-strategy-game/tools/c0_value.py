@@ -15,13 +15,14 @@ from proposal_model import distance
 import spatial_policy as sp
 
 FORMAT = "c0_position_value_v1"
+FULL = "c0_spatial_value_v1"
 SOURCE = dict(format=sp.FORMAT, attention=True, seed=225, rows=1000, epoch=1000,
               epoch_unit="optimizer_updates", optimizer="SGD")
 RECIPE = dict(seed=225, updates=150, rate=.01, decay=.01)
 
 
 def valid(model):
-    if not isinstance(model, dict) or model.get("format") != FORMAT or model.get("recipe") != RECIPE:
+    if not isinstance(model, dict) or model.get("format") not in (FORMAT, FULL) or model.get("recipe") != RECIPE:
         return False
     for key in ("policy_sha256", "train_sha256"):
         pin = model.get(key)
@@ -39,11 +40,48 @@ def valid(model):
         matrix = layer.get(prefix+"weight")
         if not isinstance(matrix, list) or len(matrix) != size or not all(vector(row, width) for row in matrix):
             return False
+    if model["format"] == FULL:
+        spatial = model.get("spatial")
+        if not isinstance(spatial, dict) or set(spatial) != {
+                "convs.0.weight", "convs.0.bias", "convs.1.weight", "convs.1.bias", "qkv.weight"}:
+            return False
+        for key, matrix in spatial.items():
+            if key.endswith(".bias"):
+                if not vector(matrix, 12):
+                    return False
+            else:
+                rows, width = (36, 40) if key == "qkv.weight" else (12, 84)
+                if not isinstance(matrix, list) or len(matrix) != rows or not all(vector(v, width) for v in matrix):
+                    return False
     return set(model["head"]) == {"0.weight", "0.bias", "2.weight", "2.bias"} and set(model["project"]) == {"weight", "bias"}
+
+
+def _encoder(weights):
+    net = sp._model(SOURCE["seed"], True).requires_grad_(False)
+    for name, layer in (("project", net.project), ("convs", net.convs), ("qkv", net.qkv)):
+        layer.load_state_dict({k: torch.tensor(weights[name+"."+k], dtype=sp.DTYPE) for k in layer.state_dict()})
+    return net
+
+
+def _full_pool(net, board, state):
+    cells = net.spatial_cells(board)
+    context = net.attend(board, cells)
+    features = []
+    for own in (True, False):
+        target, = (s for s in SIDES if (s != state["observer_group"]) == own)
+        goal = state["command_hexes"][target]
+        indices = [i for i, e in enumerate(board.entities) if e.own == own]
+        positions = [board.entities[i].cell for i in indices]
+        x = cells[positions] + context[indices]
+        proximity = [1 / (1 + distance(board.cells[i], goal)) for i in positions]
+        features.extend((x.sum(0), cells.new_tensor(proximity) @ x))
+    return torch.cat(features)
 
 
 def _pool(projection, state, inputs, turn):
     board = sp.encode(state, inputs, turn)
+    if not isinstance(projection, nn.Linear):
+        return _full_pool(projection, board, state)
     cells = sp._cells(board)
     own = state["observer_group"]
     other, = (side for side in SIDES if side != own)
@@ -72,6 +110,8 @@ def predict(checkpoint, state, inputs, turn):
     projection, head = _layers()
     for layer, key in ((projection, "project"), (head, "head")):
         layer.load_state_dict({k: torch.tensor(v, dtype=sp.DTYPE) for k, v in checkpoint[key].items()})
+    if checkpoint["format"] == FULL:
+        projection = _encoder({**checkpoint["spatial"], **{"project."+k: v for k, v in checkpoint["project"].items()}})
     return head(_pool(projection, state, inputs, turn)).sigmoid().item()
 
 
@@ -91,7 +131,7 @@ def _examples(traces, projection):
     return rows
 
 
-def fit(train, held, reservation, policy, *, evidence=None):
+def fit(train, held, reservation, policy, *, evidence=None, full=False):
     start = monotonic()
     train, held = verified(train, held, reservation, evidence=evidence)
     if any(policy.get(k) != v for k, v in SOURCE.items()):
@@ -99,7 +139,8 @@ def fit(train, held, reservation, policy, *, evidence=None):
     projection, head = _layers()
     projection.load_state_dict({k: torch.tensor(policy["weights"]["project."+k], dtype=sp.DTYPE)
                                 for k in projection.state_dict()})
-    rows = _examples(train, projection)
+    encoder = _encoder(policy["weights"]) if full else projection
+    rows = _examples(train, encoder)
     x = torch.stack([r[1] for r in rows])
     y = x.new_tensor([r[2] for r in rows])
     center = x.mean(0)
@@ -121,9 +162,12 @@ def fit(train, held, reservation, policy, *, evidence=None):
 
     model = dict(format=FORMAT, train_sha256=digest(train), policy_sha256=digest(policy),
                  recipe=RECIPE.copy(), project=export(projection), head=export(head))
+    if full:
+        model.update(format=FULL, spatial={k: v.tolist() for k, v in encoder.state_dict().items()
+                                          if k.startswith(("qkv.", "convs."))})
     if not valid(model):
         raise ValueError("invalid fitted C0 value checkpoint")
-    test = _examples(held, projection)
+    test = _examples(held, encoder)
     prior = {side: mean(r[2] for r in rows if r[0] == side) for side in SIDES}
     with torch.no_grad():
         predictions = head(torch.stack([r[1] for r in test])).flatten().sigmoid().tolist()

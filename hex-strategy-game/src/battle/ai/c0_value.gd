@@ -2,6 +2,7 @@ extends RefCounted
 ## C0 projection restricted to occupied hexes. Call valid at checkpoint load.
 const ProposalInputs = preload("res://src/battle/ai/proposal_inputs.gd")
 const Spatial = preload("res://src/battle/ai/spatial_policy.gd")
+const FULL := "c0_spatial_value_v1"
 const FORMAT := "c0_position_value_v1"
 
 
@@ -16,12 +17,23 @@ static func _layer(layer: Dictionary, prefix: String, width: int, count: int) ->
 
 
 static func valid(model: Dictionary) -> bool:
-	if model.get("format") != FORMAT or not model.get("project") is Dictionary or not model.get("head") is Dictionary:
+	if model.get("format") not in [FORMAT, FULL] or not model.get("project") is Dictionary or not model.get("head") is Dictionary:
 		return false
 	for key in ["policy_sha256", "train_sha256"]:
 		var pin = model.get(key)
 		if not pin is String or pin.length() != 64 or not pin.is_valid_hex_number(false) or pin.to_lower() != pin:
 			return false
+	if model.format == FULL:
+		var weights = model.get("spatial")
+		if not weights is Dictionary or weights.size() != 5 or not _layer(weights, "convs.0.", 84, 12) \
+				or not _layer(weights, "convs.1.", 84, 12):
+			return false
+		var qkv = weights.get("qkv.weight")
+		if not qkv is Array or qkv.size() != 36:
+			return false
+		for row in qkv:
+			if not Spatial._vector(row, 40):
+				return false
 	var recipe = model.get("recipe")
 	return recipe is Dictionary and recipe.size() == 4 and recipe.get("seed") == 225 \
 		and recipe.get("updates") == 150 and recipe.get("rate") == .01 and recipe.get("decay") == .01 \
@@ -36,6 +48,22 @@ static func _affine(weights: Array, x: PackedFloat64Array, bias: float) -> float
 
 
 static func predict(model: Dictionary, seen: Dictionary) -> float:
+	if model.format == FULL:
+		if not model.has("_encoder"):
+			var weights: Dictionary = model.spatial.duplicate(true)
+			for key in model.project:
+				weights["project."+key] = model.project[key].duplicate(true)
+			for key in weights:
+				if key.ends_with(".weight"):
+					for i in weights[key].size():
+						weights[key][i] = PackedFloat64Array(weights[key][i])
+			model._weights = weights
+			model._encoder = Spatial.new()
+		var caps := {}
+		for group in seen.groups:
+			for unit in group.units:
+				caps[str(int(unit.unit_id))] = ProposalInputs.capability(unit)
+		return _readout(model, model._encoder.value_features(seen, {"capabilities": caps}, model._weights))
 	# The caller reapplies fog before this step. Occupied cells have both
 	# unseen and empty flags cleared, even when units share a hex.
 	var own := int(seen.groups[0].name != seen.observer_group)
@@ -73,6 +101,10 @@ static func predict(model: Dictionary, seen: Dictionary) -> float:
 			if x[3] > 0.0:
 				pooled[24+i] += activation
 				pooled[36+i] += activation * defend
+	return _readout(model, pooled)
+
+
+static func _readout(model: Dictionary, pooled: PackedFloat64Array) -> float:
 	var head: Dictionary = model.head
 	var logit: float = head["2.bias"][0]
 	for i in 8:
