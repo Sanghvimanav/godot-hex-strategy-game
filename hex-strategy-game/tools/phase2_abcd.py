@@ -4,7 +4,6 @@ from collections import Counter
 import json
 from pathlib import Path
 from random import Random
-import re
 import subprocess
 from statistics import fmean
 
@@ -41,18 +40,23 @@ def checkpoint(descriptor, **expected):
     return model
 
 
-def verify_transport(original, revised):
-    # Pin both contents and modes of the complete 2bc8bd3 → 9f7ba5b delta.
+def verify_replay_changes(original, revised):
+    # Pin both contents and modes of the complete 2bc8bd3 → 20aa3d0 delta.
     # An allowlist of filenames alone would permit gameplay changes.
-    require(all(re.fullmatch("[0-9a-f]{40}", rev) for rev in (original, revised)))
+    require((original, revised) == ("2bc8bd3a3aa9143f73fc14d564489100bff0d7df",
+                                    "20aa3d0ccdc657614e845832adb81685264d393e"))
     diff = subprocess.check_output(
         ["git", "--no-replace-objects", "diff-tree", "--raw", "-r", "--no-renames", "--no-abbrev",
          original + "^{commit}", revised + "^{commit}", "--"], stderr=subprocess.DEVNULL, text=True)
     require(diff.splitlines() == [
+        ":100644 100644 0eca4af3d426e94b90c63cb4364209bdd316bfca fb343afa0b819215b861520d9e3ab4faf95f0660 "
+        "M\thex-strategy-game/tools/c0_reply.py",
         ":100644 100644 b47792311c299b358377f73364a338162290567f fa3f7ae0800f2a2d2d88ca344e17a0e28fd47394 "
         "M\thex-strategy-game/tools/economy_transfer.py",
         ":100644 100644 d01d0d43c4936ec9551d588dbb8379e11960549b 83a736f141295becddce28f955324454edd3b835 "
         "M\thex-strategy-game/tools/tactical_six.py",
+        ":100644 100644 4535baac4ab19fb329175dcae1c377d7ba5a6897 59510e556a6512c6abc6c18f271e6f200f99d751 "
+        "M\tml/tests/test_c0_reply.py",
         ":100644 100644 adac666ada1eb4dff76194b91df790af34619b34 0eea2968c86db6c02934516b4f76862ef6a5a949 "
         "M\tml/tests/test_tactical_six.py",
     ])
@@ -60,7 +64,7 @@ def verify_transport(original, revised):
 
 def conditions(folders, revisions=None):
     if revisions:
-        verify_transport(*revisions)
+        verify_replay_changes(*revisions)
     suite = read(folders[0] / "suite.json")
     require(suite["arms"] == ["A-policy", "B-logistic", "C-neural", "D-neural-reply"]
             and suite["budget_per_arm"] == [875, 24])
@@ -183,14 +187,15 @@ def compare(folders, revisions=None):
         for name in ("primary", "caps_as_losses"):
             diff = [a-b for a, b in zip(arms[left][name]["openings"], arms[right][name]["openings"])]
             delta[name] = estimate(diff)
-    return dict(arms=arms, contrasts=contrasts, replay_transport_changed=bool(revisions))
+    return dict(arms=arms, contrasts=contrasts, replay_transport_changed=bool(revisions),
+                reply_verification_changed=bool(revisions))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folders", type=Path, nargs=4)
     parser.add_argument("--replay-revisions", nargs=2, metavar=("AB_SHA", "CD_SHA"),
-                        help="verify the reviewed replay transport change between two full Git commit IDs")
+                        help="verify the reviewed replay transport and stun checks at the two frozen commits")
     args = parser.parse_args()
     try:
         print(json.dumps(compare(args.folders, args.replay_revisions), allow_nan=False, indent=2))
