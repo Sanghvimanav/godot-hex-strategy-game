@@ -1,1 +1,14 @@
-{"active": false, "tickets": []}
+{
+  "active": true,
+  "retro_auto_approval": false,
+  "tickets": [
+    {
+      "kind": "engineering",
+      "number": 300,
+      "scope": "Clarify default versus integration Python test coverage in docs/ai/checks.md only. First publish the general explanation. Independent review must identify a concrete missing example of a public Godot-gated test beyond the mirrored fixture and request it through rework. Final acceptance requires that verified example, the distinction from private skips and unchanged commands, policy and behavior. Prose only.",
+      "auto_merge_files": [
+        "docs/ai/checks.md"
+      ]
+    }
+  ]
+}
