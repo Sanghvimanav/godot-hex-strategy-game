@@ -1,1 +1,15 @@
-{"active": false, "tickets": []}
+{
+  "active": true,
+  "event_dispatch": true,
+  "retro_auto_approval": false,
+  "tickets": [
+    {
+      "kind": "engineering",
+      "number": 314,
+      "scope": "Only docs/ai/mistake-review.md. Link the offline match guide and the tracked mistake review smoke test script in explanatory prose. First build links only the guide. Independent review verifies the script target and requests the second link through rework. Require both working relative links for the final pass. Preserve commands, instructions, evidence, policy and behavior. Use focused documentation validation and link checks under the approved factory protocol.",
+      "auto_merge_files": [
+        "docs/ai/mistake-review.md"
+      ]
+    }
+  ]
+}
