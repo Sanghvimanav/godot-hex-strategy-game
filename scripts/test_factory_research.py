@@ -149,6 +149,22 @@ class TicketCycle(unittest.TestCase):
         self.assertEqual(factory.snapshot()["task"], "evidence-gap")
         self.assertEqual(factory.snapshot("plan")["task"], "evidence-gap")
 
+    def test_second_approved_draft_cannot_resume_or_finish_first_measurement(self):
+        with patch.dict(self.issue, body="Different objective"):
+            revised = bridge.draft(self.proposal)["entry"]
+        review = self.review()
+        history = self.controller.history.read_bytes()
+        self.issue["body"] = "Different objective"
+        self.entry = revised
+        self.config["tickets"] = [revised]
+        self.approve()
+        for action in ("run", "finish"):
+            with self.subTest(action=action), self.assertRaises(ValueError):
+                bridge.cycle(action, review)
+        self.assertEqual(history, self.controller.history.read_bytes())
+        self.assertFalse(self.comments)
+        self.assertEqual(self.issue["state"], "OPEN")
+
     def test_replacing_approved_title_cannot_reuse_old_receipt(self):
         with patch.dict(self.issue, title="Different objective"):
             revised = bridge.draft(self.proposal)["entry"]
@@ -186,7 +202,7 @@ class TicketCycle(unittest.TestCase):
     def test_interrupted_reservation_does_not_relaunch(self):
         control, trial = self.entry["comparison"]
         for plan in (control, trial):
-            self.controller.queue(plan, "test")
+            self.controller.queue(plan, bridge.queue_reason(self.entry))
         exp = control["record"]["experiment_id"]
         admission = Admission(self.controller.root, probe=lambda: Conditions(True, False, True, True))
         admission.reserve(Request(exp, exp+":1", 3000, 16, 0))
