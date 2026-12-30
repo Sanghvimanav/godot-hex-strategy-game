@@ -125,6 +125,20 @@ def fit(train, held, reservation, *, evidence):
     return model, report
 
 
+def _empty_reply(view, trace):
+    enemy = next(g for g in view["groups"] if g["name"] != view["observer_group"])
+    selection = (trace.get("width"), trace.get("pool_size"), trace.get("selected"))
+    if not enemy["units"]:
+        return selection == (0, 0, [])
+    # PureStateLegalActions suppresses orders only after a stun's pending tick.
+    # The planner still emits one empty joint plan, so rank() samples no actor.
+    return selection == (1, 1, [0]) and all(
+        any(effect.get("kind") == "Stun" and effect.get("duration", 0) > 0
+            and not effect.get("pending_first_tick", False) for effect in unit.get("effects", []))
+        for unit in enemy["units"]
+    )
+
+
 def verify_samples(descriptor, games):
     """Independently replay the first visible actor's logits on each D decision."""
     raw = Path(descriptor["path"]).read_bytes()
@@ -142,10 +156,11 @@ def verify_samples(descriptor, games):
             trace = turn["reply"]
             if trace["sha256"] != descriptor["sha256"]:
                 raise ValueError("wrong reply checkpoint")
-            actors = _actors(turn["views"][game["challenger_group"]])
+            view = turn["views"][game["challenger_group"]]
+            actors = _actors(view)
             count = trace["evaluations"]
             sample = trace["sample"]
-            if count == 0 and sample == {} and (not actors or trace.get("width") == 0):
+            if count == 0 and sample == {} and _empty_reply(view, trace):
                 continue
             x = actors.get(sample.get("unit_id"))
             if x is None or not 0 < count <= len(actors):
