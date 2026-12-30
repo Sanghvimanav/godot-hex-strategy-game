@@ -89,6 +89,8 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 				return {}
 			if request.mode == "identity":
 				return request.value
+			if (request.get("ablation") == "G") != (value_model.format == Value.Neural.MAP):
+				return {}
 			if (request.get("ablation") in ["E", "F"]) != (value_model.format == Value.Neural.FULL):
 				return {}
 			if (request.get("ablation") in ["C", "D"]) != (value_model.format == Value.Neural.FORMAT):
@@ -120,7 +122,7 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 			roster.learned.settings.reply_checkpoint = request.reply
 			request.erase("reply")
 		if request.has("ablation"):
-			if request.ablation not in ["A", "B", "C", "D", "E", "F"] or request.has("value") != (request.ablation != "A"):
+			if request.ablation not in ["A", "B", "C", "D", "E", "F", "G"] or request.has("value") != (request.ablation != "A"):
 				return {}
 			if not baseline is Dictionary or baseline.sha256 == checkpoint.sha256:
 				return {}

@@ -12,7 +12,7 @@ static func load_reply(descriptor: Dictionary) -> Dictionary:
 
 static func load_checkpoint(descriptor: Dictionary) -> Dictionary:
 	var model := _read(descriptor, 262144)
-	if model.get("format") in [Neural.FORMAT, Neural.FULL]:
+	if model.get("format") in [Neural.FORMAT, Neural.FULL, Neural.MAP]:
 		return model if Neural.valid(model) else {}
 	return model if valid(model) else {}
 
@@ -47,7 +47,7 @@ static func valid(model: Dictionary) -> bool:
 
 static func predict(checkpoint: Dictionary, view: Dictionary) -> float:
 	var side: String = view.get("observer_group", "")
-	var neural: bool = checkpoint.get("format") in [Neural.FORMAT, Neural.FULL]
+	var neural: bool = checkpoint.get("format") in [Neural.FORMAT, Neural.FULL, Neural.MAP]
 	if (not neural and not valid(checkpoint)) or side not in ["terran", "zerg"] or view.get("hex_radius", 0) <= 0:
 		return -1.0
 	if not view.get("groups") is Array or view.groups.size() != 2 or not view.get("command_hexes") is Dictionary:

@@ -146,7 +146,7 @@ func _leaf_dense(layer: String, x: PackedFloat64Array) -> PackedFloat64Array:
 
 func _convolve(board: Dictionary, focus: Dictionary = {}) -> Dictionary:
 	var neighbors := focus.duplicate()
-	for point in focus:
+	for point in ([] if focus.size() == board.size() else focus.keys()):
 		for direction in HexGrid.AXIAL_DIRECTIONS:
 			if board.has(point + direction):
 				neighbors[point + direction] = true
@@ -234,7 +234,7 @@ func _attend(view: Dictionary, inputs: Dictionary, cells: Dictionary, both := fa
 	return context
 
 
-func value_features(view: Dictionary, inputs: Dictionary, weights: Dictionary) -> PackedFloat64Array:
+func value_features(view: Dictionary, inputs: Dictionary, weights: Dictionary, gate: Array = []) -> PackedFloat64Array:
 	if _value_cache.is_empty():
 		_weights = weights
 		_value_cache = {"project": {}, "convs.0": {}, "convs.1": {}}
@@ -245,7 +245,7 @@ func value_features(view: Dictionary, inputs: Dictionary, weights: Dictionary) -
 		focus[point] = true
 	for cell in view.command_hexes.values():
 		focus[_cell(cell)] = true
-	var cells := _convolve(board, focus)
+	var cells := _convolve(board, focus if gate.is_empty() else board)
 	var context := _attend(view, inputs, cells, true)
 	var pooled := PackedFloat64Array()
 	pooled.resize(4 * WIDTH)
@@ -259,7 +259,41 @@ func value_features(view: Dictionary, inputs: Dictionary, weights: Dictionary) -
 				var activation: float = cells[point][i] + context[unit.unit_id][i]
 				pooled[offset+i] += activation
 				pooled[offset+WIDTH+i] += proximity * activation
+	if not gate.is_empty():
+		pooled.append_array(_map_summary(view, cells, gate))
 	return pooled
+
+
+# Normalize over all real cells, including empty and fogged approach lanes.
+static func _map_summary(view: Dictionary, cells: Dictionary, gate: Array) -> PackedFloat64Array:
+	var home := _cell(view.command_hexes[view.observer_group])
+	var goal := _cell(view.command_hexes["zerg" if view.observer_group == "terran" else "terran"])
+	var span: float = 2.0 * view.hex_radius
+	var peak := -INF
+	var logits := PackedFloat64Array()
+	for point: Vector2i in cells:
+		var x: PackedFloat64Array = cells[point]
+		var score := 0.0
+		for i in WIDTH:
+			score += gate[i] * x[i]
+		score += gate[WIDTH] * HexGrid.hex_distance(point.x, point.y, home.x, home.y) / span
+		score += gate[WIDTH+1] * HexGrid.hex_distance(point.x, point.y, goal.x, goal.y) / span
+		logits.append(score)
+		peak = maxf(peak, score)
+	var summary := PackedFloat64Array()
+	summary.resize(WIDTH)
+	var total := 0.0
+	var j := 0
+	for point in cells:
+		var weight := exp(logits[j] - peak)
+		j += 1
+		total += weight
+		var x: PackedFloat64Array = cells[point]
+		for i in WIDTH:
+			summary[i] += weight * x[i]
+	for i in WIDTH:
+		summary[i] /= total
+	return summary
 
 
 func embed(view: Dictionary, inputs: Dictionary, model: Dictionary) -> void:

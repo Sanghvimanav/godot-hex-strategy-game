@@ -112,3 +112,31 @@ class C0ValueTest(unittest.TestCase):
         self.assertEqual(len(samples), 4)
         for sample in samples:
             self.assertAlmostEqual(sample.pop("prediction"), predict(model, **sample), places=6)
+
+    def test_map_weights_real_hexes_only_and_learns_from_empty_lanes(self):
+        import torch
+        from c0_value import _features
+        units = torch.zeros(48, dtype=torch.double)
+        cells = torch.zeros((2, 14), dtype=torch.double)
+        cells[1, 0] = 2
+        cells[1, -1] = 1
+        gate = torch.zeros(14, dtype=torch.double)
+        mixed = _features([(units, cells), (units, torch.ones((4, 14), dtype=torch.double))], gate)
+        self.assertEqual(mixed[0, 48], 1.)
+        self.assertEqual(mixed[1, 48], 1.)
+        gate[-1] = 3.
+        self.assertGreater(_features([(units, cells)], gate)[0, 48], 1.9)
+
+    @unittest.skipUnless(os.getenv("GODOT"), "requires an imported Godot project")
+    def test_map_native_parity_and_gate_validation(self):
+        from c0_value import fit, predict, valid
+        from ml.tests.test_phase2_replies import run_scene
+        train, held = [reference(10202)], [reference(10201)]
+        model, _ = fit(train, held, self.reservation, policy(), full=True, mapped=True, evidence=evidence(train, held))
+        self.assertTrue(valid(model))
+        self.assertFalse(valid(dict(model, gate=model["gate"][:-1])))
+        self.assertTrue(any(model["gate"]))
+        samples = run_scene("../tests/c0_value", model)
+        self.assertEqual(len(samples), 4)
+        for sample in samples:
+            self.assertAlmostEqual(sample.pop("prediction"), predict(model, **sample), places=6)

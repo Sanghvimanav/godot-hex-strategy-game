@@ -16,6 +16,18 @@ _Avoid_: latest self-play opponent
 An estimate of which orders an opponent is likely to choose, informed by observable play. Match-specific tendencies reset at the start of each game.
 _Avoid_: knowledge of submitted orders
 
+**Position value**:
+The expected points a side will earn from a position given what it can observe. A win earns one point, a draw half and a loss zero.
+_Avoid_: move likelihood
+
+**Public enemy roster**:
+The opposing units the rules explicitly disclose to a player before contact. A listed unit’s starting hex is public only if the rules disclose that hex too.
+_Avoid_: actual enemy deployment
+
+**Enemy track**:
+The possible locations of an unseen opposing unit known through a sighting or the **Public enemy roster**. A track leaves the unit’s survival and exact position uncertain.
+_Avoid_: confirmed occupant
+
 **Mixed strategy**:
 A probability distribution over coordinated plans chosen to limit how effectively an opponent can exploit predictable play.
 _Avoid_: random mistakes, training exploration
