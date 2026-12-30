@@ -122,6 +122,7 @@ class MergeGate(unittest.TestCase):
         self.comments.append(self.comment)
         config = dict(active=True, tickets=[self.entry])
         mode = "100644"
+        target = "main"
 
         def read(command, **kwargs):
             if command[0] == "git":
@@ -131,6 +132,8 @@ class MergeGate(unittest.TestCase):
         def remote(*args):
             if args[1] == "user":
                 return dict(login=OWNER)
+            if args[-1] == "state,baseRefName,baseRefOid,headRefOid,mergeStateStatus":
+                return dict(self.pr, baseRefName=target)
             if args[-1] == "state":
                 return dict(state="MERGED" if args[0] == "pr" else "CLOSED")
             return self.gh(*args)
@@ -149,8 +152,12 @@ class MergeGate(unittest.TestCase):
             mode = "120000"
             with self.assertRaises(ValueError):
                 merge_gate.merge(2, BASE, HEAD, 99, context)
-            run.assert_not_called()
             mode = "100644"
+            target = "other"
+            with self.assertRaises(ValueError):
+                merge_gate.merge(2, BASE, HEAD, 99, context)
+            run.assert_not_called()
+            target = "main"
             merge_gate.merge(2, BASE, HEAD, 99, context)
             self.assertEqual(run.call_args.args[0], ["gh", "pr", "merge", "2", "-R", factory.PROJECT,
                                                    "--squash", "--match-head-commit", HEAD])
