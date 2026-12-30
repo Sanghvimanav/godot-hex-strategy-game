@@ -1,0 +1,156 @@
+"""Synthetic GitHub boundary, no network or live merge."""
+import json
+import unittest
+from unittest.mock import patch
+
+import factory
+
+
+BASE, HEAD = "a"*40, "b"*40
+OWNER = "Sanghvimanav"
+PASS = (f"<!-- hex-review:2:{BASE}:{HEAD} -->\n<!-- hex-verdict:pass -->\n"
+        "<!-- hex-findings:none -->\n<!-- hex-axes:standards=pass,spec=pass -->\n"
+        "Standards passed. Spec passed.")
+
+
+class MergeGate(unittest.TestCase):
+    def setUp(self):
+        path = "docs/ai/checks.md"
+        self.entry = dict(kind="engineering", number=1, scope="correct prose", auto_merge_files=[path])
+        self.ticket = dict(number=1, url="ticket", title="Fix typo", body="only prose",
+                           state="OPEN", labels=[dict(name="ready-for-agent")], assignees=[],
+                           blockedBy=dict(nodes=[], totalCount=0),
+                           closedByPullRequestsReferences=[dict(number=2)])
+        self.pr = dict(number=2, state="OPEN", headRefOid=HEAD, baseRefOid=BASE,
+                       author=dict(login=OWNER), headRefName="factory/1", isCrossRepository=False,
+                       baseRefName="main", reviewDecision="", isDraft=False, mergeStateStatus="CLEAN",
+                       closingIssuesReferences=[dict(url="ticket")], changedFiles=1, additions=1,
+                       deletions=1, files=[dict(path=path, changeType="MODIFIED")], statusCheckRollup=[])
+        self.comments, self.reviews, self.threads = [], [], []
+        self.runs = {}
+        for i, (workflow, name, file) in enumerate([
+                ("Godot Tests", "Headless test suite", "godot-tests.yml"),
+                ("Value Model Tests", "Python value-model tests", "value-model-tests.yml")], 1):
+            url = f"https://github.com/{factory.PROJECT}/actions/runs/{i}/job/{i}"
+            self.pr["statusCheckRollup"].append(dict(name=name, workflowName=workflow,
+                status="COMPLETED", conclusion="SUCCESS", detailsUrl=url))
+            self.runs[str(i)] = dict(head_sha=HEAD, run_attempt=1, event="pull_request", status="completed",
+                conclusion="success", path=".github/workflows/"+file,
+                head_repository=dict(full_name=factory.PROJECT),
+                pull_requests=[dict(number=2, head=dict(sha=HEAD), base=dict(sha=BASE))])
+        self.comment = dict(user=dict(login=OWNER), id=99, body=PASS, created_at="now", updated_at="now")
+
+    def gh(self, *args):
+        if args[:2] == ("pr", "view"):
+            return self.pr
+        if args[:2] == ("pr", "list"):
+            return [dict(number=2)]
+        if args[:2] == ("issue", "view"):
+            return self.ticket
+        if args[1] == "graphql":
+            return dict(data=dict(repository=dict(pullRequest=dict(
+                reviewThreads=dict(totalCount=len(self.threads), nodes=self.threads),
+                reviewRequests=dict(totalCount=0)))))
+        if "--paginate" in args:
+            endpoint = args[-1].split("?")[0]
+            if endpoint.endswith("/issues/2/comments"):
+                return [[], self.comments]
+            if endpoint.endswith("/reviews"):
+                return [self.reviews]
+            return [[]]
+        if "commits/main" in args[1]:
+            return BASE
+        if "compare/" in args[1]:
+            return dict(status="ahead")
+        if "actions/jobs/" in args[1]:
+            i = int(args[1].split("/")[-1])
+            return dict(run_id=i, run_attempt=1, conclusion="success",
+                        name=self.pr["statusCheckRollup"][i-1]["name"])
+        if "actions/runs/" in args[1]:
+            return self.runs[args[1].split("/")[-1]]
+        if "contents/docs" in args[1]:
+            return [dict(path="docs/agents/factory.json")]
+        self.fail(args)
+
+    def admit(self, **kwargs):
+        config = dict(active=True, tickets=[self.entry])
+        with patch.object(factory, "gh", side_effect=self.gh), patch.object(
+                factory.subprocess, "check_output", return_value=json.dumps(config)):
+            return factory.snapshot(**kwargs)
+
+    def test_pass_is_bound_to_reviewed_inputs(self):
+        before = self.admit()
+        self.assertIn("review_context", before)
+        self.comments.append(self.comment)
+        self.assertEqual(self.admit()["task"], "hold")
+        result = self.admit(review_id=99)
+        self.assertEqual(result["task"], "merge")
+        self.assertEqual(result["review_context"], before["review_context"])
+        self.ticket["body"] += " changed"
+        self.assertNotEqual(self.admit(review_id=99)["review_context"], before["review_context"])
+
+    def test_blocked_or_ambiguous_reviews(self):
+        self.comments.append(self.comment)
+        for body in [PASS.replace("spec=pass", "spec=fail"), PASS.replace(HEAD, BASE),
+                     PASS.replace("verdict:pass", "verdict:owner"), PASS.replace("none", "scope"),
+                     PASS + "\n<!-- hex-verdict:rework -->"]:
+            with self.subTest(body=body), patch.dict(self.comment, body=body):
+                self.assertEqual(self.admit(review_id=99)["task"], "hold")
+        self.assertEqual(self.admit(review_id=100)["task"], "hold")
+        self.comments.append(dict(self.comment, id=100))
+        self.assertEqual(self.admit(review_id=99)["task"], "hold")
+        self.comments.pop()
+        self.reviews.append(dict(state="CHANGES_REQUESTED"))
+        self.assertEqual(self.admit(review_id=99)["task"], "hold")
+        self.reviews.clear()
+        self.threads.append(dict(isResolved=False))
+        self.assertEqual(self.admit(review_id=99)["task"], "hold")
+
+    def test_only_pull_request_checks_on_this_pair(self):
+        self.comments.append(self.comment)
+        for change in (dict(event="push"), dict(path=".github/workflows/other.yml"),
+                       dict(head_sha=BASE), dict(pull_requests=[]), dict(conclusion="failure")):
+            with self.subTest(change=change), patch.dict(self.runs["1"], change):
+                self.assertEqual(self.admit(review_id=99)["task"], "hold")
+        with patch.dict(self.pr["statusCheckRollup"][0], detailsUrl="https://example.com"):
+            self.assertEqual(self.admit(review_id=99)["task"], "hold")
+
+    def test_bound_squash_rechecks_inputs_and_modes(self):
+        import merge_gate
+
+        context = self.admit()["review_context"]
+        self.comments.append(self.comment)
+        config = dict(active=True, tickets=[self.entry])
+        mode = "100644"
+
+        def read(command, **kwargs):
+            if command[0] == "git":
+                return f":100644 {mode} abc def M\tdocs/ai/checks.md\n1\t1\tdocs/ai/checks.md\n"
+            return json.dumps(config)
+
+        def remote(*args):
+            if args[1] == "user":
+                return dict(login=OWNER)
+            if args[-1] == "state":
+                return dict(state="MERGED" if args[0] == "pr" else "CLOSED")
+            return self.gh(*args)
+
+        with patch.object(factory, "gh", side_effect=remote), patch.object(
+                factory.subprocess, "check_output", side_effect=read), patch.object(
+                factory.subprocess, "run") as run:
+            for pr, base, head, token in [(3, BASE, HEAD, context), (2, HEAD, HEAD, context),
+                                          (2, BASE, BASE, context), (2, BASE, HEAD, "0"*64)]:
+                with self.assertRaises(ValueError):
+                    merge_gate.merge(pr, base, head, 99, token)
+            self.comments.append(dict(id=100, body="owner objection"))
+            with self.assertRaises(ValueError):
+                merge_gate.merge(2, BASE, HEAD, 99, context)
+            self.comments.pop()
+            mode = "120000"
+            with self.assertRaises(ValueError):
+                merge_gate.merge(2, BASE, HEAD, 99, context)
+            run.assert_not_called()
+            mode = "100644"
+            merge_gate.merge(2, BASE, HEAD, 99, context)
+            self.assertEqual(run.call_args.args[0], ["gh", "pr", "merge", "2", "-R", factory.PROJECT,
+                                                   "--squash", "--match-head-commit", HEAD])
