@@ -29,7 +29,7 @@ godot --headless --import
 tests/run_offline_match.sh
 ```
 
-The script uses temporary Godot settings on Linux and macOS, once without a
+[The offline match smoke test](../../hex-strategy-game/tests/run_offline_match.sh) uses temporary Godot settings on Linux and macOS, once without a
 key and once with a dummy key and an empty model. The scene refuses to read
 existing credentials. It checks the real picker, scripted drill selection,
 both seats, legal orders by stable ID, duplicate planning and submission
