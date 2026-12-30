@@ -35,7 +35,7 @@ class Cycle(TicketCycle):
         self.enterContext(patch.object(merge_gate, "__file__", str(self.repo / "scripts/merge_gate.py")))
         self.db[8] = self.comments
         gate = patch.object(
-            merge_gate, "subprocess", SimpleNamespace(check_output=self.git_output, run=self.squash)
+            merge_gate, "subprocess", SimpleNamespace(check_output=self.git_output, run=self.squash, PIPE=subprocess.PIPE)
         )
         gate.start()
         self.addCleanup(gate.stop)
@@ -244,17 +244,17 @@ class Cycle(TicketCycle):
         self.expect("waiting", "rework")
         job = self.expect("independent-review-before-merge")
         head = job["head"]
-        review = self.post(
-            number,
+        body = (
             f"<!-- hex-review:{number}:{self.main}:{head} -->\n<!-- hex-verdict:pass -->\n<!-- hex-findings:none -->\n<!-- hex-axes:standards=pass,spec=pass -->\n"
-            f'<!-- hex-context:{job["review_context"]} -->',
+            f'<!-- hex-context:{job["review_context"]} -->\nStandards passed. Spec passed.'
         )
         with self.assertRaisesRegex(ValueError, "Unapproved path"):
             merge_gate.verify_diff(self.main, head, [dict(path="outside", changeType="ADDED")])
         # A caller's clone has no reviewed head and must never hold this pass.
         alternate = self.repo / "alternate.git"
         with patch.dict(os.environ, GIT_DIR=str(alternate)):
-            merge_gate.merge(number, self.main, head, review, job["review_context"])
+            merge_gate.publish_and_merge(number, self.main, head, job["review_context"], body)
+        review = self.db[number][-1]["id"]
         self.assertFalse((alternate / "hex-merge-claims").exists())
         self.assertTrue((self.repo / ".git/hex-merge-claims" / str(review)).is_dir())
         self.assertEqual(self.git("rev-parse", "main^{tree}"), self.git("rev-parse", head + "^{tree}"))
@@ -295,6 +295,11 @@ class Cycle(TicketCycle):
         return self.run_process(command, stdout=subprocess.PIPE, check=True, **kwargs).stdout
 
     def squash(self, command, **kwargs):
+        if command[:2] == ["gh", "api"]:
+            number = int(command[2].split("/")[-2])
+            self.assertEqual(command[2], f"repos/{factory.PROJECT}/issues/{number}/comments")
+            comment = self.post(number, json.loads(kwargs["input"])["body"])
+            return SimpleNamespace(stdout=str(comment))
         number = int(command[3])
         pr = self.prs[number]
         ticket = self.issues[int(pr["headRefName"].split("/")[1])]

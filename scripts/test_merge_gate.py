@@ -188,3 +188,37 @@ class MergeGate(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "already used"):
                 merge_gate.merge(2, BASE, HEAD, self.comment["id"], context)
             run.assert_called_once()
+
+    def test_objection_during_last_read_backoff_stops_merge_without_reposting(self):
+        import merge_gate
+        import subprocess
+
+        config = dict(active=True, tickets=[self.entry])
+        context = self.admit()["review_context"]
+        writes = []
+
+        def send(cmd, **kwargs):
+            writes.append(cmd)
+            self.assertEqual(cmd[:2], ["gh", "api"])
+            self.comments.append(self.comment)
+            return subprocess.CompletedProcess(cmd, 0, stdout="99")
+
+        def read(cmd, **kwargs):
+            if cmd[1:3] == ["api", "user"]:
+                return json.dumps(dict(login=OWNER))
+            if "Accept: application/vnd.github.raw+json" in cmd:
+                return json.dumps(config)
+            if cmd[-1] == "state,baseRefName,baseRefOid,headRefOid,mergeStateStatus":
+                if not self.reviews:
+                    raise subprocess.TimeoutExpired(cmd, 45)
+                return json.dumps(self.pr)
+            return json.dumps(self.gh(*cmd[1:]))
+
+        with patch.object(subprocess, "check_output", side_effect=read), patch.object(
+                subprocess, "run", side_effect=send), patch.object(
+                merge_gate, "claim_review") as claim, patch.object(merge_gate, "verify_diff"), patch(
+                "time.sleep", side_effect=lambda _: self.reviews.append(dict(state="CHANGES_REQUESTED"))):
+            with self.assertRaisesRegex(ValueError, "stale"):
+                merge_gate.publish_and_merge(2, BASE, HEAD, context, self.comment["body"])
+            claim.assert_called_once_with(99)
+            self.assertEqual(len(writes), 1)

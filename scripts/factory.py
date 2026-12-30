@@ -6,12 +6,14 @@ import json
 import re
 import subprocess
 
+from github_reads import read_json, verified_reads
+
 PROJECT = "Sanghvimanav/godot-hex-strategy-game"
 REQUIRED = {"Headless test suite", "Python value-model tests"}
 
 
 def gh(*args):
-    return json.loads(subprocess.check_output(["gh", *args], text=True, timeout=45))
+    return read_json(*args)
 
 
 def checks_ok(checks):
@@ -477,6 +479,7 @@ def review_gate(result, pr, ticket, review_id):
     return result
 
 
+@verified_reads
 def snapshot(task="work", *, review_id=None):
     # Read authorization only from the git host's main branch.
     main = gh("api", f"repos/{PROJECT}/commits/main", "--jq", ".sha | @json")
@@ -484,9 +487,8 @@ def snapshot(task="work", *, review_id=None):
     listing = gh("api", f"repos/{PROJECT}/contents/docs/agents?ref={main}")
     if not any(item["path"] == path for item in listing):
         return {"task": "paused", "main": main}
-    config = json.loads(subprocess.check_output(
-        ["gh", "api", f"repos/{PROJECT}/contents/{path}?ref={main}",
-         "-H", "Accept: application/vnd.github.raw+json"], timeout=45))
+    config = read_json("api", f"repos/{PROJECT}/contents/{path}?ref={main}",
+                       "-H", "Accept: application/vnd.github.raw+json")
     if config["active"] is not True:
         return {"task": "paused", "main": main}
     numbers = [item["number"] for item in config["tickets"]]

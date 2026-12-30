@@ -1,10 +1,12 @@
-"""Only the independent reviewer calls this after posting its fresh pass."""
+"""Publish one fresh independent pass and verify the merge without a handoff."""
 import argparse
+import json
 from pathlib import Path
 import re
 import subprocess
 
 import factory
+from github_reads import verified_reads
 
 
 def trusted_git(*args):
@@ -47,9 +49,8 @@ def claim_review(review_id):
         raise ValueError("Review already used. Reconcile manually.") from error
 
 
-def merge(pr, base, head, review_id, context):
-    # A rejected or interrupted attempt consumes the pass, even if inputs revert.
-    claim_review(review_id)
+@verified_reads
+def verify_merge(pr, base, head, review_id, context):
     if not all(re.fullmatch("[0-9a-f]{40}", sha) for sha in (base, head)):
         raise ValueError("Expected full base and head SHAs")
     project = factory.PROJECT
@@ -65,12 +66,43 @@ def merge(pr, base, head, review_id, context):
     if (latest["state"] != "OPEN" or latest["baseRefName"] != "main" or latest["baseRefOid"] != base
             or latest["headRefOid"] != head or latest["mergeStateStatus"] != "CLEAN"):
         raise ValueError("PR changed during review")
+    return job["ticket"]
+
+
+def merge(pr, base, head, review_id, context):
+    # A rejected or interrupted attempt consumes the pass, even if inputs revert.
+    claim_review(review_id)
+    ticket = verify_merge(pr, base, head, review_id, context)
+    project = factory.PROJECT
     subprocess.run(["gh", "pr", "merge", str(pr), "-R", project, "--squash",
                     "--match-head-commit", head], check=True, timeout=45)
     if (factory.gh("pr", "view", str(pr), "-R", project, "--json", "state")["state"] != "MERGED"
-            or factory.gh("issue", "view", str(job["ticket"]), "-R", project,
+            or factory.gh("issue", "view", str(ticket), "-R", project,
                           "--json", "state")["state"] != "CLOSED"):
         raise RuntimeError("Check merge and ticket state manually. Do not retry.")
+
+
+def publish_and_merge(pr, base, head, context, body):
+    """No polling for a comment ID and no retries after an uncertain write."""
+    header = [f"<!-- hex-review:{pr}:{base}:{head} -->", "<!-- hex-verdict:pass -->",
+              "<!-- hex-findings:none -->", "<!-- hex-axes:standards=pass,spec=pass -->",
+              f"<!-- hex-context:{context} -->"]
+    lines = body.splitlines()
+    if (lines[:5] != header or not any(line.strip() for line in lines[5:])
+            or any("<!-- hex-" in line for line in lines[5:])):
+        raise ValueError("Expected an exact five-line pass and review reports")
+    if factory.gh("api", "user")["login"] != factory.PROJECT.split("/")[0]:
+        raise ValueError("Unexpected reviewer account")
+    job = factory.snapshot()
+    if (job["task"] != "independent-review-before-merge" or job["pr"] != pr
+            or job["main"] != base or job["head"] != head or job["review_context"] != context):
+        raise ValueError("Review inputs changed before publication")
+    result = subprocess.run(
+        ["gh", "api", f"repos/{factory.PROJECT}/issues/{pr}/comments",
+         "--method", "POST", "--input", "-", "--jq", ".id"],
+        input=json.dumps({"body": body}), text=True, stdout=subprocess.PIPE, check=True, timeout=45)
+    review_id = json.loads(result.stdout)
+    merge(pr, base, head, review_id, context)
 
 
 if __name__ == "__main__":
@@ -78,6 +110,7 @@ if __name__ == "__main__":
     parser.add_argument("pr", type=int)
     parser.add_argument("base")
     parser.add_argument("head")
-    parser.add_argument("review_id", type=int)
     parser.add_argument("context")
-    merge(**vars(parser.parse_args()))
+    parser.add_argument("--pass-file", type=Path, required=True)
+    args = parser.parse_args()
+    publish_and_merge(args.pr, args.base, args.head, args.context, args.pass_file.read_text())
