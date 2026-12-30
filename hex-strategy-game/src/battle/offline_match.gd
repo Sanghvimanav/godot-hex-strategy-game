@@ -13,11 +13,11 @@ var _planned_turn := 0
 var _committed_turn := 0
 var _ai: String
 var _human: String
-var _arena_state: Callable
+var _arena: bool
 
 
-func setup(units: UnitsContainer, settings := PureStateArenaSuite.agent_settings("balanced"), budget_ms := 500, arena_state := Callable()) -> void:
-	_arena_state = arena_state
+func setup(units: UnitsContainer, settings := PureStateArenaSuite.agent_settings("balanced"), budget_ms := 500, arena := false) -> void:
+	_arena = arena
 	_settings = settings
 	_budget_ms = budget_ms
 	_units = units
@@ -27,16 +27,11 @@ func setup(units: UnitsContainer, settings := PureStateArenaSuite.agent_settings
 
 
 func _on_planning_started() -> void:
-	if not outcome.is_empty() or _units.turn_number <= _planned_turn:
+	if not outcome.is_empty() or _units.match_session.closed or _units.match_session.turn_number() <= _planned_turn:
 		return
-	_planned_turn = _units.turn_number
-	var world: Dictionary
-	if _arena_state.is_valid():
-		world = _arena_state.call()
-	else:
-		world = _units._build_game_state_from_scene()
-		world["hex_radius"] = get_parent().hex_map.hex_radius
-	_planner.start(world, str(get_instance_id()), _planned_turn, _ai, _human, _settings, _budget_ms)
+	_planned_turn = _units.match_session.turn_number()
+	var world := _units.match_session.state()
+	_planner.start(world, _units.opening.instance_id, _planned_turn, _ai, _human, _settings, _budget_ms)
 
 
 func _exit_tree() -> void:
@@ -48,9 +43,9 @@ func planning_finished() -> bool:
 
 
 func commit() -> bool:
-	if not outcome.is_empty() or _committed_turn == _planned_turn or _planned_turn != _units.turn_number:
+	if not outcome.is_empty() or _committed_turn == _planned_turn or _planned_turn != _units.match_session.turn_number():
 		return false
-	_decision = _planner.commit(str(get_instance_id()), _planned_turn)
+	_decision = _planner.commit(_units.opening.instance_id, _planned_turn)
 	if _decision.is_empty():
 		return false
 	if not _decision.get("valid", false) or not _apply_orders(_decision.get("actions", [])):
@@ -107,13 +102,18 @@ func _apply_orders(actions: Array) -> bool:
 	return true
 
 
-func resolve(state: Dictionary, actions: Dictionary, recording: Dictionary) -> void:
-	_planner.deliver_feedback(_decision, {"recording": recording})
-	# Arena owns command-hex adjudication, turn limits and its result overlay.
-	if _arena_state.is_valid():
-		turn_resolved.emit(_committed_turn, state.duplicate(true), actions, _decision, outcome)
-		return
-	outcome = PureStateCommandHexRules.elimination_outcome(state, _human, _ai)
-	turn_resolved.emit(_committed_turn, state.duplicate(true), actions, _decision, outcome)
-	if not outcome.is_empty():
+func committed_decision() -> Dictionary:
+	return _decision.duplicate(true)
+
+
+func diagnostics() -> Dictionary:
+	return _decision.get("diagnostics", {})
+
+
+func present(result: TurnResult) -> void:
+	_planner.deliver_feedback(_decision, {"recording": {"died_ids": result.eliminated_ids()}})
+	if result.outcome.status != "playing":
+		outcome = result.outcome.duplicate(true)
+	turn_resolved.emit(result.resolved_turn, result.final_state, result.orders, _decision, outcome)
+	if not _arena and not outcome.is_empty():
 		get_parent().get_node("turn_ui").show_offline_result(outcome)

@@ -1,6 +1,6 @@
 extends Node
 ## Multiplayer game server using ENet (Godot MultiplayerAPI).
-## Phase 1: one game, create_game / join_game, turn execution, broadcast state.
+## Broadcast public status. Project every position for the receiving seat.
 ## Run this scene to host. Clients connect via ENet and send protocol messages via server_receive_packet().
 ## On client, connect to server_message_received to handle incoming messages.
 
@@ -16,7 +16,6 @@ const HOST_PEER_ID := 0  # Sentinel: host has no real peer, we use 0 and deliver
 
 var _peer  # ENetMultiplayerPeer
 var _next_player_id: int = 1
-var _next_unit_id: int = 1
 var _next_game_id: int = 1
 var _peer_id_to_player_id: Dictionary = {}
 var _player_id_to_peer_id: Dictionary = {}
@@ -31,21 +30,23 @@ func _ready() -> void:
 
 
 ## Call from the host scene (e.g. lobby _setup_host) to start listening. Pass ShareLabel to show IP.
-func start_server(share_label: Node = null) -> void:
+func start_server(share_label: Node = null, port := PORT, bind_ip := "*") -> void:
 	if _peer != null:
 		return
 	_peer = ENetMultiplayerPeer.new()
-	var err: int = _peer.create_server(PORT, MAX_CLIENTS)
+	_peer.set_bind_ip(bind_ip)
+	var err: int = _peer.create_server(port, MAX_CLIENTS)
 	if err != OK:
-		push_error("Server failed to listen on port %d: %s" % [PORT, error_string(err)])
+		push_error("Server failed to listen on port %d: %s" % [port, error_string(err)])
 		return
 	multiplayer.multiplayer_peer = _peer
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
-	print("Hex strategy game server (ENet) listening on port %d" % PORT)
+	port = _peer.host.get_local_port()
+	print("Hex strategy game server (ENet) listening on port %d" % port)
 	if share_label is Label:
 		var local_ip: String = _get_local_ip()
-		share_label.text = "Share with friend:\n%s:%d\n\n(Port 8081 must be open if they're on another network)" % [local_ip, PORT]
+		share_label.text = "Share with friend:\n%s:%d\n\n(Port 8081 must be open if they're on another network)" % [local_ip, port]
 	register_host_player()
 
 
@@ -96,48 +97,22 @@ func join_server(host: String = "127.0.0.1", port: int = PORT) -> Error:
 	return OK
 
 
-## Converts a Scenarios.available_scenarios entry to server format.
-## Uses shared scenarios; forces ai=false for all groups (multiplayer); handles randomize_positions.
-func _scenario_to_server_format(s: Dictionary) -> Dictionary:
-	var groups_ser: Array = []
-	var randomize_pos: bool = s.get("randomize_positions", false)
-	for g in s.get("groups", []):
-		var units_list: Array = g.get("units", [])
-		var cell_pool: Array = g.get("cell_pool", [])
-		if randomize_pos and cell_pool.size() >= units_list.size():
-			cell_pool = cell_pool.duplicate()
-			cell_pool.shuffle()
-		var units_ser: Array = []
-		for i in units_list.size():
-			var u_spec: Dictionary = units_list[i]
-			var cell: Array
-			if randomize_pos and i < cell_pool.size():
-				var v = cell_pool[i]
-				cell = [int(v.x), int(v.y)] if v is Vector2i else [int(v[0]), int(v[1])]
-			elif u_spec.has("cell"):
-				var c = u_spec.cell
-				cell = [int(c.x), int(c.y)] if c is Vector2i else [int(c[0]), int(c[1])]
-			else:
-				cell = [0, 0]
-			units_ser.append({ def_path = u_spec.def_path, cell = cell })
-		groups_ser.append({
-			name = g.name,
-			ai = false,
-			units = units_ser,
-			resources = g.get("resources", {}).duplicate(true)
-		})
-	return {
-		id = s.id,
-		display_name = s.display_name,
-		groups = groups_ser,
-		tile_resources = s.get("tile_resources", {}).duplicate(true)
-	}
-
-func _get_scenario_for_multiplayer(scenario_id: String) -> Dictionary:
-	var s: Dictionary = Scenarios.get_scenario_by_id(scenario_id)
-	if s.is_empty():
-		s = Scenarios.available_scenarios[0] if Scenarios.available_scenarios.size() > 0 else {}
-	return _scenario_to_server_format(s)
+func _initialize_match(game: Dictionary, seats: Dictionary) -> void:
+	var scenario := Scenarios.get_scenario_by_id(game.scenario_id)
+	var opening := MatchOpening.new(scenario, game.game_id)
+	var position := opening.state()
+	for group in position.groups:
+		group.ai = false
+	game.session = MatchSession.new(position, game.game_id, opening.instance_id, scenario.get("max_turns", 0))
+	game.merge(position, true)
+	game.instance_id = opening.instance_id
+	game.scenario_id = scenario.id
+	game.phase = "planning"
+	game.outcome = {}
+	game.player_actions = {}
+	game.accepted = {}
+	for group in game.groups:
+		group.player_id = seats.get(group.name)
 
 
 func _generate_short_code() -> String:
@@ -148,27 +123,18 @@ func _generate_short_code() -> String:
 	return code
 
 
-func _serialize_game_state(game: Dictionary) -> Dictionary:
-	var groups_ser: Array = []
-	for g in game.groups:
-		groups_ser.append({
-			name = g.name,
-			ai = g.get("ai", false),
-			player_id = g.get("player_id"),
-			units = g.units.duplicate(true),
-			resources = g.get("resources", {}).duplicate(true)
-		})
-	return {
-		game_id = game.game_id,
-		short_code = game.short_code,
-		scenario_id = game.scenario_id,
-		phase = game.phase,
-		turn = game.turn,
-		groups = groups_ser,
-		tile_resources = game.get("tile_resources", {}).duplicate(true),
-		player_actions = game.player_actions.duplicate(true),
-		roster = _build_roster(game)
-	}
+func _send_positions(game: Dictionary, kind := "game_state", previous := "") -> void:
+	var deliveries := {}
+	var position: Dictionary = game.session.state()
+	for group in game.groups:
+		if group.player_id == null:
+			continue
+		var view := PlayerTurnView.snapshot(position, group.name)
+		var packet := {type = kind, state = _player_state(game, view)}
+		if not previous.is_empty():
+			packet.previous_instance_id = previous
+		deliveries[group.player_id] = packet
+	_deliver_messages(deliveries)
 
 
 func _build_roster(game: Dictionary) -> Array:
@@ -224,26 +190,15 @@ func _auto_fill_game_with_waiting_players(game: Dictionary) -> void:
 	if assigned.size() > 0:
 		game.status = "playing"
 		game.phase = "planning"
-		_broadcast_to_game(game, { type = "game_state", state = _serialize_game_state(game) })
+		_send_positions(game)
 
 
 func _broadcast_to_game(game: Dictionary, msg: Dictionary) -> void:
-	var player_ids: Array = []
-	for g in game.groups:
-		var pid = g.get("player_id")
-		if pid != null:
-			player_ids.append(pid)
-	# Send to remote clients first; then deliver to host. Otherwise the host's
-	# scene change on launch_battle would leave the tree before RPCs reach clients.
-	for pid in player_ids:
-		var peer_id: int = _player_id_to_peer_id.get(pid, -1)
-		if peer_id > 0:
-			client_receive_message.rpc_id(peer_id, msg)
-	for pid in player_ids:
-		var peer_id: int = _player_id_to_peer_id.get(pid, -1)
-		if peer_id == HOST_PEER_ID:
-			host_message_received.emit(msg)
-			break
+	var deliveries := {}
+	for group in game.groups:
+		if group.player_id != null:
+			deliveries[group.player_id] = msg
+	_deliver_messages(deliveries)
 
 
 func _send_to_player(player_id: int, msg: Dictionary) -> void:
@@ -257,18 +212,13 @@ func _send_to_player(player_id: int, msg: Dictionary) -> void:
 
 
 func _all_human_groups_ready(game: Dictionary) -> bool:
-	print("[READY_CHECK] game_id=%s" % game.game_id)
 	for group in game.groups:
 		if group.get("ai", false):
 			continue
 		var gname: String = str(group.get("name", ""))
 		var active_units: Array = group.units.filter(func(u): return u.get("health", 0) > 0)
 		var actions: Array = game.player_actions.get(gname, [])
-		var ready: bool = true
 		if not active_units.is_empty() and actions.is_empty():
-			ready = false
-		print("  group=%s active_units=%d actions=%d ready=%s" % [gname, active_units.size(), actions.size(), str(ready)])
-		if not ready:
 			return false
 	return true
 
@@ -291,6 +241,9 @@ func _on_peer_disconnected(peer_id: int) -> void:
 	var gid: String = _player_game_id.get(player_id, "")
 	if gid != "":
 		_player_game_id.erase(player_id)
+		var game: Dictionary = _games[gid]
+		game.phase = "interrupted"
+		_broadcast_to_game(game, {type = "interrupted", game_id = gid, instance_id = game.instance_id})
 	print("Client disconnected (peer %d, player %d)" % [peer_id, player_id])
 	connected_players_changed.emit()
 
@@ -360,7 +313,7 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 				scenario_id = game.scenario_id,
 				your_group = game.groups[0].name
 			})
-			_send_to_player(player_id, { type = "game_state", state = _serialize_game_state(game) })
+			_send_positions(game)
 			_auto_fill_game_with_waiting_players(game)
 		"join_game":
 			if _player_game_id.get(player_id, "") != "":
@@ -390,72 +343,18 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 				your_group = open_group.name,
 				scenario_id = game.scenario_id
 			})
-			_broadcast_to_game(game, { type = "game_state", state = _serialize_game_state(game) })
-		"submit_actions":
-			var gid: String = _player_game_id.get(player_id, "")
-			if gid == "":
-				_send_to_player(player_id, { type = "error", message = "Not in a game" })
+			_send_positions(game)
+		"request_snapshot":
+			var game: Dictionary = _games.get(_player_game_id.get(player_id, ""), {})
+			if game.is_empty() or not TurnScope.new(game).same_instance(msg):
 				return
-			var game = _games.get(gid)
-			if game == null:
-				return
-			var my_group = null
-			for g in game.groups:
-				if g.get("player_id") == player_id:
-					my_group = g
-					break
-			if my_group == null:
-				_send_to_player(player_id, { type = "error", message = "No group assigned" })
-				return
-			var actions: Array = msg.get("actions", []) if msg.get("actions") is Array else []
-			print("[SUBMIT] player_id=%d group=%s actions=%d" % [player_id, str(my_group.name), actions.size()])
-			for action in actions:
-				var result: Dictionary = ServerTurnExecutor.validate_action(game, action, my_group.name)
-				if not result.get("valid", false):
-					print("[SUBMIT] invalid action for group %s: %s" % [str(my_group.name), str(result.get("error", "Invalid action"))])
-					_send_to_player(player_id, { type = "error", message = result.get("error", "Invalid action") })
+			for group in game.groups:
+				if group.player_id == player_id:
+					var view := PlayerTurnView.snapshot(game.session.state(), group.name)
+					_send_to_player(player_id, {type = "snapshot", state = _player_state(game, view)})
 					return
-			game.player_actions[my_group.name] = actions
-			print("[SUBMIT] stored actions for group=%s, total_groups_with_actions=%d" % [str(my_group.name), game.player_actions.size()])
-			_broadcast_to_game(game, {
-				type = "player_actions_received",
-				group = my_group.name,
-				state = _serialize_game_state(game)
-			})
-			if _all_human_groups_ready(game):
-				print("[TURN] all human groups ready; executing turn for game_id=%s turn=%d" % [game.game_id, game.turn])
-				game.phase = "executing"
-				var turn_result: Dictionary = ServerTurnExecutor.execute_turn(game, game.player_actions)
-				game.turn += 1
-				game.phase = "planning"
-				game.player_actions = {}
-				var winner: String = ServerTurnExecutor.check_win_condition(game)
-				_broadcast_to_game(game, {
-					type = "game_state",
-					state = _serialize_game_state(game),
-					turn_result = turn_result
-				})
-				if winner != "":
-					_broadcast_to_game(game, {
-						type = "game_over",
-						winner = winner,
-						message = "%s wins!" % winner
-					})
-				else:
-					var any_alive: bool = false
-					for g in game.groups:
-						if g.get("ai", false):
-							continue
-						for u in g.units:
-							if u.get("health", 0) > 0:
-								any_alive = true
-								break
-					if not any_alive:
-						_broadcast_to_game(game, {
-							type = "game_over",
-							winner = null,
-							message = "Draw!"
-						})
+		"submit_actions":
+			_submit_actions(player_id, msg)
 		"restart":
 			var gid: String = _player_game_id.get(player_id, "")
 			if gid == "":
@@ -463,37 +362,14 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 			var game = _games.get(gid)
 			if game == null:
 				return
-			var scenario: Dictionary = _get_scenario_for_multiplayer(game.scenario_id)
-			game.phase = "planning"
-			game.turn = 1
-			game.player_actions = {}
-			game.tile_resources = scenario.get("tile_resources", {}).duplicate(true)
-			var uid := 1
-			for gi in game.groups.size():
-				var g = game.groups[gi]
-				var g_spec = scenario.groups[gi]
-				g.resources = g_spec.get("resources", {}).duplicate(true)
-				g.units.clear()
-				for u_spec in g_spec.units:
-					var def_path: String = u_spec.get("def_path", "")
-					var cell: Array = u_spec.get("cell", [0, 0])
-					var def_dict: Dictionary = TurnExecutionCore.get_unit_def(def_path)
-					var max_h: int = def_dict.get("max_health", 2)
-					var max_e: int = def_dict.get("max_energy", 0)
-					var start_e: int = def_dict.get("start_energy", max_e) if max_e > 0 else 0
-					g.units.append({
-						unit_id = uid,
-						def_path = def_path,
-						cell = [int(cell[0]), int(cell[1])],
-						health = max_h,
-						max_health = max_h,
-						energy = start_e,
-						max_energy = max_e,
-						is_active = true
-					})
-					uid += 1
-			_next_unit_id = maxi(_next_unit_id, uid)
-			_broadcast_to_game(game, { type = "game_state", state = _serialize_game_state(game) })
+			if player_id != 1 or not TurnScope.new(game).same_instance(msg):
+				return
+			var previous: String = game.instance_id
+			var seats := {}
+			for group in game.groups:
+				seats[group.name] = group.player_id
+			_initialize_match(game, seats)
+			_send_positions(game, "game_state", previous)
 		"launch_battle":
 			if player_id != 1:
 				_send_to_player(player_id, { type = "error", message = "Only the host can start the game" })
@@ -505,59 +381,152 @@ func _handle_message_dict(player_id: int, msg: Dictionary) -> void:
 			var game = _games.get(gid)
 			if game == null:
 				return
-			_broadcast_to_game(game, { type = "launch_battle", state = _serialize_game_state(game) })
+			_send_positions(game, "launch_battle")
 		_:
 			_send_to_player(player_id, { type = "error", message = "Unknown message type: %s" % msg_type })
 
 
 func _create_game(scenario_id: String, host_player_id: int) -> Dictionary:
-	var scenario: Dictionary = _get_scenario_for_multiplayer(scenario_id)
 	var game_id := str(_next_game_id)
 	_next_game_id += 1
 	var short_code := _generate_short_code()
 	_short_code_to_game_id[short_code] = game_id
 
-	var groups: Array = []
-	for gi in scenario.groups.size():
-		var g_spec = scenario.groups[gi]
-		var g: Dictionary = {
-			name = g_spec.name,
-			ai = g_spec.get("ai", false),
-			player_id = host_player_id if gi == 0 and not g_spec.get("ai", false) else null,
-			units = [],
-			resources = g_spec.get("resources", {}).duplicate(true)
-		}
-		for u_spec in g_spec.get("units", []):
-			var unit_id: int = _next_unit_id
-			_next_unit_id += 1
-			var def_path: String = u_spec.get("def_path", "")
-			var cell: Array = u_spec.get("cell", [0, 0]) if u_spec.get("cell") else [0, 0]
-			var def_dict: Dictionary = TurnExecutionCore.get_unit_def(def_path)
-			var max_h: int = def_dict.get("max_health", 2)
-			var max_e: int = def_dict.get("max_energy", 0)
-			var start_e: int = def_dict.get("start_energy", max_e) if max_e > 0 else 0
-			g.units.append({
-				unit_id = unit_id,
-				def_path = def_path,
-				cell = [int(cell[0]), int(cell[1])],
-				health = max_h,
-				max_health = max_h,
-				energy = start_e,
-				max_energy = max_e,
-				is_active = true
-			})
-		groups.append(g)
-
 	var game := {
 		game_id = game_id,
 		short_code = short_code,
-		scenario_id = scenario.id,
-		phase = "planning",
-		turn = 1,
-		groups = groups,
-		tile_resources = scenario.get("tile_resources", {}).duplicate(true),
-		player_actions = {},
+		scenario_id = scenario_id,
 		status = "waiting"
 	}
+	_initialize_match(game, {})
+	game.groups[0].player_id = host_player_id
 	_games[game_id] = game
 	return game
+
+
+func _submission_reply(player_id: int, msg: Dictionary, error := "") -> void:
+	_send_to_player(player_id, {
+		type = "submission_accepted" if error.is_empty() else "submission_rejected",
+		game_id = msg.get("game_id"), instance_id = msg.get("instance_id"), turn = msg.get("turn"),
+		group = msg.get("group"), player_id = player_id, attempt = msg.get("attempt"), message = error
+	})
+
+
+func _submit_actions(player_id: int, msg: Dictionary) -> void:
+	var game: Dictionary = _games.get(_player_game_id.get(player_id, ""), {})
+	if game.is_empty() or not TurnScope.new(game).same_instance(msg) \
+			or not msg.get("turn") is int or msg.get("player_id") != player_id:
+		_submission_reply(player_id, msg, "Invalid match, player or turn")
+		return
+	for group in game.groups:
+		if group.player_id != player_id or group.name != msg.get("group"):
+			continue
+		var orders: Dictionary = game.accepted.get(msg.turn, {})
+		if orders.has(player_id):
+			# A lost acknowledgement can arrive after the turn has already resolved.
+			_submission_reply(player_id, msg, "" if orders[player_id] == msg.get("actions") else "Orders already locked")
+			return
+		if msg.turn != game.turn or game.phase != "planning":
+			_submission_reply(player_id, msg, "Turn closed")
+			return
+		var error := _validate_orders(game, group, msg.get("actions"))
+		if not error.is_empty():
+			_submission_reply(player_id, msg, error)
+			return
+		orders[player_id] = msg.actions.duplicate(true)
+		game.accepted[msg.turn] = orders
+		game.player_actions[group.name] = msg.actions.duplicate(true)
+		_submission_reply(player_id, msg)
+		_broadcast_to_game(game, TurnScope.new(game).to_dict().merged({
+			type = "readiness", ready_groups = game.player_actions.keys()
+		}))
+		_execute_if_ready(game)
+		return
+	_submission_reply(player_id, msg, "Wrong side")
+
+
+func _valid_cell(cell: Variant) -> bool:
+	return cell is Array and cell.size() == 2 and cell[0] is int and cell[1] is int
+
+
+func _validate_orders(game: Dictionary, group: Dictionary, actions: Variant) -> String:
+	var alive: int = group.units.filter(func(u): return u.health > 0).size()
+	if not actions is Array or actions.is_empty() or actions.size() != alive:
+		return "Choose one action per active unit"
+	# Rejection details must not reveal whether a guessed ID exists in fog.
+	var position := PlayerTurnView.snapshot(game, group.name)
+	var seen := {}
+	for action in actions:
+		if not action is Dictionary or not action.get("unit_id") is int or seen.has(action.unit_id) \
+				or not action.get("action_key") is String or not _valid_cell(action.get("end_point")) \
+				or not action.get("path") is Array or not action.path.all(_valid_cell):
+			return "Invalid unit or action"
+		seen[action.unit_id] = true
+		var result := ServerTurnExecutor.validate_action(position, action, group.name)
+		if not result.valid:
+			return result.error
+	return ""
+
+
+func _execute_if_ready(game: Dictionary) -> void:
+	if game.phase != "planning" or not _all_human_groups_ready(game):
+		return
+	game.phase = "executing"
+	var session: MatchSession = game.session
+	var result := session.submit(game.player_actions)
+	if result == null:
+		game.phase = "failed"
+		_broadcast_to_game(game, {
+			type = "resolution_failed", game_id = game.game_id, instance_id = game.instance_id,
+			turn = game.turn, message = session.error
+		})
+		return
+
+	var seats := {}
+	for group in game.groups:
+		seats[group.name] = group.player_id
+	game.merge(session.state(), true)
+	game.outcome = result.outcome
+	game.phase = "terminal" if session.closed else "planning"
+	game.player_actions = {}
+	for group in game.groups:
+		group.player_id = seats[group.name]
+
+	# Prepare detached messages before calling the synchronous host handler.
+	var deliveries := {}
+	for group in game.groups:
+		if group.player_id == null:
+			continue
+		var view := PlayerTurnView.prepare(result, group.name)
+		var state := _player_state(game, view.final_state)
+		deliveries[group.player_id] = {
+			type = "game_state", state = state, turn_result = PlayerTurnView.to_dict(view)
+		}
+	_deliver_messages(deliveries)
+
+
+# Host callbacks may leave the scene synchronously. Send all RPCs first.
+func _deliver_messages(deliveries: Dictionary) -> void:
+	for player_id in deliveries:
+		if _player_id_to_peer_id.get(player_id) != HOST_PEER_ID:
+			_send_to_player(player_id, deliveries[player_id])
+	for player_id in deliveries:
+		if _player_id_to_peer_id.get(player_id) == HOST_PEER_ID:
+			_send_to_player(player_id, deliveries[player_id])
+
+
+func _player_state(game: Dictionary, view: Dictionary) -> Dictionary:
+	var state := view.duplicate(true)
+	state.merge({
+		game_id = game.game_id, instance_id = game.instance_id, short_code = game.short_code,
+		scenario_id = game.scenario_id, phase = game.phase,
+		ready_groups = game.player_actions.keys(), roster = _build_roster(game)
+	})
+	for side in state.groups:
+		for seat in game.groups:
+			if seat.name == side.name:
+				side.player_id = seat.player_id
+				side.ai = false
+	if game.phase == "terminal":
+		state.outcome = game.outcome.duplicate(true)
+	return state

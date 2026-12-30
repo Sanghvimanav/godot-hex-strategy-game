@@ -4,7 +4,7 @@ In ordinary Default with Offline AI enabled, play through Execute Turn.
 Open **Review AI** after the animation, select a resolved turn, optionally
 write a note and choose **Save mistake**. **Replay saved decision** reads
 the selected file and compares both sets of AI orders exactly. The file
-selector also works from another offline battle. Saved replays are read-only. Use **Back to Turn N**
+selector also works from another [offline battle](offline-match.md). Saved replays are read-only. Use **Back to Turn N**
 to return to the selected turn and edit its note.
 
 **Flag mistake** marks a fog-sensitive turn in memory. An unseen starting
@@ -43,7 +43,7 @@ On Godot 4.6 the isolated scene above recorded 13 simulations at stage 2.
 The Zergling chose Fast Move to (-2, 1), scoring −313.64 in the worst
 case across four replies. Rest was pruned after one reply scored −394.44.
 Its full average is unavailable. In play the Terrans rested, the Zergling
-arrived with 3 HP and the match continued. The script prints the actual
+arrived with 3 HP and the match continued. [The script](../../hex-strategy-game/tests/run_mistake_review.sh) prints the actual
 panel text. An early submission may produce a smaller search or Rest
 without scores.
 

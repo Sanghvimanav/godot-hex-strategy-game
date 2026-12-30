@@ -1,7 +1,6 @@
 extends RefCounted
 class_name LlmPlanningRecentTurns
-## Builds JSON-safe `recent_turns` for the planning snapshot from UnitsContainer.replay_turn_history.
-## Filters enemy actions by AI's field of vision: only shows actions where source or dest cell was visible.
+## Planning history uses the observing side's own filtered events.
 
 const MAX_TURNS := 2
 const MAX_ACTIONS_PER_TURN := 32
@@ -9,12 +8,45 @@ const MAX_APPLIED_EFFECTS := 32
 
 
 static func build_for_llm(units: Node) -> Array:
-	if units == null:
-		return []
-	var h: Variant = units.get("replay_turn_history")
-	if h == null or not (h is Array):
-		return []
-	return build_from_history(h as Array)
+	if units is UnitsContainer and not units.ai_group_names.is_empty():
+		return units.planning_observations(units.ai_group_names[0])
+	return []
+
+
+static func from_view(view: Dictionary) -> Dictionary:
+	var sight := {}
+	var names := {}
+	for group in view.starting_state.groups:
+		for unit in group.units:
+			var definition := load(unit.def_path) as UnitDefinition
+			names[unit.unit_id] = definition.name
+			if group.name == view.observer_group:
+				HexGrid.add_sight(sight, unit.cell[0], unit.cell[1], definition.sight_range)
+	var turn := {"turn": view.resolved_turn, "fov_cells": _fov_cells_sorted(sight),
+		"died_unit_ids": [], "damage_by_id": {}, "applied_effects": [], "actions": []}
+	for phase in view.phases:
+		for action in phase.actions:
+			if turn.actions.size() >= MAX_ACTIONS_PER_TURN:
+				break
+			var item := {"unit_id": action.actor_id, "unit_name": names.get(action.actor_id, "Unit"),
+				"type": phase.name, "action_key": action.action_key, "from": action.origin}
+			if not action.cells.is_empty():
+				item.end = action.cells.back()
+			turn.actions.append(item)
+		for event in phase.effects:
+			if event.event == "apply" and turn.applied_effects.size() < MAX_APPLIED_EFFECTS:
+				turn.applied_effects.append({"unit_id": event.target_id,
+					"effect": {"kind": event.kind, "duration": event.duration}})
+		for uid in phase.unit_changes:
+			var change: Dictionary = phase.unit_changes[uid]
+			if change.created or change.disappeared:
+				continue
+			if change.removed:
+				turn.died_unit_ids.append(uid)
+			var loss: int = change.before.health - change.after.health
+			if loss > 0:
+				turn.damage_by_id[uid] = turn.damage_by_id.get(uid, 0) + loss
+	return turn
 
 
 ## Exposed for tests; `history` is `[{ "turn": int, "recording": Dictionary, "ai_fov": Dictionary, "ai_unit_ids": Array }, ...]`.

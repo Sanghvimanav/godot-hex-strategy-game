@@ -201,12 +201,6 @@ func _on_server_message(obj: Dictionary) -> void:
 			var turn_result = obj.get("turn_result")
 			if turn_result:
 				game_state_label.text = game_state_label.text + "\nTurn executed."
-		"player_actions_received":
-			var state = obj.get("state", {})
-			if state is Dictionary:
-				_current_state = state
-				_update_game_state_label(state)
-				_update_roster_from_state(state)
 		"launch_battle":
 			var state = obj.get("state", {})
 			if state is Dictionary:

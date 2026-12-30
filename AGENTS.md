@@ -33,7 +33,7 @@ This is a **Godot 4.6 hex strategy game** (`hex-strategy-game/`).
 - Or use: `hex-strategy-game/tests/run_tests.sh`
 - All test suites run headlessly. See `hex-strategy-game/tests/README.md` for details.
 - **Headless LLM planning pipeline** (snapshots + metrics, no API): `cd hex-strategy-game && ./tools/run_headless_planning_pipeline.sh -- --scenario=drill_llm_vs_llm_scouts_zergling --out=user://my_run`. User args must follow `--`; Godot exposes them via `OS.get_cmdline_user_args()`. Writes `snapshot_turn_*_<group>.json` and `summary.json` under `--out`.
-- **PR requirement:** before creating any PR, run the full test suite locally and confirm it passes.
+- **PR requirement:** before creating a PR or pushing rework, run the full local suite unless the trusted [documentation check](docs/agents/factory.md#mac-runner) reports `docs` for the exact base and final commit. In that case run focused documentation checks and any explicit ticket requirements. Both named CI checks remain required.
 
 ### New Units / Abilities: Debug Scenario Requirement
 

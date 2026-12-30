@@ -28,10 +28,34 @@ static func visible_eliminations(view: Dictionary, recording: Dictionary) -> Arr
 
 ## Resolves one simultaneous turn without mutating either input.
 ## Capture progress and outcome are derived only for two-sided command maps.
-static func simulate_turn(game_state: Dictionary, player_actions: Dictionary) -> Dictionary:
+static func simulate_turn(game_state: Dictionary, player_actions: Dictionary, legacy_replay_ids := false) -> Dictionary:
+	return _simulate(game_state, player_actions, null, legacy_replay_ids)
+
+
+## Resolve an isolated played turn with the same rules as a hypothetical turn.
+static func resolve_turn(
+	game_state: Dictionary, player_actions: Dictionary,
+	match_id: String, instance_id: String, resolved_turn: int
+) -> TurnResult:
+	var result := TurnResult.new()
+	result.match_id = match_id
+	result.instance_id = instance_id
+	result.resolved_turn = resolved_turn
+	result.starting_state = game_state.duplicate(true)
+	result.orders = player_actions.duplicate(true)
+	var simulation := _simulate(game_state, player_actions, result)
+	result.final_state = simulation.next_state
+	result.capture = simulation.capture
+	result.outcome = simulation.outcome
+	if not result.capture.is_empty():
+		result.phases.back()["turn_outcome"] = result.final_state.get("turn_outcome", {}).duplicate(true)
+	return result
+
+
+static func _simulate(game_state: Dictionary, player_actions: Dictionary, result: TurnResult, legacy_replay_ids := false) -> Dictionary:
 	var next_state: Dictionary = game_state.duplicate(true)
 	var actions_copy: Dictionary = player_actions.duplicate(true)
-	var recording: Dictionary = TurnExecutionCore.execute_turn(next_state, actions_copy)
+	var recording: Dictionary = TurnExecutionCore.execute_turn(next_state, actions_copy, result, legacy_replay_ids)
 	var hexes = game_state.get("command_hexes", {})
 	var capture := {}
 	if hexes is Dictionary and hexes.size() == 2:
