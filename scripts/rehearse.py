@@ -1,5 +1,6 @@
 """Offline rehearsal. Run with Python 3.11 in the factory checkout. No network."""
 import json
+import os
 from collections import defaultdict
 from datetime import datetime, timezone
 from itertools import count
@@ -29,10 +30,12 @@ class Cycle(TicketCycle):
         self.repo_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.repo_dir.cleanup)
         self.repo = Path(self.repo_dir.name)
+        self.run_process = subprocess.run
         super().setUp()
+        self.enterContext(patch.object(merge_gate, "__file__", str(self.repo / "scripts/merge_gate.py")))
         self.db[8] = self.comments
         gate = patch.object(
-            merge_gate, "subprocess", SimpleNamespace(check_output=self.diff, run=self.squash)
+            merge_gate, "subprocess", SimpleNamespace(check_output=self.git_output, run=self.squash)
         )
         gate.start()
         self.addCleanup(gate.stop)
@@ -43,6 +46,7 @@ class Cycle(TicketCycle):
         self.git("init", "--bare", "host.git")
         self.git("remote", "add", "fixture", str(self.repo / "host.git"))
         self.git("push", "fixture", "main")
+        self.git("clone", "--bare", ".", "alternate.git")
         lock = (
             Path(self.git("rev-parse", "--path-format=absolute", "--git-common-dir"))
             / "hex-factory.lock"
@@ -247,7 +251,12 @@ class Cycle(TicketCycle):
         )
         with self.assertRaisesRegex(ValueError, "Unapproved path"):
             merge_gate.verify_diff(self.main, head, [dict(path="outside", changeType="ADDED")])
-        merge_gate.merge(number, self.main, head, review, job["review_context"])
+        # A caller's clone has no reviewed head and must never hold this pass.
+        alternate = self.repo / "alternate.git"
+        with patch.dict(os.environ, GIT_DIR=str(alternate)):
+            merge_gate.merge(number, self.main, head, review, job["review_context"])
+        self.assertFalse((alternate / "hex-merge-claims").exists())
+        self.assertTrue((self.repo / ".git/hex-merge-claims" / str(review)).is_dir())
         self.assertEqual(self.git("rev-parse", "main^{tree}"), self.git("rev-parse", head + "^{tree}"))
         print("reviewed local squash", number)
 
@@ -281,11 +290,9 @@ class Cycle(TicketCycle):
             )
             self.jobs[i] = dict(run_id=i, run_attempt=1, name=name, conclusion=conclusion.lower())
 
-    def diff(self, command, **kwargs):
-        if command == ["/usr/bin/git", "rev-parse", "--path-format=absolute", "--git-common-dir"]:
-            return self.git(*command[1:])
-        self.assertEqual(command[:3], ["/usr/bin/git", "--no-replace-objects", "diff"])
-        return self.git(*command[1:])
+    def git_output(self, command, **kwargs):
+        self.assertEqual(command[0], "/usr/bin/git")
+        return self.run_process(command, stdout=subprocess.PIPE, check=True, **kwargs).stdout
 
     def squash(self, command, **kwargs):
         number = int(command[3])

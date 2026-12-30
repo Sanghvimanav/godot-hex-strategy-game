@@ -189,11 +189,13 @@ following command from the trusted checkout.
 python3.11 -B scripts/merge_gate.py PR BASE_SHA HEAD_SHA REVIEW_COMMENT_ID REVIEW_CONTEXT
 ```
 
-The command verifies the exact pass, check provenance, current inputs and
-regular text diff. It claims the comment once under hex-merge-claims
-in the shared Git directory, requests a head-bound squash and verifies
-closure. Keep the claim even if the response is lost. Leave reconciliation
-to the owner.
+The command claims the positive comment ID once under hex-merge-claims
+in the trusted checkout’s shared Git directory before any preflight checks.
+It then verifies the exact pass, check provenance, current inputs and regular
+text diff, requests a head-bound squash and verifies closure. Both Git reads
+use the trusted checkout and ignore inherited Git overrides. Keep the claim
+after any rejection, interruption or lost response. Restoring earlier inputs
+cannot revive a rejected pass. Leave reconciliation to the owner.
 Additional checks outside the two known workflows require owner review.
 Never call a merge command directly, use admin, retry or defer a merge.
 GitHub main remains unprotected. A concurrent base update after the final

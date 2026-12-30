@@ -7,10 +7,17 @@ import subprocess
 import factory
 
 
+def trusted_git(*args):
+    return subprocess.check_output(
+        ["/usr/bin/git", *args], cwd=Path(__file__).resolve().parents[1],
+        env={"PATH": "/usr/bin:/bin", "TMPDIR": "/tmp",
+             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"},
+        text=True, timeout=45)
+
+
 def verify_diff(base, head, files):
-    diff = subprocess.check_output([
-        "/usr/bin/git", "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv",
-        "--raw", "--numstat", "--no-renames", base, head, "--"], text=True, timeout=45)
+    diff = trusted_git("--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv",
+                       "--raw", "--numstat", "--no-renames", base, head, "--")
     rows = diff.splitlines()
     expected = {f["path"]: f["changeType"] for f in files}
     count = len(expected)
@@ -29,7 +36,20 @@ def verify_diff(base, head, files):
         raise ValueError("Unexpected diff size")
 
 
+def claim_review(review_id):
+    if type(review_id) is not int or review_id <= 0:
+        raise ValueError("Expected a positive review comment ID")
+    common = trusted_git("rev-parse", "--path-format=absolute", "--git-common-dir")
+    claim = Path(common.rstrip("\n")) / "hex-merge-claims" / str(review_id)
+    try:
+        claim.mkdir(parents=True)
+    except FileExistsError as error:
+        raise ValueError("Review already used. Reconcile manually.") from error
+
+
 def merge(pr, base, head, review_id, context):
+    # A rejected or interrupted attempt consumes the pass, even if inputs revert.
+    claim_review(review_id)
     if not all(re.fullmatch("[0-9a-f]{40}", sha) for sha in (base, head)):
         raise ValueError("Expected full base and head SHAs")
     project = factory.PROJECT
@@ -45,15 +65,6 @@ def merge(pr, base, head, review_id, context):
     if (latest["state"] != "OPEN" or latest["baseRefName"] != "main" or latest["baseRefOid"] != base
             or latest["headRefOid"] != head or latest["mergeStateStatus"] != "CLEAN"):
         raise ValueError("PR changed during review")
-    # Claim before the remote mutation. A lost response requires manual reconciliation.
-    common = subprocess.check_output(
-        ["/usr/bin/git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        cwd=Path(__file__).resolve().parent, text=True, timeout=15)
-    claim = Path(common.rstrip("\n")) / "hex-merge-claims" / str(review_id)
-    try:
-        claim.mkdir(parents=True)
-    except FileExistsError as error:
-        raise ValueError("Review already used. Reconcile manually.") from error
     subprocess.run(["gh", "pr", "merge", str(pr), "-R", project, "--squash",
                     "--match-head-commit", head], check=True, timeout=45)
     if (factory.gh("pr", "view", str(pr), "-R", project, "--json", "state")["state"] != "MERGED"

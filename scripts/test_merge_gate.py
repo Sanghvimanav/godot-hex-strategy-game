@@ -39,7 +39,8 @@ class MergeGate(unittest.TestCase):
                 conclusion="success", path=".github/workflows/"+file,
                 head_repository=dict(full_name=factory.PROJECT),
                 pull_requests=[dict(number=2, head=dict(sha=HEAD), base=dict(sha=BASE))])
-        self.comment = dict(user=dict(login=OWNER), id=99, body=PASS.format(context=self.admit()["review_context"]), created_at="now", updated_at="now")
+        self.comment = dict(user=dict(login=OWNER), id=99, created_at="now", updated_at="now",
+                            body=PASS.format(context=self.admit()["review_context"]))
 
     def gh(self, *args):
         if args[:2] == ("pr", "view"):
@@ -117,12 +118,21 @@ class MergeGate(unittest.TestCase):
         with patch.dict(self.pr["statusCheckRollup"][0], detailsUrl="https://example.com"):
             self.assertEqual(self.admit(review_id=99)["task"], "hold")
 
+    def test_invalid_comment_id_never_reaches_git_or_github(self):
+        import merge_gate
+
+        with patch.object(factory.subprocess, "check_output") as command:
+            for value in (0, -1, True, "99", "../99"):
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, "comment ID"):
+                    merge_gate.merge(2, BASE, HEAD, value, "0"*64)
+            command.assert_not_called()
+
     def test_bound_squash_rechecks_inputs_and_modes(self):
         import merge_gate
 
         common = self.enterContext(tempfile.TemporaryDirectory())
         context = self.admit()["review_context"]
-        with patch.object(self, "comments", [dict(id=100, body="owner objection")]):
+        with patch.object(self, "comments", [dict(id=200, body="owner objection")]):
             replay = self.admit()["review_context"]
         self.comments.append(self.comment)
         config = dict(active=True, tickets=[self.entry])
@@ -148,28 +158,33 @@ class MergeGate(unittest.TestCase):
         with patch.object(factory, "gh", side_effect=remote), patch.object(
                 factory.subprocess, "check_output", side_effect=read), patch.object(
                 factory.subprocess, "run") as run:
-            for pr, base, head, token in [(3, BASE, HEAD, context), (2, HEAD, HEAD, context),
-                                          (2, BASE, BASE, context), (2, BASE, HEAD, "0"*64)]:
-                with self.assertRaises(ValueError):
-                    merge_gate.merge(pr, base, head, 99, token)
-            self.comments.append(dict(id=100, body="owner objection"))
-            with self.assertRaises(ValueError):
-                merge_gate.merge(2, BASE, HEAD, 99, context)
-            with self.assertRaises(ValueError):
-                merge_gate.merge(2, BASE, HEAD, 99, replay)
+            def attempt(pr=2, base=BASE, head=HEAD, token=context):
+                self.comment["id"] += 1
+                merge_gate.merge(pr, base, head, self.comment["id"], token)
+
+            for invalid in (dict(pr=3), dict(base=HEAD), dict(head=BASE), dict(token="0"*64)):
+                with self.assertRaisesRegex(ValueError, "stale"):
+                    attempt(**invalid)
+            self.comments.append(dict(id=200, body="owner objection"))
+            with self.assertRaisesRegex(ValueError, "stale"):
+                attempt(token=replay)
+            with self.assertRaisesRegex(ValueError, "stale"):
+                attempt()
             self.comments.pop()
+            with self.assertRaisesRegex(ValueError, "already used"):
+                merge_gate.merge(2, BASE, HEAD, self.comment["id"], context)
             mode = "120000"
-            with self.assertRaises(ValueError):
-                merge_gate.merge(2, BASE, HEAD, 99, context)
+            with self.assertRaisesRegex(ValueError, "Unapproved path"):
+                attempt()
             mode = "100644"
             target = "other"
-            with self.assertRaises(ValueError):
-                merge_gate.merge(2, BASE, HEAD, 99, context)
+            with self.assertRaisesRegex(ValueError, "PR changed"):
+                attempt()
             run.assert_not_called()
             target = "main"
-            merge_gate.merge(2, BASE, HEAD, 99, context)
+            attempt()
             self.assertEqual(run.call_args.args[0], ["gh", "pr", "merge", "2", "-R", factory.PROJECT,
                                                    "--squash", "--match-head-commit", HEAD])
-            with self.assertRaises(ValueError):
-                merge_gate.merge(2, BASE, HEAD, 99, context)
+            with self.assertRaisesRegex(ValueError, "already used"):
+                merge_gate.merge(2, BASE, HEAD, self.comment["id"], context)
             run.assert_called_once()
