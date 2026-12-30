@@ -145,6 +145,18 @@ substituting actual PR number, full SHAs, verdict and categories.
 
 A passing verdict requires `hex-verdict:pass`, `hex-findings:none` and a
 fourth line exactly `<!-- hex-axes:standards=pass,spec=pass -->`.
+The fifth line must be `<!-- hex-context:REVIEW_CONTEXT -->`, substituting
+the 64 lowercase hex characters from the original review_context. Never
+recalculate this value after posting. Use the following order for a pass.
+
+```text
+<!-- hex-review:PR:BASE_SHA:HEAD_SHA -->
+<!-- hex-verdict:pass -->
+<!-- hex-findings:none -->
+<!-- hex-axes:standards=pass,spec=pass -->
+<!-- hex-context:REVIEW_CONTEXT -->
+```
+
 Keep the two reports below this header. Do not include any further markers.
 
 Choose rework only for concrete, reproducible findings within the approved
@@ -178,7 +190,10 @@ python3.11 -B scripts/merge_gate.py PR BASE_SHA HEAD_SHA REVIEW_COMMENT_ID REVIE
 ```
 
 The command verifies the exact pass, check provenance, current inputs and
-regular text diff, then requests a head-bound squash and verifies closure.
+regular text diff. It claims the comment once under hex-merge-claims
+in the shared Git directory, requests a head-bound squash and verifies
+closure. Keep the claim even if the response is lost. Leave reconciliation
+to the owner.
 Additional checks outside the two known workflows require owner review.
 Never call a merge command directly, use admin, retry or defer a merge.
 GitHub main remains unprotected. A concurrent base update after the final
