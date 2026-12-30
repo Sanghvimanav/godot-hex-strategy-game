@@ -60,6 +60,8 @@ func _ready() -> void:
 	EventBus.replay_finished.connect(_on_replay_finished)
 	EventBus.tile_resource_changed.connect(_on_tile_resource_changed)
 	_units_node = get_parent().get_node_or_null("units") as UnitsContainer
+	if _units_node and MultiplayerState.is_multiplayer:
+		_units_node.submission_changed.connect(_on_submission_changed)
 	_hex_map_node = get_parent().get_node_or_null("hex_map")
 	_resources_panel_base_height = resources_panel.offset_bottom - resources_panel.offset_top
 	_update_turn_controls()
@@ -127,7 +129,7 @@ func _on_planning_started() -> void:
 	_update_resource_inventory()
 
 func _on_planning_complete() -> void:
-	if _units_node and _units_node.offline_match:
+	if _units_node and (_units_node.offline_match or MultiplayerState.is_multiplayer):
 		_update_turn_controls()
 		return
 	execute_button.disabled = false
@@ -136,8 +138,17 @@ func _on_execute_pressed() -> void:
 	EventBus.execute_turn_requested.emit()
 	execute_button.disabled = true
 	_update_turn_controls()
-	if MultiplayerState.is_multiplayer:
-		execute_button.text = "Waiting for other players..."
+
+func _on_submission_changed(detail: String) -> void:
+	match _units_node.battle_phase:
+		BattlePhase.Phase.SUBMITTING:
+			execute_button.text = "Submitting…"
+		BattlePhase.Phase.WAITING:
+			execute_button.text = "Waiting for opponents…"
+		BattlePhase.Phase.PLANNING:
+			execute_button.text = "Submit"
+	llm_status_label.text = detail
+	_update_turn_controls()
 
 func _on_llm_retry_pressed() -> void:
 	if llm_retry_button:
@@ -152,8 +163,7 @@ func _on_replay_pressed() -> void:
 	var turn_to_replay: int = _selected_replay_turn
 	if turn_to_replay <= 0 and not _replay_turn_numbers.is_empty():
 		turn_to_replay = _replay_turn_numbers[_replay_turn_numbers.size() - 1]
-	var is_planning: bool = _units_node != null and _units_node.battle_phase == BattlePhase.Phase.PLANNING
-	if not is_planning:
+	if not _units_node or not _units_node.can_replay_turn():
 		_replay_in_progress = false
 		_update_turn_controls()
 		return
@@ -199,15 +209,16 @@ func _on_replay_turn_selected(index: int) -> void:
 
 func _update_turn_controls() -> void:
 	var has_history: bool = not _replay_turn_numbers.is_empty()
-	var is_planning: bool = true
-	if _units_node != null:
-		is_planning = _units_node.battle_phase == BattlePhase.Phase.PLANNING
-	if _units_node and _units_node.offline_match:
+	var can_replay := _units_node != null and _units_node.can_replay_turn()
+	if _units_node and (_units_node.offline_match or MultiplayerState.is_multiplayer):
 		execute_button.disabled = not _units_node.can_execute_turn()
+	if MultiplayerState.is_multiplayer and MultiplayerState.is_host and _units_node:
+		end_game_button.text = "Restart match"
+		end_game_button.visible = _units_node.replay_terminal and can_replay
 	if replay_button:
-		replay_button.disabled = (not _replay_available) or (not has_history) or _replay_in_progress or (not is_planning)
+		replay_button.disabled = (not _replay_available) or (not has_history) or _replay_in_progress or not can_replay
 	if replay_turn_picker:
-		replay_turn_picker.disabled = (not has_history) or _replay_in_progress or (not is_planning)
+		replay_turn_picker.disabled = (not has_history) or _replay_in_progress or not can_replay
 
 func _on_tile_resource_changed(_q: int, _r: int, _resource_type: String, _amount: int, _max_amount: int, _reason: String) -> void:
 	_update_hovered_tile_resource()
@@ -218,6 +229,9 @@ func _on_scenarios_pressed() -> void:
 
 func _on_end_game_pressed() -> void:
 	if MultiplayerState.is_multiplayer:
+		if MultiplayerState.is_host and _units_node.replay_terminal and _units_node.can_replay_turn():
+			var state := MultiplayerState.pending_battle_state
+			GameServer.receive_host_packet({type = "restart", game_id = state.game_id, instance_id = state.instance_id})
 		return
 	if _units_node.offline_match == null:
 		LlmPostGame.capture_from_battle(_units_node)
@@ -350,3 +364,5 @@ func show_offline_result(outcome: Dictionary) -> void:
 	turn_label.text = "Draw" if outcome.winner == "" else "%s wins" % str(outcome.winner).capitalize()
 	if outcome.termination_reason == "invalid_plan":
 		turn_label.text = "Planning failed"
+	elif outcome.termination_reason == "resolution_failed":
+		turn_label.text = "Turn resolution failed"

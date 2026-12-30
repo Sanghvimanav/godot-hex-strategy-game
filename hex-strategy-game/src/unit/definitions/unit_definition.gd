@@ -36,7 +36,6 @@ enum Faction {
 @export var sprite_scale: Vector2 = Vector2.ONE
 ## Offset for the sprite position (positive Y = down)
 @export var sprite_offset: Vector2 = Vector2.ZERO
-@export var type_components: Array[PackedScene] = []
 ## Action keys from Actions registry (e.g. ["move_short"]). Used when move_definitions is empty.
 @export var move_action_keys: Array[String] = []
 ## Action keys from Actions registry for abilities. Used when ability_definitions is empty.

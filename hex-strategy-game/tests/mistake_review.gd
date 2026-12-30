@@ -176,7 +176,7 @@ func _run() -> void:
 	if not modal.find_child("Result", true, false).text.contains("Orders match"):
 		return _fail("Latest persisted report unavailable")
 	offline = battle.get_node("OfflineMatch")
-	var world: Dictionary = battle.units._build_game_state_from_scene()
+	var world: Dictionary = battle.units.match_session.state()
 	var turn := 0
 	for field in ["public", "energy", "history", "inventory"]:
 		turn += 1

@@ -81,10 +81,12 @@ func setup(offline: Node, units: UnitsContainer) -> void:
 # movement would let a newly visible endpoint reveal a hidden origin.
 func _remember_sight(units: UnitsContainer) -> void:
 	sight.clear()
-	for unit in units.get_active_units():
-		if unit.get_parent().name == human:
-			HexGrid.add_sight(sight, unit.cell.x, unit.cell.y, unit.def.sight_range)
-	var view := GameplayAI._player_view(units._build_game_state_from_scene(), human)
+	var view := GameplayAI._player_view(units.match_session.state(), human)
+	for group in view.groups:
+		if group.name == human:
+			for unit in group.units:
+				var definition := load(unit.def_path) as UnitDefinition
+				HexGrid.add_sight(sight, unit.cell[0], unit.cell[1], definition.sight_range)
 	visible_tiles = view.tile_resources
 	visible_units.clear()
 	for side in view.groups:

@@ -79,7 +79,11 @@ def test(integration):
 def main(args):
     if sys.version_info[:2] != (3, 11):
         raise ValueError("Set PYTHON to a Python 3.11 interpreter")
-    if args[:1] == ["supervised"]:
+    if args[:1] == ["train-local"]:
+        sys.path.insert(0, str(ROOT))
+        from ml.mac_training import main as train_local
+        train_local(args[1:])
+    elif args[:1] == ["supervised"]:
         import supervised
         sys.exit(supervised.main(args[1:]))
     elif args == ["doctor"]:
@@ -99,7 +103,7 @@ def main(args):
     elif args[:2] == ["experiment", "audit"] and len(args) <= 3:
         audit(Path(args[2]) if len(args) == 3 else None)
     else:
-        raise ValueError("Usage: scripts/ai doctor | test [--integration] | supervised --help | replay --help | experiment audit [QUEUE] | experiment validate PLAN")
+        raise ValueError("Usage: scripts/ai doctor | test [--integration] | train-local --help | supervised --help | replay --help | experiment audit [QUEUE] | experiment validate PLAN")
 
 
 if __name__ == "__main__":
