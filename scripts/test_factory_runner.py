@@ -10,7 +10,10 @@ import unittest
 
 class RunnerTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
+        self.make_checkout()
+
+    def make_checkout(self, prefix="test"):
+        temp = tempfile.TemporaryDirectory(prefix=prefix)
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.work = self.root / "test worktree"
@@ -68,6 +71,20 @@ exit 17
             self.assertEqual(result.stdout.splitlines(), [
                 str(self.work), " ".join(args), "/usr/bin/git", "engine", str(self.python),
             ])
+
+    def test_python_can_launch_script_from_application_support(self):
+        self.make_checkout("Application Support ")
+        ai = self.work / "scripts/ai"
+        ai.write_text("""#!/bin/sh
+set -eu
+echo "#!$PYTHON" > engine
+echo 'print(42)' >> engine
+chmod +x engine
+./engine
+""")
+        result = self.invoke("test")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "42")
 
     def test_rejects_primary_checkout_and_non_check_commands(self):
         for args, work in ((["doctor"], self.root), (["train-local"], self.work),
