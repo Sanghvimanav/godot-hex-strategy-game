@@ -100,6 +100,18 @@ ticket, decisions and CI provenance. Verify successful Godot Tests and Value
 Model Tests from trusted GitHub Actions on this revision and all applicable
 checks. Never execute branch code. Require credible local test evidence.
 
+Read and use `~/.codex/skills/code-review/SKILL.md` for every eligible pair.
+Give two fresh, parallel, read-only subagents the same pinned base and head.
+Use the Git diff and commit list between those SHAs, excluding local edits.
+Standards checks the rules on trusted main. Spec checks the approved ticket
+and linked specification. Neither reviewer executes PR code, relies on the
+builder's review conclusions or writes to GitHub. If the skill, requirements
+or either review is missing or incomplete, report the blocker and do not merge.
+
+Keep the Standards and Spec reports separate in the same comment. Include
+finding counts and the most serious concern for each. Both must pass before
+the existing merge checks below can allow a merge.
+
 Post at most one independent review comment per pair with the marker
 `<!-- hex-review:PR:BASE_SHA:HEAD_SHA -->` using full actual values, verdict,
 checks, risks and precise findings. Recheck duplicates and admission before
