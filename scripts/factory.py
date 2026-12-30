@@ -480,7 +480,7 @@ def review_gate(result, pr, ticket, review_id):
 
 
 @verified_reads
-def snapshot(task="work", *, review_id=None):
+def snapshot(task="work", *, review_id=None, dispatch=False):
     # Read authorization only from the git host's main branch.
     main = gh("api", f"repos/{PROJECT}/commits/main", "--jq", ".sha | @json")
     path = "docs/agents/factory.json"
@@ -489,7 +489,7 @@ def snapshot(task="work", *, review_id=None):
         return {"task": "paused", "main": main}
     config = read_json("api", f"repos/{PROJECT}/contents/{path}?ref={main}",
                        "-H", "Accept: application/vnd.github.raw+json")
-    if config["active"] is not True:
+    if config["active"] is not True or (dispatch and config.get("event_dispatch") is not True):
         return {"task": "paused", "main": main}
     numbers = [item["number"] for item in config["tickets"]]
     if len(numbers) != len(set(numbers)):
@@ -560,6 +560,15 @@ def snapshot(task="work", *, review_id=None):
                        or not 0 < pr["additions"] + pr["deletions"] <= 100):
                 return result
         result["task"] = decide(ticket, entry, pr, main)
+        if dispatch and pr:
+            correction = rework(result, pr)
+            if correction["task"] != "waiting":
+                return correction
+            if (result["task"] == "check-ci" and not pr["isDraft"]
+                    and pr["mergeStateStatus"] != "DIRTY"
+                    and any(c.get("status") in ("QUEUED", "IN_PROGRESS", "PENDING")
+                            for c in pr["statusCheckRollup"])):
+                return dict(result, task="preview-review")
         if task == "rework" and pr:
             return rework(result, pr)
         if task == "work" and result["task"] == "independent-review-before-merge":
@@ -571,4 +580,6 @@ def snapshot(task="work", *, review_id=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("task", nargs="?", choices=["work", "plan", "retro", "rework"], default="work")
-    print(json.dumps(snapshot(parser.parse_args().task), indent=2))
+    parser.add_argument("--dispatch", action="store_true")
+    args = parser.parse_args()
+    print(json.dumps(snapshot(args.task, dispatch=args.dispatch), indent=2))

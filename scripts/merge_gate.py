@@ -1,12 +1,19 @@
 """Publish one fresh independent pass and verify the merge without a handoff."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 
 import factory
 from github_reads import verified_reads
+
+
+def admission(**kwargs):
+    if os.environ.get("HEX_EVENT_DISPATCH") == "1":
+        kwargs["dispatch"] = True
+    return factory.snapshot(**kwargs)
 
 
 def trusted_git(*args):
@@ -56,7 +63,7 @@ def verify_merge(pr, base, head, review_id, context):
     project = factory.PROJECT
     if factory.gh("api", "user")["login"] != project.split("/")[0]:
         raise ValueError("Unexpected reviewer account")
-    job = factory.snapshot(review_id=review_id)
+    job = admission(review_id=review_id)
     if (job["task"] != "merge" or job["pr"] != pr or job["main"] != base
             or job["head"] != head or job["review_context"] != context):
         raise ValueError("Review is missing, blocked or stale")
@@ -93,7 +100,7 @@ def publish_and_merge(pr, base, head, context, body):
         raise ValueError("Expected an exact five-line pass and review reports")
     if factory.gh("api", "user")["login"] != factory.PROJECT.split("/")[0]:
         raise ValueError("Unexpected reviewer account")
-    job = factory.snapshot()
+    job = admission()
     if (job["task"] != "independent-review-before-merge" or job["pr"] != pr
             or job["main"] != base or job["head"] != head or job["review_context"] != context):
         raise ValueError("Review inputs changed before publication")
