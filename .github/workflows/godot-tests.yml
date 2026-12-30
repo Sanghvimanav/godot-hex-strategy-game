@@ -31,7 +31,14 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          scope=$(python3 -B scripts/docs_checks.py "$BASE" "$GITHUB_SHA")
+          set -euo pipefail
+          scope=full
+          trusted=$(mktemp -d)
+          if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] &&
+             git show "$BASE:scripts/docs_checks.py" > "$trusted/docs_checks.py" &&
+             git show "$BASE:scripts/factory_runner.py" > "$trusted/factory_runner.py"; then
+            scope=$(python3 -B "$trusted/docs_checks.py" "$BASE" "$GITHUB_SHA")
+          fi
           echo "Validation scope is $scope"
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
 

@@ -69,7 +69,7 @@ Only the owner provisions the environment. From the trusted checkout use the adm
 python3.11 -B scripts/docs_checks.py "$BASE" "$HEAD_SHA" --worktree "$WORK"
 ```
 
-On `docs`, skip doctor and the game and Python suites. Verify claims, relative links and preserved commands manually too. Record the scope and evidence on the PR or rework ticket. The check accepts only added or modified regular Markdown guides directly under docs/ai. It checks whitespace, text and inline local link targets against the committed tree. Keep explicit ticket checks. Both named CI checks run this validation. A validation error blocks publication.
+On `docs`, skip doctor and the game and Python suites. Verify claims, relative links and preserved commands manually too. Record the scope and evidence on the PR or rework ticket. The check accepts only added or modified regular Markdown guides on the [reviewed list](../../scripts/docs_checks.py). All new paths and research policy stay on full validation. It checks whitespace, text and inline local link targets against the committed tree. Keep explicit ticket checks. Both named CI checks load the validator from the base commit. Unavailable base tools select full testing. A validation error blocks publication.
 
 On `full` (including mixed changes, removals, policy files outside the guide directory or missing history), run both commands below.
 
