@@ -505,6 +505,12 @@ def snapshot(task="work", *, review_id=None, dispatch=False, details=False):
         if result["task"] in ("retro", "plan"):
             result["recurring_findings"] = recent_patterns()
         return result
+    if dispatch and task == "work" and "independent" in config:
+        from factory_parallel import select
+        selected = select(config, main, details, review_id)
+        if selected is not None:
+            return selected
+        # Only a fully delivered group may advance to the existing retro queue.
     for entry in work_entries(config, task):
         n = entry["number"]
         if type(n) is not int or n <= 0 or not entry["scope"].strip():
@@ -532,55 +538,60 @@ def snapshot(task="work", *, review_id=None, dispatch=False, details=False):
                                 binding=binding(parent, entry))
                 return dict(task="hold", main=main, ticket=n)
             return {"task": "await-experiment", "main": main, "ticket": n}
-        prs = gh("pr", "list", "-R", PROJECT, "--head", f"factory/{n}", "--state", "all",
-                 "--limit", "2", "--json", "number")
-        result = {"main": main, "ticket": n, "scope": entry["scope"], "task": "hold"}
-        if len(prs) > 1:
-            return result
-        pr = None
-        if prs:
-            pr = gh("pr", "view", str(prs[0]["number"]), "-R", PROJECT, "--json",
-                    "number,author,state,isCrossRepository,headRefName,headRefOid,baseRefName,"
-                    "baseRefOid,closingIssuesReferences,statusCheckRollup,mergeStateStatus,"
-                    "reviewDecision,isDraft,files,changedFiles,additions,deletions,title,body")
-            result.update(pr=pr["number"], head=pr["headRefOid"])
-            if pr["state"] == "OPEN" and not pr["isCrossRepository"]:
-                comparison = gh("api", f"repos/{PROJECT}/compare/{main}...{pr['headRefOid']}")
-                if comparison["status"] != "ahead":
-                    return dict(result, task="refresh")
-        elif any(ref["ref"] == f"refs/heads/factory/{n}" for ref in
-                 gh("api", f"repos/{PROJECT}/git/matching-refs/heads/factory/{n}")):
-            return result
-        if "retro" in entry:
-            _, line, perspective, category, path = entry["retro"]
-            result.update(retro_file=path, retro_category=category, perspective=perspective, approval=line)
-            if pr and (pr["changedFiles"] != 1 or len(pr["files"]) != 1
-                       or pr["files"][0]["path"] != path
-                       or pr["files"][0]["changeType"] != RETRO_LIMITS[category][1]
-                       or not 0 < pr["additions"] + pr["deletions"] <= 100):
-                return result
-        if dispatch and details:
-            result["ticket_details"] = ticket
-            if pr:
-                result["pr_details"] = pr
-        result["task"] = decide(ticket, entry, pr, main)
-        if dispatch and pr:
-            if pr["mergeStateStatus"] == "UNKNOWN":
-                return dict(result, task="waiting")
-            correction = rework(result, pr)
-            if correction["task"] != "waiting":
-                return correction
-            if (result["task"] == "check-ci" and not pr["isDraft"]
-                    and pr["mergeStateStatus"] != "DIRTY"
-                    and any(c.get("status") in ("QUEUED", "IN_PROGRESS", "PENDING")
-                            for c in pr["statusCheckRollup"])):
-                return dict(result, task="preview-review")
-        if task == "rework" and pr:
-            return rework(result, pr)
-        if task == "work" and result["task"] == "independent-review-before-merge":
-            return review_gate(result, pr, ticket, review_id)
-        return result
+        return engineering(entry, ticket, main, task, dispatch, details, review_id)
     return {"task": "complete", "main": main}
+
+
+def engineering(entry, ticket, main, task, dispatch, details, review_id):
+    n = entry["number"]
+    prs = gh("pr", "list", "-R", PROJECT, "--head", f"factory/{n}", "--state", "all",
+             "--limit", "2", "--json", "number")
+    result = {"main": main, "ticket": n, "scope": entry["scope"], "task": "hold"}
+    if len(prs) > 1:
+        return result
+    pr = None
+    if prs:
+        pr = gh("pr", "view", str(prs[0]["number"]), "-R", PROJECT, "--json",
+                "number,author,state,isCrossRepository,headRefName,headRefOid,baseRefName,"
+                "baseRefOid,closingIssuesReferences,statusCheckRollup,mergeStateStatus,"
+                "reviewDecision,isDraft,files,changedFiles,additions,deletions,title,body")
+        result.update(pr=pr["number"], head=pr["headRefOid"])
+        if pr["state"] == "OPEN" and not pr["isCrossRepository"]:
+            comparison = gh("api", f"repos/{PROJECT}/compare/{main}...{pr['headRefOid']}")
+            if comparison["status"] != "ahead":
+                return dict(result, task="refresh")
+    elif any(ref["ref"] == f"refs/heads/factory/{n}" for ref in
+             gh("api", f"repos/{PROJECT}/git/matching-refs/heads/factory/{n}")):
+        return result
+    if "retro" in entry:
+        _, line, perspective, category, path = entry["retro"]
+        result.update(retro_file=path, retro_category=category, perspective=perspective, approval=line)
+        if pr and (pr["changedFiles"] != 1 or len(pr["files"]) != 1
+                   or pr["files"][0]["path"] != path
+                   or pr["files"][0]["changeType"] != RETRO_LIMITS[category][1]
+                   or not 0 < pr["additions"] + pr["deletions"] <= 100):
+            return result
+    if dispatch and details:
+        result["ticket_details"] = ticket
+        if pr:
+            result["pr_details"] = pr
+    result["task"] = decide(ticket, entry, pr, main)
+    if dispatch and pr:
+        if pr["mergeStateStatus"] == "UNKNOWN":
+            return dict(result, task="waiting")
+        correction = rework(result, pr)
+        if correction["task"] != "waiting":
+            return correction
+        if (result["task"] == "check-ci" and not pr["isDraft"]
+                and pr["mergeStateStatus"] != "DIRTY"
+                and any(c.get("status") in ("QUEUED", "IN_PROGRESS", "PENDING")
+                        for c in pr["statusCheckRollup"])):
+            return dict(result, task="preview-review")
+    if task == "rework" and pr:
+        return rework(result, pr)
+    if task == "work" and result["task"] == "independent-review-before-merge":
+        return review_gate(result, pr, ticket, review_id)
+    return result
 
 
 if __name__ == "__main__":
