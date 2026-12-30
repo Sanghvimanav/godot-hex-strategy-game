@@ -1,13 +1,14 @@
 {
   "active": true,
+  "event_dispatch": true,
   "retro_auto_approval": false,
   "tickets": [
     {
       "kind": "engineering",
-      "number": 300,
-      "scope": "Clarify default versus integration Python test coverage in docs/ai/checks.md only. First publish the general explanation. Independent review must identify a concrete missing example of a public Godot-gated test beyond the mirrored fixture and request it through rework. Final acceptance requires that verified example, the distinction from private skips and unchanged commands, policy and behavior. Prose only.",
+      "number": 307,
+      "scope": "Only docs/ai/offline-match.md. Add explanatory Markdown links to the offline mistake review guide and the tracked offline match test script. For the staged event pilot, the first build links only the mistake guide. Independent review verifies the script target and requests the second link through rework. Require both working relative links for the final pass. Preserve commands, instructions, evidence, policy and behavior. Link checks and default local suites only.",
       "auto_merge_files": [
-        "docs/ai/checks.md"
+        "docs/ai/offline-match.md"
       ]
     }
   ]
