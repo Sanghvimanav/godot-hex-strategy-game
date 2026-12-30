@@ -75,3 +75,38 @@ class Admission(unittest.TestCase):
         self.assertEqual(self.active([[dict(number=2)], self.pr, dict(status="diverged")]), "refresh")
         self.assertEqual(self.active([[dict(number=2)], self.pr, dict(status="ahead")]),
                          "independent-review-before-merge")
+
+
+class Reports(unittest.TestCase):
+    def run_report(self, task="plan", reason="COMPLETED", comments=(), parent=10):
+        config = dict(milestone_ticket=parent, tickets=[dict(number=1, scope="example")])
+        responses = [dict(number=parent, state="OPEN")]
+        if task == "plan":
+            responses.append(dict(number=1, state="CLOSED", stateReason=reason))
+        responses.append([[dict(user=dict(login="Sanghvimanav"), body=body, id=i)]
+                          for i, body in enumerate(comments)])
+        with patch.object(factory, "gh", side_effect=responses):
+            return factory.report(task, config, "base", factory.date(2027, 1, 1))
+
+    def test_requires_distinct_parent(self):
+        for parent in (None, 1, True):
+            self.assertEqual(self.run_report(parent=parent)["task"], "hold")
+
+    def test_completion(self):
+        self.assertEqual(self.run_report(reason="NOT_PLANNED")["task"], "waiting")
+        self.assertEqual(self.run_report()["task"], "plan")
+
+    def test_weekly(self):
+        marker = self.run_report("retro")["marker"]
+        self.assertIn("2026-W53", marker)
+        self.assertEqual(self.run_report("retro", comments=[marker])["task"], "waiting")
+
+    def test_rounds(self):
+        first = self.run_report()["marker"]
+        self.assertEqual(self.run_report(comments=[first, "ordinary comment"])["task"], "waiting")
+        thread = [first, "/factory-plan answer"]
+        second = self.run_report(comments=thread)["marker"]
+        self.assertNotEqual(first, second)
+        thread.extend([second, "/factory-plan revised"])
+        third = self.run_report(comments=thread)["marker"]
+        self.assertEqual(self.run_report(comments=thread+[third, "/factory-plan more"])["task"], "hold")

@@ -1,4 +1,6 @@
-"""Read-only admission for the Mac's two Codex tasks. Never executes PR code."""
+"""Read-only admission for the Mac's Codex tasks. Never executes PR code."""
+import argparse
+from datetime import date
 import json
 import re
 import subprocess
@@ -74,7 +76,50 @@ def decide(ticket, entry, pr, main):
     return "independent-review-for-owner"
 
 
-def snapshot():
+def report(task, config, main, today):
+    """One planning thread per milestone and one retro per local ISO week."""
+    parent = config.get("milestone_ticket")
+    entries = config["tickets"]
+    if (type(parent) is not int or parent <= 0 or not entries or
+            any(type(e["number"]) is not int or e["number"] <= 0 or
+                e["number"] == parent or not e["scope"].strip() for e in entries)):
+        return {"task": "hold", "main": main}
+    issue = gh("issue", "view", str(parent), "-R", PROJECT, "--json", "state,number")
+    if issue["state"] != "OPEN" or issue["number"] != parent:
+        return {"task": "hold", "main": main}
+    tickets = [e["number"] for e in entries]
+    if task == "plan":
+        for number in tickets:
+            item = gh("issue", "view", str(number), "-R", PROJECT, "--json",
+                      "state,stateReason,number")
+            if (item["number"] != number or item["state"] != "CLOSED" or
+                    item["stateReason"] != "COMPLETED"):
+                return {"task": "waiting", "main": main}
+    pages = gh("api", "--paginate", "--slurp",
+               f"repos/{PROJECT}/issues/{parent}/comments?per_page=100")
+    comments = [c for page in pages for c in page
+                if c["user"]["login"] == PROJECT.split("/")[0]]
+    prefix = f"<!-- hex-{task}:{parent}:"
+    if task == "retro":
+        key = today.strftime("%G-W%V")
+    else:
+        rounds = [c for c in comments if c["body"].startswith(prefix)]
+        key = "initial"
+        if rounds:
+            if len(rounds) >= 3:
+                return {"task": "hold", "main": main}
+            replies = [c for c in comments if c["id"] > rounds[-1]["id"]
+                       and c["body"].startswith("/factory-plan ")]
+            if not replies:
+                return {"task": "waiting", "main": main}
+            key = str(replies[-1]["id"])
+    marker = prefix + key + " -->"
+    if any(c["body"].startswith(marker) for c in comments):
+        return {"task": "waiting", "main": main}
+    return dict(task=task, main=main, ticket=parent, tickets=tickets, marker=marker)
+
+
+def snapshot(task="work"):
     # Read authorization only from the git host's main branch.
     main = gh("api", f"repos/{PROJECT}/commits/main", "--jq", ".sha | @json")
     path = "docs/agents/factory.json"
@@ -89,6 +134,8 @@ def snapshot():
     numbers = [item["number"] for item in config["tickets"]]
     if len(numbers) != len(set(numbers)):
         raise ValueError("Duplicate milestone ticket")
+    if task in ("plan", "retro"):
+        return report(task, config, main, date.today())
     for entry in config["tickets"]:
         n = entry["number"]
         if type(n) is not int or n <= 0 or not entry["scope"].strip():
@@ -122,4 +169,6 @@ def snapshot():
 
 
 if __name__ == "__main__":
-    print(json.dumps(snapshot(), indent=2))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("task", nargs="?", choices=["work", "plan", "retro"], default="work")
+    print(json.dumps(snapshot(parser.parse_args().task), indent=2))
