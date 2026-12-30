@@ -309,3 +309,85 @@ Keep only shareable descriptions in these fields and in the hypothesis,
 controlled change, interpretation and next decision. The summary exports
 these fields for comparison records. Missing, stale or unverifiable reports
 do not erase settled usage.
+
+## Issue commands for V2 local work (#279)
+
+Use the question tracker [#225](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/225)
+to interpret a decision alongside the measured record, as in the
+[#226 comparison](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/226).
+The issue number selects a reviewed local plan. No command contacts GitHub.
+The examples use synthetic issue data. Exercise all five commands without
+launching workers or using a live controller with
+`python3.11 -m unittest ml.tests.test_experiment_cli`.
+
+Keep exactly one active `plans/226-v1.json` under the shared private root.
+Use the planned **record** described under V2 bounded local work, without
+the queue wrapper. Freeze a full `git:` commit, generation, phase and budget
+(games and compute_seconds). Add this object as `frozen_conditions.issue_plan`.
+
+```json
+{
+  "issue": 226,
+  "version": 1,
+  "recipe": "diagnostic-v1",
+  "registry": {"datasets": [
+    {"source_id": "defense-dev-v1", "pool": "development", "seeds": [920012]}
+  ]},
+  "inputs": {
+    "defense-dev-v1": "50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c"
+  }
+}
+```
+
+This calibration example uses the SHA-256 of the bytes `example`. Place each
+input at `inputs/<digest>`. Declare every source and split in data_sources and
+the matching dedicated datasets here. Keep seeds disjoint. Use shareable
+recipe and dataset names and development or validation fixtures only.
+An optional frozen seeds array must equal the evaluation fixture's seeds.
+Keep human and sealed evidence out. Archive old plans outside plans/ and
+increment the version and change the Experiment ID for changed conditions.
+Duplicate JSON keys at any depth invalidate plans and approvals.
+
+For a **training** issue, use the C0 registry version (currently `c0-v1`)
+as `recipe` and embed the complete output of `learning_plan.py` as
+`issue_plan.snapshot`. The controller checks the registered version, settings,
+overrides, sources, digest and exact commit before admission. Include exactly
+one dedicated training source and one evaluation fixture. Their distinct
+input digests must match the snapshot request's `data_sha256` (training rows)
+and `split_sha256` (the pair `[allocation, held]`), respectively. Store each
+as the UTF-8 bytes of Python's `json.dumps(value, sort_keys=True, allow_nan=False)`
+without a trailing newline. The plan view shows resolved settings including
+initialization and sampler seeds. A change in the recommended version leaves
+the original pin valid while its registry entry remains unchanged.
+
+```sh
+scripts/ai experiment plan --issue 226 --root "$root"
+scripts/ai experiment validate --issue 226 --root "$root"
+scripts/ai experiment status --issue 226 --root "$root"
+scripts/ai experiment report --issue 226 --root "$root"
+```
+
+These commands read local files only. Validation checks plan compatibility,
+input digests, revision availability and comparison checkpoint integrity.
+It grants no authority. Status and report reconstruct progress from the
+journal and include the latest verified comparison decision when available.
+Seconds cover settled attempts. Games include observed launches. Inspect the
+private record for the reasoning and next experiment. Keep the original
+plan available to read its report after restart.
+
+Only after separate approval and with a worker ready, use
+`scripts/ai experiment run --issue 226 --root "$root"`. The running
+controller must have an unexpired private `v2-approval.json` covering the
+entire request, scope `v2-training`, the exact record in records and the
+same registry. The command calls Training.dispatch once for the full limits
+at zero incremental USD. A successful reservation returns the attempt ID
+for the supervised worker to poll and settle. No worker starts automatically.
+An outstanding reservation consumes capacity. Reconcile interruptions through
+the existing recovery procedure. Repeating run cannot retry a failed attempt.
+
+Exit 0 means the requested view, validation or reservation succeeded.
+A view can describe missing inputs or an interrupted run. Exit 1 indicates
+an invalid or ambiguous plan, unavailable required inputs during validation
+or dispatch, unreadable state or rejected admission. Exit 2 indicates CLI
+usage errors. The separate `experiment validate PLAN` Godot preflight and
+`experiment audit` commands remain available.

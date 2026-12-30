@@ -15,7 +15,7 @@ jobs:
   test:
     name: Python value-model tests
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -47,8 +47,20 @@ jobs:
 
       - name: Install CPU PyTorch
         if: steps.scope.outputs.scope != 'docs'
-        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+        run: python -m pip install -r ml/requirements.txt --index-url https://download.pytorch.org/whl/cpu
 
       - name: Run value-model tests
         if: steps.scope.outputs.scope != 'docs'
         run: python -m unittest discover -s ml/tests -v
+
+      - name: Set up Godot 4.6
+        if: steps.scope.outputs.scope != 'docs'
+        uses: chickensoft-games/setup-godot@v2.4.1
+        with:
+          version: 4.6.0
+          use-dotnet: false
+          include-templates: false
+
+      - name: Import project and require synthetic proposal and demonstration tests
+        if: steps.scope.outputs.scope != 'docs'
+        run: python -m scripts.check_godot_learning
