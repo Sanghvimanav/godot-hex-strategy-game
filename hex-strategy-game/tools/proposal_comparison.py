@@ -103,6 +103,10 @@ def _conditions(godot, seeds, seconds_cap, checkpoint, *, control, value, ablati
         ablation=ablation,
         reply=_resolve_checkpoint(godot, reply, kind="reply") if reply is not None else None,
     )
+    if ablation in ("C", "D"):
+        from phase2_abcd import verify_projection
+        verify_projection(json.loads(Path(checkpoint["path"]).read_bytes()),
+                          json.loads(Path(value["path"]).read_bytes()))
     plan = calibration.preflight(godot, seeds, seconds_cap)
     return dict(plan, purpose="proposal_comparison", checkpoint=checkpoint, roster=suite._roster(),
                 suite=suite.identity, timing=("wall seconds including replay" if control is not None else
