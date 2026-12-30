@@ -70,16 +70,33 @@ class Admission(unittest.TestCase):
         self.assertEqual(self.active([[], [dict(ref="refs/heads/factory/10")]]), "implement")
         self.assertEqual(self.active([[], [dict(ref="refs/heads/factory/1")]]), "hold")
 
+    def test_closed_engineering_needs_merged_delivery_on_main(self):
+        self.t.update(state="CLOSED", stateReason="COMPLETED")
+        linked = dict(data=dict(repository=dict(issue=dict(closedByPullRequestsReferences=
+                      dict(totalCount=0, nodes=[])))))
+        self.assertEqual(self.active([linked]), "hold")
+        refs = linked["data"]["repository"]["issue"]["closedByPullRequestsReferences"]
+        refs.update(totalCount=1, nodes=[dict(repository=dict(nameWithOwner=factory.PROJECT),
+                    baseRefName="main", merged=True, mergeCommit=dict(oid="c"*40))])
+        self.assertEqual(self.active([linked, dict(status="diverged")]), "hold")
+        self.assertEqual(self.active([linked, dict(status="ahead")]), "complete")
+        refs["nodes"][0]["merged"] = False
+        self.assertEqual(self.active([linked]), "hold")
+        self.entry["delivery_exception"] = "Owner verified manual documentation delivery"
+        self.assertEqual(self.active([]), "complete")
+
     def test_stale_head(self):
         self.pr["headRefOid"] = "head"
         self.assertEqual(self.active([[dict(number=2)], self.pr, dict(status="diverged")]), "refresh")
-        self.assertEqual(self.active([[dict(number=2)], self.pr, dict(status="ahead")]),
+        self.assertEqual(self.active([[dict(number=2)], self.pr, dict(status="ahead"), [],
+            dict(data=dict(repository=dict(pullRequest=dict(reviewRequests=dict(totalCount=0),
+                reviewThreads=dict(totalCount=0, nodes=[]))))), [], [], []]),
                          "independent-review-before-merge")
 
 
 class Reports(unittest.TestCase):
     def run_report(self, task="plan", reason="COMPLETED", comments=(), parent=10):
-        config = dict(milestone_ticket=parent, tickets=[dict(number=1, scope="example", kind="engineering")])
+        config = dict(milestone_ticket=parent, tickets=[dict(number=1, scope="example", kind="engineering", delivery_exception="owner verified")])
         responses = [dict(number=parent, state="OPEN")]
         if task == "plan":
             responses.append(dict(number=1, state="CLOSED", stateReason=reason))

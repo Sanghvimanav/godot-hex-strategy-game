@@ -8,7 +8,7 @@ import factory
 class RetroApproval(unittest.TestCase):
     def setUp(self):
         self.config = dict(active=True, milestone_ticket=10, tickets=[
-            dict(number=1, kind="engineering", scope="approved work")])
+            dict(number=1, kind="engineering", scope="approved work", delivery_exception="owner verified")])
         self.marker = "<!-- hex-retro:10:2026-12-30 -->"
         self.path = "ml/tests/test_retro_order.py"
         self.ticket = dict(number=11, state="OPEN", stateReason=None, url="ticket",
@@ -25,7 +25,12 @@ class RetroApproval(unittest.TestCase):
 
     def gh(self, *args):
         if args[0] == "api":
+            if args[1] == "graphql":
+                return dict(data=dict(repository=dict(pullRequest=dict(reviewRequests=dict(totalCount=0),
+                    reviewThreads=dict(totalCount=0, nodes=[])))))
             if "--paginate" in args:
+                if "issues/10/comments" not in args[-1]:
+                    return [[]]
                 return [[self.report]]
             if "commits/main" in args[1]:
                 return "base"
@@ -45,6 +50,14 @@ class RetroApproval(unittest.TestCase):
         with patch.object(factory, "gh", side_effect=self.gh), patch.object(
                 factory.subprocess, "check_output", return_value=json.dumps(self.config)):
             return factory.snapshot(task)
+
+    def test_plan_waits_for_outstanding_retro_even_if_pickup_disabled(self):
+        self.config["retro_auto_approval"] = False
+        self.ticket["labels"] = []
+        plan = self.run_task("plan")
+        self.assertEqual((plan["task"], plan.get("ticket")), ("waiting", 11))
+        self.ticket.update(state="CLOSED", stateReason="NOT_PLANNED")
+        self.assertEqual(self.run_task("plan")["task"], "plan")
 
     def test_pickup_and_revocation(self):
         result = self.run_task()

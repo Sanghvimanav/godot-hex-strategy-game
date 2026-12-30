@@ -137,6 +137,42 @@ def checkpoint_gate(entry):
     return "freeze" if 4 * counts[0] > 3 * sum(counts) else None
 
 
+def engineering_delivered(entry, main):
+    reason = entry.get("delivery_exception")
+    if isinstance(reason, str) and reason.strip():
+        return True
+    query = """query($number:Int!) {
+      repository(owner:"Sanghvimanav",name:"godot-hex-strategy-game") {
+        issue(number:$number) {
+          closedByPullRequestsReferences(first:100,includeClosedPrs:true) {
+            totalCount nodes { repository { nameWithOwner } baseRefName merged mergeCommit { oid } }
+          }
+        }
+      }
+    }"""
+    result = gh("api", "graphql", "-f", "query="+query, "-F", f'number={entry["number"]}')
+    refs = result["data"]["repository"]["issue"]["closedByPullRequestsReferences"]
+    if refs["totalCount"] != len(refs["nodes"]):
+        return False
+    for pr in refs["nodes"]:
+        if (pr["merged"] is True and pr["baseRefName"] == "main" and
+                pr["repository"]["nameWithOwner"] == PROJECT and pr["mergeCommit"]):
+            sha = pr["mergeCommit"]["oid"]
+            if gh("api", f"repos/{PROJECT}/compare/{sha}...{main}")["status"] in ("ahead", "identical"):
+                return True
+    return False
+
+
+def completion_gate(entry, ticket, main):
+    if entry.get("kind") == "engineering":
+        return None if engineering_delivered(entry, main) else "hold"
+    if "comparison" in entry:
+        from factory_research import matches_ticket
+        if not matches_ticket(ticket, entry):
+            return "evidence-gap"
+    return checkpoint_gate(entry)
+
+
 def report(task, config, main, today):
     """One planning thread per milestone and one retro per local ISO week."""
     parent = config.get("milestone_ticket")
@@ -154,11 +190,13 @@ def report(task, config, main, today):
         for entry in entries:
             number = entry["number"]
             item = gh("issue", "view", str(number), "-R", PROJECT, "--json",
-                      "state,stateReason,number")
+                      "state,stateReason,number,title,body")
             if (item["number"] != number or item["state"] != "CLOSED" or
                     item["stateReason"] != "COMPLETED"):
                 return {"task": "waiting", "main": main}
-            gate = checkpoint_gate(entry)
+            gate = completion_gate(entry, item, main)
+            if gate == "hold":
+                return dict(task=gate, main=main, ticket=number)
             if gate:
                 break
     pages = gh("api", "--paginate", "--slurp",
@@ -170,6 +208,16 @@ def report(task, config, main, today):
         if any(c["body"].startswith(marker) for c in comments):
             return {"task": "waiting", "main": main}
         return dict(task=gate, main=main, ticket=parent, source=number, marker=marker)
+    if task == "plan":
+        for entry in retro_entries(config, comments):
+            n = entry["number"]
+            item = gh("issue", "view", str(n), "-R", PROJECT, "--json", "number,state,stateReason")
+            if item["number"] != n or item["state"] != "CLOSED":
+                return dict(task="waiting", main=main, ticket=n)
+            if item["stateReason"] == "NOT_PLANNED":
+                continue
+            if item["stateReason"] != "COMPLETED" or not engineering_delivered(entry, main):
+                return dict(task="hold", main=main, ticket=n)
     prefix = f"<!-- hex-{task}:{parent}:"
     if task == "retro":
         key = today.isoformat()
@@ -310,8 +358,13 @@ def work_entries(config, task):
         return
     if gh("issue", "view", str(parent), "-R", PROJECT, "--json", "state")["state"] != "OPEN":
         return
+    yield from retro_entries(config, owner_comments(parent))
+
+
+def retro_entries(config, comments):
+    parent = config["milestone_ticket"]
     seen = {parent, *(e["number"] for e in config["tickets"])}
-    for comment in owner_comments(parent):
+    for comment in comments:
         lines = comment["body"].splitlines()
         match = REPORT_MARKER.fullmatch(lines[0]) if lines else None
         if not match or (match[1] or match[2]) != str(parent):
@@ -341,7 +394,84 @@ def retro_allowed(ticket, entry):
         return False
 
 
-def snapshot(task="work"):
+def discussion(endpoint):
+    pages = gh("api", "--paginate", "--slurp", f"repos/{PROJECT}/{endpoint}?per_page=100")
+    return [item for page in pages for item in page]
+
+
+def trusted_checks(pr):
+    """Only the two unconditional workflows apply to auto-merge paths."""
+    required = {"Headless test suite": ("Godot Tests", "godot-tests.yml"),
+                "Python value-model tests": ("Value Model Tests", "value-model-tests.yml")}
+    for check in pr["statusCheckRollup"]:
+        workflow = required.pop(check["name"], None)
+        url = re.fullmatch(rf"https://github\.com/{re.escape(PROJECT)}/actions/runs/(\d+)/job/(\d+)",
+                           check.get("detailsUrl") or "")
+        if not workflow or workflow[0] != check.get("workflowName") or not url:
+            return False
+        run = gh("api", f"repos/{PROJECT}/actions/runs/{url[1]}")
+        if (run["event"] != "pull_request" or run["status"] != "completed"
+                or run["conclusion"] != "success" or run["head_sha"] != pr["headRefOid"]
+                or run["head_repository"]["full_name"] != PROJECT
+                or run["path"] != ".github/workflows/"+workflow[1]
+                or not any(p["number"] == pr["number"] and p["head"]["sha"] == pr["headRefOid"]
+                           and p["base"]["sha"] == pr["baseRefOid"] for p in run["pull_requests"])):
+            return False
+        job = gh("api", f"repos/{PROJECT}/actions/jobs/{url[2]}")
+        if (job["run_id"] != int(url[1]) or job["run_attempt"] != run["run_attempt"]
+                or job["name"] != check["name"] or job["conclusion"] != "success"):
+            return False
+    return not required
+
+
+def review_gate(result, pr, ticket, review_id):
+    """Bind a fresh pass to all inputs seen before the reviewer posted."""
+    number = pr["number"]
+    comments = discussion(f"issues/{number}/comments")
+    marker = f'<!-- hex-review:{number}:{result["main"]}:{result["head"]} -->'
+    current = [c for c in comments if marker in c["body"]]
+    if review_id is None:
+        if current:
+            return dict(result, task="hold")
+    else:
+        expected = [marker, "<!-- hex-verdict:pass -->", "<!-- hex-findings:none -->",
+                    "<!-- hex-axes:standards=pass,spec=pass -->"]
+        if len(current) != 1:
+            return dict(result, task="hold")
+        review = current[0]
+        lines = review["body"].splitlines()
+        if (review["id"] != review_id or review["user"]["login"] != PROJECT.split("/")[0]
+                or review["created_at"] != review["updated_at"] or lines[:4] != expected
+                or any("<!-- hex-" in line for line in lines[4:])):
+            return dict(result, task="hold")
+        if not trusted_checks(pr):
+            return dict(result, task="hold")
+        comments.remove(review)
+        result = dict(result, task="merge", review_files=pr["files"])
+    query = """query($number:Int!) {
+      repository(owner:"Sanghvimanav",name:"godot-hex-strategy-game") {
+        pullRequest(number:$number) {
+          reviewRequests(first:1) { totalCount }
+          reviewThreads(first:100) { totalCount nodes { isResolved } }
+        }
+      }
+    }"""
+    status = gh("api", "graphql", "-f", "query="+query, "-F", f"number={number}")
+    metadata = status["data"]["repository"]["pullRequest"]
+    threads = metadata["reviewThreads"]
+    reviews = discussion(f"pulls/{number}/reviews")
+    if (metadata["reviewRequests"]["totalCount"] != 0 or len(threads["nodes"]) != threads["totalCount"]
+            or any(t["isResolved"] is not True for t in threads["nodes"])
+            or any(r["state"] not in ("COMMENTED", "APPROVED", "DISMISSED") for r in reviews)):
+        return dict(result, task="hold")
+    inputs = [metadata, reviews, result["main"], ticket, pr, result.get("approval"), comments,
+              discussion(f'issues/{ticket["number"]}/comments'),
+              discussion(f"pulls/{number}/comments")]
+    result["review_context"] = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    return result
+
+
+def snapshot(task="work", *, review_id=None):
     # Read authorization only from the git host's main branch.
     main = gh("api", f"repos/{PROJECT}/commits/main", "--jq", ".sha | @json")
     path = "docs/agents/factory.json"
@@ -374,15 +504,16 @@ def snapshot(task="work"):
         if entry.get("kind") not in ("engineering", "experiment"):
             return {"task": "hold", "main": main, "ticket": n}
         fields = "number,url,state,stateReason,labels,blockedBy,assignees,closedByPullRequestsReferences"
+        fields += ",title,body"
         if "retro" in entry:
-            fields += ",author,title,body"
+            fields += ",author"
         ticket = gh("issue", "view", str(n), "-R", PROJECT, "--json", fields)
-        if "retro" in entry and not retro_allowed(ticket, entry):
-            continue
         if ticket["state"] == "CLOSED" and ticket["stateReason"] == "COMPLETED":
-            gate = checkpoint_gate(entry)
+            gate = completion_gate(entry, ticket, main)
             if gate:
                 return {"task": gate, "main": main, "ticket": n}
+            continue
+        if "retro" in entry and not retro_allowed(ticket, entry):
             continue
         if entry["kind"] == "experiment":
             if task == "research" and "comparison" in entry:
@@ -403,7 +534,7 @@ def snapshot(task="work"):
             pr = gh("pr", "view", str(prs[0]["number"]), "-R", PROJECT, "--json",
                     "number,author,state,isCrossRepository,headRefName,headRefOid,baseRefName,"
                     "baseRefOid,closingIssuesReferences,statusCheckRollup,mergeStateStatus,"
-                    "reviewDecision,isDraft,files,changedFiles,additions,deletions")
+                    "reviewDecision,isDraft,files,changedFiles,additions,deletions,title,body")
             result.update(pr=pr["number"], head=pr["headRefOid"])
             if pr["state"] == "OPEN" and not pr["isCrossRepository"]:
                 comparison = gh("api", f"repos/{PROJECT}/compare/{main}...{pr['headRefOid']}")
@@ -423,6 +554,8 @@ def snapshot(task="work"):
         result["task"] = decide(ticket, entry, pr, main)
         if task == "rework" and pr:
             return rework(result, pr)
+        if task == "work" and result["task"] == "independent-review-before-merge":
+            return review_gate(result, pr, ticket, review_id)
         return result
     return {"task": "complete", "main": main}
 
