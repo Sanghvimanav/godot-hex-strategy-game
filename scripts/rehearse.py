@@ -2,6 +2,7 @@
 import json
 from collections import defaultdict
 from datetime import datetime, timezone
+from itertools import count
 from pathlib import Path
 import subprocess
 from unittest.mock import patch
@@ -23,6 +24,7 @@ class Cycle(TicketCycle):
         self.runs = {}
         self.jobs = {}
         self.db = defaultdict(list)
+        self.comment_ids = count(1)
         self.prs = {}
         self.repo_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.repo_dir.cleanup)
@@ -134,14 +136,15 @@ class Cycle(TicketCycle):
 
     def post(self, n, body):
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        comment_id = next(self.comment_ids)
         self.db[n].append(
             dict(
                 body=body,
-                id=len(self.db[n]) + 1,
+                id=comment_id,
                 user=dict(login="Sanghvimanav"),
                 created_at=now,
                 updated_at=now,
-                html_url=f"https://github.com/{factory.PROJECT}/pull/{n}#issuecomment-1",
+                html_url=f"https://github.com/{factory.PROJECT}/pull/{n}#issuecomment-{comment_id}",
             )
         )
 
