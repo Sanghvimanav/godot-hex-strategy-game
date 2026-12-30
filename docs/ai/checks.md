@@ -24,6 +24,11 @@ run verbose Python discovery in `ml/tests`. By default, the launcher removes
 Python tests that require `GODOT` skip. With `--integration`, the launcher
 passes the resolved Godot executable in `GODOT` so those tests can run.
 
+For example, the default Python run skips
+`SpatialReplayTest.test_hidden_moves_do_not_change_replayed_inputs_or_live_decisions`.
+With `--integration`, this public test checks that different hidden enemy
+moves leave replayed inputs and live decisions unchanged.
+
 In both modes, tests that need the private T20 screen skip if `T20_SCREEN`
 is unset. Tests that need private human Arena recordings skip if
 `ARENA_PLAYTESTS` is unset.
