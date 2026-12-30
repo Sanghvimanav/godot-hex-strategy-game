@@ -19,8 +19,9 @@ PATH. Set `GODOT` to an executable if `godot` on PATH and the standard
 imports PyTorch.
 
 Both test modes import the project first, run the headless Godot suite and
-run verbose Python discovery in `ml/tests`. By default, the launcher removes
-`GODOT` from the Python test environment even if you set it in your shell.
+run verbose Python discovery in `ml/tests`. By default,
+[the launcher](../../hex-strategy-game/tools/ai_cli.py) removes `GODOT`
+from the Python test environment even if you set it in your shell.
 Python tests that require `GODOT` skip. With `--integration`, the launcher
 passes the resolved Godot executable in `GODOT` so those tests can run.
 
