@@ -46,7 +46,7 @@ The [updated roadmap](../../AI_ROADMAP.md#v22a-priority--demonstrate-self-improv
 
 [Policy plus value scored 54.2%](phase2-results.md) against the retained policy alone across six development pairs. The interval included parity and neither arm faced a Command rush by turn five. The separate opponent-order audit found no reduction in missed dangers.
 
-The [frozen C0 comparison](c0-abcd-results.md) tested 1,000 updates against the 200-update control. Adding logistic value raised the observed score from 50.0% to 66.7%, but the gain disappeared when one Midfield opening was omitted. Review these findings with the owner before activating Phase 3.
+The [frozen C0 comparison](c0-abcd-results.md) tested 1,000 updates against the 200-update control. Adding logistic value raised the observed score from 50.0% to 66.7%, but the gain disappeared when one Midfield opening was omitted. Neural value scored 45.8% with either reply method. Learned replies gained 25 points as Zerg and lost 25 as Terran. Review these findings with the owner before activating Phase 3.
 
 ## V2.1 review before V2.2
 

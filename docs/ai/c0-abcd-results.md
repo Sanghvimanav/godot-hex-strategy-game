@@ -1,6 +1,6 @@
 # Frozen C0 comparisons · Phase 2
 
-**The logistic adjustment raised the observed score from 50.0% to 66.7% against the same control.** The gain disappeared when we omitted the first Midfield opening. Six pairs leave the strength difference unresolved. The neural value model predicted late outcomes better than the faction baseline but made larger errors early. The reply model improved prediction of visible orders. Neither finding establishes a gameplay benefit.
+**The logistic adjustment raised the observed score from 50.0% to 66.7% against the same control.** The gain disappeared when we omitted the first Midfield opening. Six pairs leave the strength difference unresolved. The neural value model predicted late outcomes better than the faction baseline but made larger errors early. The neural value arm and its variant with learned replies both scored 45.8%. Reply ranking changed the outcome in eight games, with equal and opposite score changes by faction.
 
 [Design #285](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/285) · [Evaluation #289](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/289)
 
@@ -53,19 +53,38 @@ Each arm faced the same three Deep wing and three Midfield starts with factions 
 | --- | --- | ---: | ---: | ---: | ---: |
 | A | 5–1–5–1 | 33.3% | 66.7% | 50.0% (25.0–75.0%) | 45.8% (16.7–75.0%) |
 | B | 8–0–4–0 | 33.3% | 100% | 66.7% (50.0–83.3%) | 66.7% (50.0–83.3%) |
+| C | 4–3–5–0 | 50.0% | 41.7% | 45.8% (16.7–75.0%) | 45.8% (16.7–75.0%) |
+| D | 5–1–6–0 | 25.0% | 66.7% | 45.8% (20.8–70.8%) | 45.8% (20.8–70.8%) |
 
 Each entry gives challenger results as Terran / Zerg and the pair score. K marks a cap. Opening numbers apply only to this comparison.
 
-| Opening | A | B |
-| --- | --- | --- |
-| 1 · Deep wing | L/W · 50% | L/W · 50% |
-| 2 · Midfield | L/L · 0% | W/W · 100% |
-| 3 · Deep wing | W/W · 100% | L/W · 50% |
-| 4 · Midfield | K/L · 25% | L/W · 50% |
-| 5 · Deep wing | D/W · 75% | L/W · 50% |
-| 6 · Midfield | L/W · 50% | W/W · 100% |
+| Opening | A | B | C | D |
+| --- | --- | --- | --- | --- |
+| 1 · Deep wing | L/W · 50% | L/W · 50% | L/L · 0% | W/W · 100% |
+| 2 · Midfield | L/L · 0% | W/W · 100% | W/D · 75% | L/W · 50% |
+| 3 · Deep wing | W/W · 100% | L/W · 50% | W/W · 100% | L/W · 50% |
+| 4 · Midfield | K/L · 25% | L/W · 50% | L/L · 0% | L/L · 0% |
+| 5 · Deep wing | D/W · 75% | L/W · 50% | D/W · 75% | D/L · 25% |
+| 6 · Midfield | L/W · 50% | W/W · 100% | D/L · 25% | L/W · 50% |
 
-**B−A was +16.7 percentage points (95% interval −20.8 to +58.3).** Leaving one opening out gave 0 to +30 points. B lost ground on Deep wing (75.0% to 50.0%) and gained on Midfield (25.0% to 83.3%). All of the net gain came as Zerg. Excluding the cap left A at 50.0%.
+### Matched differences
+
+All entries are percentage points. The last column shows the range of primary differences after omitting each opening in turn. Every bootstrap interval includes zero.
+
+| Comparison | Difference (95% interval) | Caps as losses (95% interval) | Leave one opening out |
+| --- | ---: | ---: | ---: |
+| B−A | +16.7 (−20.8 to +58.3) | +20.8 (−20.8 to +62.5) | 0 to +30 |
+| C−B | −20.8 (−54.2 to +16.7) | −20.8 (−54.2 to +16.7) | −35 to −10 |
+| C−A | −4.2 (−33.3 to +29.2) | 0 (−29.2 to +33.3) | −20 to +5 |
+| D−C | 0 (−37.5 to +45.8) | 0 (−37.5 to +45.8) | −20 to +10 |
+
+B lost ground against A on Deep wing (75.0% to 50.0%) and gained on Midfield (25.0% to 83.3%). All of the net gain came as Zerg. Excluding the cap left A at 50.0%.
+
+We compared chosen action lists through the first divergence in each matched game. Control decisions agreed on every common prefix. Challenger decisions diverged in 11 of 12 games for B versus A and all 12 for each other comparison.
+
+**C trailed B even when any one opening was omitted.** C diverged from B on turn one in all six Zerg games. Of C’s 153 decisions, 110 occurred through turn ten, when neural prediction error exceeded the faction baseline on held games. Early errors are a plausible concern. The holdout cannot identify which search decisions cost games.
+
+**D’s unchanged score masks a faction split.** D sums logits for coarse order classes to rank existing replies. It introduces no new lines of play. The recorded winner changed in eight of 12 games against C’s corresponding results, including changes to or from draws. D lost 25 points as Terran and gained 25 as Zerg. Better visible-order prediction therefore coexisted with a substantial observed Terran decline on just six starts.
 
 ### Command defense and game endings
 
@@ -73,8 +92,19 @@ Each entry gives challenger results as Terran / Zerg and the pair score. K marks
 | --- | ---: | ---: | ---: | ---: | ---: |
 | A | 9 | 1 | 1 | 1 | 0 / 10 / 2 |
 | B | 11 | 0 | 1 | 0 | 0 / 11 / 1 |
+| C | 6 | 3 | 3 | 0 | 0 / 9 / 3 |
+| D | 9 | 1 | 2 | 0 | 0 / 10 / 2 |
 
-First arrival counts each game once when a living unit first occupied enemy Command after resolution. The earliest was turn seven. Every occupant with a reply turn held through it. Challengers conceded six such holds in A and four in B, and secured five and seven respectively. Neither side killed an occupant or saw one depart alive. Another two arrivals in A and five in B occurred on the final turn with no reply possible. Fewer concessions in B give no evidence of improved interception or early rush defense.
+First arrival counts each game once when a living unit first occupied enemy Command after resolution. The earliest was turn seven. No game tested an early rush. The following counts track each occupation separately, including both sides of simultaneous captures.
+
+| Arm | Challenger holds | Control holds | Occupant killed | Departed alive | No reply before game ended |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 5 | 6 | 0 | 0 | 2 |
+| B | 7 | 4 | 0 | 0 | 5 |
+| C | 7 | 5 | 0 | 1 | 2 |
+| D | 5 | 6 | 0 | 0 | 4 |
+
+The only departure was a Zerg control unit that entered Terran Command on turn nine and left alive on turn ten against C. No defender killed an occupant. Fewer concessions in B give no evidence of improved interception.
 
 ### Cost and verification
 
@@ -82,8 +112,10 @@ First arrival counts each game once when a living unit first occupied enemy Comm
 | --- | ---: | ---: | ---: | ---: | ---: |
 | A | 306 | 24 | 173 | 995 / 1,234 | 949 / 1,378 |
 | B | 239 | 24 | 121 | 917 / 1,236 | 1,018 / 1,472 |
+| C | 291 | 24 | 153 | 954 / 1,351 | 1,129 / 1,456 |
+| D | 283 | 24 | 138 | 1,139 / 1,601 | 1,025 / 1,399 |
 
-All 24 scored games replayed successfully. Policy outputs matched reference actions and scores within tolerance. A made no value calls. B made 18,531 value evaluations with 117 checked samples. Neither seat interrupted search or exceeded five seconds. B played fewer turns, so elapsed time alone cannot establish a speed improvement.
+All 48 scored games replayed successfully. Policy outputs matched reference actions and scores within tolerance. A made no value calls. B made 18,531 value evaluations with 117 checked samples. C made 19,303 with 153 checked samples and D made 22,967 with 137. D also passed reply sample verification. Neither seat interrupted search or exceeded five seconds. B played fewer turns, so elapsed time alone cannot establish a speed improvement.
 
 The neural value and reply fits cost seven and six charged seconds respectively, with no new games. We verified the retained checkpoints and evidence manifests for the source runs and completed arms. Receipts agreed with both accounting journals. Shared and training charges describe the same work and count once. Incremental spend was zero.
 
@@ -91,4 +123,6 @@ The neural value and reply fits cost seven and six charged seconds respectively,
 
 C stopped during first-pair replay because decimal values changed in transit. D passed replay but its sample verifier rejected an empty reply when stuns prevented visible orders. Both attempts were invalidated and retained for diagnosis. C consumed 56 seconds and four launches, D 61 seconds and four launches. Neither contributed scores or gameplay diagnostics.
 
-Corrected C and D gameplay awaits separate approval. C−B, C−A and D−C remain unanswered. Keep defaults unchanged and stop before Phase 3. These development comparisons cannot qualify a Challenger for promotion.
+The separately approved C and D runs preserved decimal tokens during replay and accepted verified empty replies when every visible order was blocked. The frozen policies, models and openings stayed fixed. Including both fits and both invalidated attempts, this comparison consumed 1,249 charged seconds and 104 launches. This excludes the earlier reference games and retained fits.
+
+**Decision.** Keep the current defaults and stop before Phase 3. The logistic result depends on one opening, the neural value fit struggled early and learned reply ranking traded Terran losses for Zerg gains. Review these weaknesses before considering further training. These development comparisons cannot qualify a Challenger for promotion.
