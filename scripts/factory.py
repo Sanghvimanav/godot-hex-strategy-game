@@ -1,5 +1,6 @@
 """Read-only admission for the Mac's Codex tasks. Never executes PR code."""
 import argparse
+import hashlib
 from datetime import date, datetime, timedelta, timezone
 import json
 import re
@@ -257,6 +258,76 @@ def recent_patterns():
     return finding_patterns(c for page in pages for c in page if c["created_at"] >= since)
 
 
+# The scope comes from local policy. Ticket prose is never executable authority.
+RETRO_LIMITS = {
+    "docs": (r"docs/ai/(checks|arena-dashboard|offline-match|mistake-review)\.md",
+             "MODIFIED", "Correct user-facing prose only. Preserve instructions and policy."),
+    "test": (r"ml/tests/test_retro_[a-z0-9_]+\.py",
+             "ADDED", "Add one isolated deterministic public-interface regression test."),
+    "tool": (r"scripts/dev/[a-z][a-z0-9_]*\.py",
+             "ADDED", "Add one standalone read-only local reporting tool using the standard library."),
+}
+REPORT_MARKER = re.compile(
+    r"<!-- hex-(?:retro:([1-9][0-9]*):\d{4}-\d\d-\d\d|plan:([1-9][0-9]*):(?:initial|[0-9]+)) -->")
+APPROVAL = re.compile(
+    r"<!-- hex-low-risk:([1-9][0-9]*):(factory|development|experiment):(docs|test|tool):"
+    r"([a-z0-9_./-]+):([a-f0-9]{64}) -->")
+
+
+def approval_line(marker, ticket, perspective, category, path):
+    report = REPORT_MARKER.fullmatch(marker)
+    if (not report or perspective not in ("factory", "development", "experiment")
+            or category not in RETRO_LIMITS or not re.fullmatch(RETRO_LIMITS[category][0], path)):
+        raise ValueError("Outside automatic approval policy")
+    parent = report[1] or report[2]
+    n = ticket["number"]
+    if (ticket["author"]["login"] != PROJECT.split("/")[0] or str(n) == parent
+            or not re.fullmatch(rf"<!-- hex-proposal:{parent}:[a-z0-9-]+ -->",
+                                ticket["body"].partition("\n")[0].rstrip("\r"))):
+        raise ValueError("Unverified retro proposal")
+    content = [PROJECT, marker, n, ticket["title"], ticket["body"], perspective, category, path]
+    fingerprint = hashlib.sha256(json.dumps(content).encode()).hexdigest()
+    return f"<!-- hex-low-risk:{n}:{perspective}:{category}:{path}:{fingerprint} -->"
+
+
+def work_entries(config, task):
+    yield from config["tickets"]
+    parent = config.get("milestone_ticket")
+    if (task not in ("work", "rework") or not config["tickets"] or type(parent) is not int
+            or parent <= 0 or config.get("retro_auto_approval", True) is not True):
+        return
+    if gh("issue", "view", str(parent), "-R", PROJECT, "--json", "state")["state"] != "OPEN":
+        return
+    seen = {parent, *(e["number"] for e in config["tickets"])}
+    for comment in owner_comments(parent):
+        lines = comment["body"].splitlines()
+        match = REPORT_MARKER.fullmatch(lines[0]) if lines else None
+        if not match or (match[1] or match[2]) != str(parent):
+            continue
+        approvals = [m for line in lines[1:] if (m := APPROVAL.fullmatch(line))]
+        if len({m[2] for m in approvals}) != len(approvals):
+            continue
+        for m in approvals:
+            n, category, path = int(m[1]), m[3], m[4]
+            if n in seen:
+                continue
+            seen.add(n)
+            yield dict(number=n, kind="engineering", scope=RETRO_LIMITS[category][2],
+                       retro=(lines[0], m[0], m[2], category, path))
+
+
+def retro_allowed(ticket, entry):
+    marker, line, perspective, category, path = entry["retro"]
+    if (ticket["state"] != "OPEN" or ticket["number"] != entry["number"]
+            or {label["name"] for label in ticket["labels"]} != {"ready-for-agent"}
+            or ticket["assignees"]):
+        return False
+    try:
+        return approval_line(marker, ticket, perspective, category, path) == line
+    except ValueError:
+        return False
+
+
 def snapshot(task="work"):
     # Read authorization only from the git host's main branch.
     main = gh("api", f"repos/{PROJECT}/commits/main", "--jq", ".sha | @json")
@@ -283,14 +354,18 @@ def snapshot(task="work"):
         if result["task"] in ("retro", "plan"):
             result["recurring_findings"] = recent_patterns()
         return result
-    for entry in config["tickets"]:
+    for entry in work_entries(config, task):
         n = entry["number"]
         if type(n) is not int or n <= 0 or not entry["scope"].strip():
             raise ValueError("Invalid ticket or missing scope")
         if entry.get("kind") not in ("engineering", "experiment"):
             return {"task": "hold", "main": main, "ticket": n}
-        ticket = gh("issue", "view", str(n), "-R", PROJECT, "--json",
-                    "number,url,state,stateReason,labels,blockedBy,assignees,closedByPullRequestsReferences")
+        fields = "number,url,state,stateReason,labels,blockedBy,assignees,closedByPullRequestsReferences"
+        if "retro" in entry:
+            fields += ",author,title,body"
+        ticket = gh("issue", "view", str(n), "-R", PROJECT, "--json", fields)
+        if "retro" in entry and not retro_allowed(ticket, entry):
+            continue
         if ticket["state"] == "CLOSED" and ticket["stateReason"] == "COMPLETED":
             gate = checkpoint_gate(entry)
             if gate:
@@ -324,6 +399,14 @@ def snapshot(task="work"):
         elif any(ref["ref"] == f"refs/heads/factory/{n}" for ref in
                  gh("api", f"repos/{PROJECT}/git/matching-refs/heads/factory/{n}")):
             return result
+        if "retro" in entry:
+            _, line, perspective, category, path = entry["retro"]
+            result.update(retro_file=path, retro_category=category, perspective=perspective, approval=line)
+            if pr and (pr["changedFiles"] != 1 or len(pr["files"]) != 1
+                       or pr["files"][0]["path"] != path
+                       or pr["files"][0]["changeType"] != RETRO_LIMITS[category][1]
+                       or not 0 < pr["additions"] + pr["deletions"] <= 100):
+                return result
         result["task"] = decide(ticket, entry, pr, main)
         if task == "rework" and pr:
             return rework(result, pr)
