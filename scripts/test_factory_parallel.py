@@ -242,6 +242,11 @@ class Parallel(unittest.TestCase):
         self.tick()
         self.assertEqual(self.snapshot()["ticket"], 2)
 
+    def test_closed_ticket_drift_blocks_sibling_despite_merged_delivery(self):
+        self.issues[2].update(state="CLOSED", stateReason="COMPLETED", body="edited")
+        with patch.object(factory, "completion_gate", return_value=None):
+            self.assertEqual(self.snapshot()["task"], "hold")
+
     def test_delivery_hold_requests_owner_once(self):
         self.issues[2].update(state="CLOSED", stateReason="COMPLETED")
         with patch.object(factory, "completion_gate", return_value="hold"), patch.object(

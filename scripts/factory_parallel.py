@@ -93,6 +93,8 @@ def select(config, main, details, review_id):
                             "closedByPullRequestsReferences,title,body")
         if ticket["number"] != n:
             return hold
+        if n in specs and not bridge.matches_ticket(ticket, specs[n]):
+            return dict(hold, ticket=n, request=parent)
         if ticket["state"] == "CLOSED":
             if ticket["stateReason"] != "COMPLETED":
                 return hold
@@ -122,8 +124,6 @@ def select(config, main, details, review_id):
                 supply = status
             continue
         spec = specs[n]
-        if not bridge.matches_ticket(ticket, spec):
-            return dict(hold, ticket=n, request=parent)
         if ticket["state"] != "OPEN":
             return hold
         job = factory.engineering(entry, ticket, main, "work", True, True, review_id)
