@@ -4,7 +4,7 @@ In ordinary Default with Offline AI enabled, play through Execute Turn.
 Open **Review AI** after the animation, select a resolved turn, optionally
 write a note and choose **Save mistake**. **Replay saved decision** reads
 the selected file and compares both sets of AI orders exactly. The file
-selector also works from another offline battle. Saved replays are read-only. Use **Back to Turn N**
+selector also works from another [offline battle](offline-match.md). Saved replays are read-only. Use **Back to Turn N**
 to return to the selected turn and edit its note.
 
 **Flag mistake** marks a fog-sensitive turn in memory. An unseen starting
