@@ -84,8 +84,9 @@ def tick(common, launch, now):
                 except FileExistsError:
                     return "busy"
                 try:
+                    prepared = preflight(role, job)
                     claim.touch(exist_ok=False)
-                    launch(role, job, run)
+                    launch(role, job, run, prepared)
                 finally:
                     shared.rmdir()
         if outcome in ("waiting", "check-ci"):
@@ -134,7 +135,7 @@ relative targets and preserve command blocks. No paid services, changes to autho
 settings or deployment. End on uncertainty. Report outcome and safe error details."""
 
 
-def launch(role, job, run):
+def preflight(role, job):
     cli = shutil.which("codex")
     if not cli:
         raise RuntimeError("Codex CLI unavailable")
@@ -159,6 +160,11 @@ def launch(role, job, run):
         flags = ["--sandbox", "read-only"]
     else:
         flags = ["--approve-for-me", "--subagents"]
+    return cli, flags, env
+
+
+def launch(role, job, run, prepared):
+    cli, flags, env = prepared
     command = [
         cli,
         "exec",

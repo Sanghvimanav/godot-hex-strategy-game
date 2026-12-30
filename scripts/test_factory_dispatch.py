@@ -14,6 +14,7 @@ class Dispatch(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.job = dict(ticket=300, main="a" * 40, task="implement")
         self.launch = Mock()
+        self.preflight = self.enterContext(patch.object(dispatch, "preflight"))
         self.signal = self.enterContext(
             patch.object(dispatch, "signal", return_value=1)
         )
@@ -119,6 +120,16 @@ class Dispatch(unittest.TestCase):
         self.launch.assert_called_once()
         self.assertEqual(self.launch.call_args.args[0], "owner")
 
+    def test_preflight_failure_retains_signal_without_claim(self):
+        self.preflight.side_effect = [RuntimeError("offline"), "verified"]
+        with self.assertRaisesRegex(RuntimeError, "offline"):
+            self.tick()
+        self.assertFalse((self.root / "hex-factory.lock").exists())
+        self.launch.assert_not_called()
+        self.tick(31)
+        self.launch.assert_called_once()
+        self.assertEqual(self.launch.call_args.args[-1], "verified")
+
     def test_uncertain_run_is_not_repeated(self):
         self.launch.side_effect = RuntimeError("interrupted")
         with self.assertRaises(RuntimeError):
@@ -201,7 +212,7 @@ class Routing(unittest.TestCase):
             return_value=subprocess.CompletedProcess([], 0, "API key", ""),
         ) as cli:
             with self.assertRaisesRegex(RuntimeError, "ChatGPT"):
-                dispatch.launch("build", {}, Path("."))
+                dispatch.preflight("build", {})
             cli.assert_called_once()
 
     def test_agent_uses_module_and_fixed_directory(self):
