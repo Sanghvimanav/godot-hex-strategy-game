@@ -25,7 +25,7 @@ exclusions, and optionally auto_merge_files listing exact paths. For example,
 this inactive example grants nothing.
 
 ```json
-{"active":false,"milestone_ticket":12344,"tickets":[{"number":12345,"scope":"Correct the example command and verify its flags. No behavior changes.","auto_merge_files":["docs/ai/checks.md"]}]}
+{"active":false,"milestone_ticket":12344,"tickets":[{"kind":"engineering","number":12345,"scope":"Correct the example command and verify its flags. No behavior changes.","auto_merge_files":["docs/ai/checks.md"]}]}
 ```
 
 Start with one ticket. No label, comment, roadmap goal or earlier approval
@@ -53,9 +53,9 @@ the only change was that exact remote branch at the tested SHA, main and
 authorization are unchanged, ticket is still eligible and no PR exists.
 Never overwrite or resume a partial publication automatically.
 
-## Build task at 09:00 local
+## Build task hourly on the hour
 
-The daily trigger admits one implement result. Use scripts/ai doctor and
+The hourly trigger admits one implement result. Use scripts/ai doctor and
 scripts/ai test plus focused checks per AGENTS.md. Inspect errors and skips.
 Allow two local attempts in this run only. On persistent failure replace
 ready-for-agent with ready-for-human and record a concise safe blocker on the
@@ -66,9 +66,9 @@ Remove only the temporary worktree created by this run. Never touch the
 owner's checkout. Hold, refresh or blocked means report the specific blocker
 once and end. The owner resolves it before later runs can advance.
 
-## Review task at 11:00 local
+## Review task hourly at half past
 
-On the daily trigger read all PR comments and reviews with pagination. Skip
+On the hourly trigger read all PR comments and reviews with pagination. Skip
 a previously reviewed base/head pair. Pending CI ends quietly. Failed CI,
 conflicting reviews, outstanding requests or stale base go to the owner.
 Verify main is an ancestor of head. Inspect the exact diff, surrounding code,
@@ -101,7 +101,7 @@ milestone outcome and outstanding decisions once. No run waits for a person.
 ## Ticket protocol for planning and retro
 
 Use the shared lock and fresh admission above with the task argument throughout.
-Only proceed on the matching task result. The milestone ticket is the assignment.
+Only proceed on the matching task result. The plan task also handles evidence-gap and creator-test as described below. The milestone ticket is the assignment.
 Read its full thread and the authorized tickets, related PRs, reviews and checks.
 Record findings in one comment starting with the exact returned marker. Never
 include private evidence or local paths. If the service fails, report locally
@@ -122,7 +122,7 @@ automatic enrollment, direct changes to code or docs, or changes to this factory
 Build and review link every PR and blocker to the approved work ticket.
 A factory improvement requires owner review even when its diff is small.
 
-## Plan task at 13:00 local daily
+## Plan task every six hours at 00:45, 06:45, 12:45 and 18:45 local
 
 Run `python3 scripts/factory.py plan`. Completion of the approved work tickets
 makes planning eligible. Compare the full milestone scope with the approved
@@ -158,10 +158,10 @@ round with a fresh comment beginning `/factory-plan ` followed by answers.
 Three reports maximum per parent. The owner records the exit decision and
 approves the next scope separately on main. Nothing activates research.
 
-## Retro task on Fridays at 15:00 local
+## Retro task daily at 15:15 local
 
-Run `python3 scripts/factory.py retro`. Review the last seven days of ticket,
-PR and CI activity plus the last retro. Report once per local ISO week on
+Run `python3 scripts/factory.py retro`. Review activity since the previous retro (up to seven days) across ticket,
+PR and CI activity plus the last retro. Report once per local date on
 the milestone ticket. At milestone close the plan task also summarizes lessons
 since the latest retro. Reuse its tickets. With no activity, end quietly.
 
@@ -173,3 +173,62 @@ root cause, a regression check, baseline, expected effect, verification date
 and rollback. If no change is justified, say so. Link prior improvements
 and assess their effects in later retros. Never weaken a check or expand
 authority. No retro triggers another retro.
+
+## Experiment documentation and creator tests
+
+Read [the historical evidence index](../experiments/learning-evidence.md) and
+the [record lifecycle](../experiments/record-lifecycle.md) before planning.
+Use a dedicated open milestone_ticket and classify every entry on main with
+kind engineering or experiment. Only engineering may enter implementation.
+An open experiment waits for the separately authorized research process.
+These schedules never launch or retry research. Keep experiment entries in
+measurement order. Put the candidate checkpoint before dependent training.
+
+Before measurement, link the approved question, frozen protocol, controls,
+data partitions, decision rule and stop limits on the experiment ticket.
+At close, link the canonical verified record, including failed attempts and
+amendments. Include its public summary in the owner-reviewed entry on main.
+The record object requires these fields.
+
+| Field | Content |
+|---|---|
+| record_id, question, protocol | Stable ID, decision question and predeclared design link |
+| revision, checkpoint, reference | Full measured Git SHA, immutable model ID and opponent with budget |
+| data_split, budget | Training and assessment families, seeds, game counts, time and cost |
+| results, uncertainty | Outcomes by faction, caps, paired estimates and uncertainty |
+| failures, interpretation, next_step | Invalid attempts, tactical counterexamples, conclusion, remaining question |
+| evidence | Safe permanent reference to the verified record or manifest |
+| outcome | fresh-improvement, diagnostic, inconclusive or negative |
+| playable | Boolean confirming the exact model can be loaded and exercised fairly |
+
+Use nonempty strings except playable. The check verifies structure. The reviewer
+must match the record against evidence and flag unknowns. Never publish private
+traces, openings, weights or operator records. One record per comparison.
+Reserve fresh-improvement for a predeclared gameplay improvement on unfamiliar
+starts that cleared faction, tactical, fairness and latency checks. Neither
+familiar openings nor better prediction scores alone qualify.
+
+For evidence-gap or creator-test, the plan task reuses or files one linked
+ticket for the indicated source and posts one marked parent comment. End
+without planning. Work admission stops at this boundary. Retros continue.
+For evidence-gap, identify missing fields and request a dated correction
+using existing evidence. Never reconstruct unknown measurements.
+
+For creator-test, pause at the first qualifying playable checkpoint or when
+request_creator_test is true on a playable experiment. Freeze that exact build.
+Include launch and model selection instructions, verification of the loaded
+checkpoint, safe feedback instructions, and rollback to Sentinel. Do not ask
+for play until the build has passed smoke checks. No automatic reminders.
+Keep games private and outside training. Use the [creator protocol](../ai/v2-learning.md#creator-test).
+Log predictable exploits, challenge and enjoyment separately from results.
+
+Resume admission only after the owner reviews creator_result on main. Bind
+record_id, revision and checkpoint exactly. Supply the positive ticket number,
+complete, fresh_both_factions and fair_observations set true, turn_ms up to
+5000, and integer wins (AI), losses, draws and unresolved covering the entire
+predeclared series of at least 20 games. Do not stop early. Above 75% outright
+wins freezes the remaining queue. With training_frozen true the planner
+summarizes the exit and deferred tickets only. No further routine training.
+Follow the existing resumption criteria and require new owner approval.
+A lower result permits the remaining approved queue, never automatic research.
+This gate affects factory admission only. It cannot stop an external controller.

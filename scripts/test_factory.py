@@ -58,7 +58,7 @@ class Admission(unittest.TestCase):
             self.assertEqual(self.result(), "independent-review-for-owner")
 
     def active(self, responses):
-        self.entry["scope"] = "Correct one command"
+        self.entry.update(scope="Correct one command", kind="engineering")
         with patch.object(factory, "gh", side_effect=[
                 "base", [dict(path="docs/agents/factory.json")], self.t, *responses]), \
                 patch.object(factory.subprocess, "check_output", return_value=
@@ -79,7 +79,7 @@ class Admission(unittest.TestCase):
 
 class Reports(unittest.TestCase):
     def run_report(self, task="plan", reason="COMPLETED", comments=(), parent=10):
-        config = dict(milestone_ticket=parent, tickets=[dict(number=1, scope="example")])
+        config = dict(milestone_ticket=parent, tickets=[dict(number=1, scope="example", kind="engineering")])
         responses = [dict(number=parent, state="OPEN")]
         if task == "plan":
             responses.append(dict(number=1, state="CLOSED", stateReason=reason))
@@ -96,9 +96,9 @@ class Reports(unittest.TestCase):
         self.assertEqual(self.run_report(reason="NOT_PLANNED")["task"], "waiting")
         self.assertEqual(self.run_report()["task"], "plan")
 
-    def test_weekly(self):
+    def test_daily(self):
         marker = self.run_report("retro")["marker"]
-        self.assertIn("2026-W53", marker)
+        self.assertIn("2027-01-01", marker)
         self.assertEqual(self.run_report("retro", comments=[marker])["task"], "waiting")
 
     def test_rounds(self):
@@ -110,3 +110,56 @@ class Reports(unittest.TestCase):
         thread.extend([second, "/factory-plan revised"])
         third = self.run_report(comments=thread)["marker"]
         self.assertEqual(self.run_report(comments=thread+[third, "/factory-plan more"])["task"], "hold")
+
+
+class Checkpoints(unittest.TestCase):
+    def setUp(self):
+        self.record = dict.fromkeys(factory.FIELDS, "verified")
+        self.record.update(revision="f"*40, outcome="fresh-improvement", playable=True)
+        self.entry = dict(number=1, scope="test", kind="experiment", record=self.record)
+        self.series = dict(record_id="verified", revision="f"*40, checkpoint="verified",
+                           wins=16, losses=1, draws=2, unresolved=1, ticket=34,
+                           complete=True, fresh_both_factions=True, fair_observations=True,
+                           turn_ms=5000)
+
+    def test_evidence(self):
+        for key in factory.FIELDS:
+            with self.subTest(key=key):
+                entry = dict(self.entry, record={**self.record, key:" "})
+                self.assertEqual(factory.checkpoint_gate(entry), "evidence-gap")
+
+    def test_trigger(self):
+        self.assertEqual(factory.checkpoint_gate(self.entry), "creator-test")
+        self.record["outcome"] = "diagnostic"
+        self.assertIsNone(factory.checkpoint_gate(self.entry))
+        self.entry["request_creator_test"] = True
+        self.assertEqual(factory.checkpoint_gate(self.entry), "creator-test")
+
+    def test_complete_series(self):
+        self.entry["creator_result"] = self.series
+        self.assertEqual(factory.checkpoint_gate(self.entry), "freeze")
+        self.series.update(wins=15, unresolved=2)
+        self.assertIsNone(factory.checkpoint_gate(self.entry))
+        for change in [dict(checkpoint="older"), dict(wins=14), dict(turn_ms=5001),
+                       dict(complete=False), dict(fair_observations=False), dict(losses=-1)]:
+            self.entry["creator_result"] = dict(self.series, **change)
+            self.assertEqual(factory.checkpoint_gate(self.entry), "creator-test")
+
+    def test_request_once(self):
+        config = dict(milestone_ticket=9, tickets=[self.entry, dict(number=2, scope="later")])
+        responses = [dict(number=9, state="OPEN"), dict(number=1, state="CLOSED", stateReason="COMPLETED")]
+        with patch.object(factory, "gh", side_effect=responses+[[]]):
+            result = factory.report("plan", config, "base", factory.date.today())
+        self.assertEqual(result["task"], "creator-test")
+        comment = dict(user=dict(login="Sanghvimanav"), body=result["marker"])
+        with patch.object(factory, "gh", side_effect=responses+[[[comment]]]):
+            self.assertEqual(factory.report("plan", config, "base", factory.date.today())["task"], "waiting")
+
+    def test_work_stops_before_next_ticket(self):
+        config = dict(active=True, milestone_ticket=9, tickets=[self.entry, dict(number=2, scope="later")])
+        for state, expected in [("OPEN", "await-experiment"), ("CLOSED", "creator-test")]:
+            with patch.object(factory, "gh", side_effect=[
+                    "base", [dict(path="docs/agents/factory.json")],
+                    dict(state=state, stateReason="COMPLETED")]), \
+                    patch.object(factory.subprocess, "check_output", return_value=factory.json.dumps(config)):
+                self.assertEqual(factory.snapshot()["task"], expected)
