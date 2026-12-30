@@ -178,16 +178,25 @@ fixtures, dependencies, CI, runtime, permissions, file modes, symlinks or
 binary data. Reject tests with side effects, external access, private data,
 weakened assertions or expensive workloads. Escalate any doubt.
 
-After posting, recheck admission, comments, unresolved threads, passing CI,
-base, head and scope. Require no new input except this run's own comment.
-Record review_context before posting. Keep both Git objects locally in
-the trusted checkout. Normal admission holds a reviewed pair. Only this
-run may supply its new numeric comment ID and original context to the
-following command from the trusted checkout.
+For an eligible low-risk merge, save the full five-line pass and both reports
+to a private temporary file. Keep both Git objects in the trusted checkout.
+Use the original review_context. Run this command once from that checkout
+under the shared lock. Do not post the pass separately.
 
 ```sh
-python3.11 -B scripts/merge_gate.py PR BASE_SHA HEAD_SHA REVIEW_COMMENT_ID REVIEW_CONTEXT
+python3.11 -B scripts/merge_gate.py PR BASE_SHA HEAD_SHA REVIEW_CONTEXT --pass-file FILE
 ```
+
+This is the only final verification path. It verifies fresh admission before
+posting, posts once, and takes the numeric ID directly from GitHub. Do not
+insert other reads between the comment and the gate or resume an old pass.
+Rework and owner-only reviews still post their own comment and stop.
+
+The shared GitHub reader retries transient connection errors, timeouts and
+HTTP 408, 429, 500, 502, 503 and 504 up to twice after one and two seconds.
+Keep local stderr for diagnosis. It records the operation, attempt, exit code,
+HTTP status when supplied by gh and a safe error category. Permanent and
+unknown failures stop immediately. Never repeat a write on an error.
 
 The command claims the positive comment ID once under hex-merge-claims
 in the trusted checkout’s shared Git directory before any preflight checks.
@@ -433,7 +442,7 @@ Do not split a risky change into superficially eligible pieces.
    and Value Model Tests, all other applicable checks and fresh passes on
    both Standards and Spec for this exact base and head. Verify the tool
    restrictions by reading the complete diff. Require no outstanding owner
-   objections or unresolved findings. After posting the pass, repeat admission
+   objections or unresolved findings. Use the same single gate command to verify admission
    and verify the same approval, base, head and checks immediately before the
    SHA-bound squash merge. On uncertainty leave the PR to the owner.
    Set retro_auto_merge to false on main to keep automatic implementation
