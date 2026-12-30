@@ -480,7 +480,7 @@ def review_gate(result, pr, ticket, review_id):
 
 
 @verified_reads
-def snapshot(task="work", *, review_id=None, dispatch=False):
+def snapshot(task="work", *, review_id=None, dispatch=False, details=False):
     # Read authorization only from the git host's main branch.
     main = gh("api", f"repos/{PROJECT}/commits/main", "--jq", ".sha | @json")
     path = "docs/agents/factory.json"
@@ -559,6 +559,10 @@ def snapshot(task="work", *, review_id=None, dispatch=False):
                        or pr["files"][0]["changeType"] != RETRO_LIMITS[category][1]
                        or not 0 < pr["additions"] + pr["deletions"] <= 100):
                 return result
+        if dispatch and details:
+            result["ticket_details"] = ticket
+            if pr:
+                result["pr_details"] = pr
         result["task"] = decide(ticket, entry, pr, main)
         if dispatch and pr:
             if pr["mergeStateStatus"] == "UNKNOWN":

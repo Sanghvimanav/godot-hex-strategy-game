@@ -223,3 +223,64 @@ class Routing(unittest.TestCase):
         self.assertEqual(settings["WorkingDirectory"], str(dispatch.ROOT))
         self.assertEqual(settings["ProgramArguments"][-1], "--run")
         self.assertEqual(settings["StartInterval"], 30)
+
+
+class WorkerInputs(unittest.TestCase):
+    def test_pinned_revisions_fetched_before_each_role(self):
+        import subprocess
+
+        public = dict(private=False, full_name=factory.PROJECT)
+        base, head = "a" * 40, "b" * 40
+        for role in ("build", "preview", "review", "rework", "owner"):
+            job = {"main": base} if role == "build" else {"main": base, "head": head}
+            with self.subTest(role=role), patch.object(
+                dispatch.shutil, "which", return_value="/bin/codex"
+            ), patch.object(factory, "gh", return_value=public), patch.object(
+                subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    [], 0, "Logged in using ChatGPT", ""
+                ),
+            ) as run:
+                dispatch.preflight(role, job)
+                self.assertEqual(
+                    run.call_args_list[1].args[0],
+                    ["/usr/bin/git", "fetch", "--no-tags", "origin", *job.values()],
+                )
+                self.assertEqual(
+                    [c.args[0][-1] for c in run.call_args_list[2:]],
+                    [sha + "^{commit}" for sha in job.values()],
+                )
+
+    def test_status_supplies_complete_ticket_and_publication_context(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        import sys
+
+        import test_merge_gate
+
+        f = test_merge_gate.MergeGate()
+        f.setUp()
+        f.pr["body"] = "Closes #1"
+        cfg = dict(active=True, tickets=[f.entry], event_dispatch=True)
+
+        def gh(*args):
+            if args == ("api", "repos/" + factory.PROJECT):
+                return dict(visibility="public")
+            return f.gh(*args)
+
+        with patch.object(sys, "argv", ["dispatcher", "--status"]), patch.object(
+            factory, "gh", side_effect=gh
+        ) as reads, patch.object(
+            factory, "read_json", return_value=cfg
+        ), redirect_stdout(
+            StringIO()
+        ) as out:
+            dispatch.main()
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["ticket_details"]["body"], f.ticket["body"])
+        self.assertEqual(result["pr_details"]["headRefOid"], result["head"])
+        for kind in ("issue", "pr"):
+            self.assertEqual(
+                sum(c.args[:2] == (kind, "view") for c in reads.call_args_list), 1
+            )

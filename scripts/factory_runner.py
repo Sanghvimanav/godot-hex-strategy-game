@@ -33,7 +33,13 @@ def check(work, command):
     if not os.access(python, os.X_OK):
         raise ValueError(f"Provision Python 3.11 with PyTorch at {python}")
     engine = Path(os.environ.get("GODOT") or "/Applications/Godot.app/Contents/MacOS/Godot")
-    with tempfile.TemporaryDirectory() as tools:
+    with tempfile.TemporaryDirectory(dir="/tmp") as tools:
+        # Mock engines embed sys.executable in a shebang. Keep the venv
+        # intact while avoiding spaces in paths such as Application Support.
+        if any(c.isspace() for c in str(python)):
+            alias = Path(tools) / "venv"
+            alias.symlink_to(python.parents[1], target_is_directory=True)
+            python = alias / "bin/python"
         (Path(tools) / "godot").symlink_to(engine.resolve(strict=True))
         env = {
             **SYSTEM_ENV,
