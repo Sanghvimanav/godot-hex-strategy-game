@@ -61,6 +61,8 @@ class TicketCycle(unittest.TestCase):
         if args[0] == "api":
             if args[1] == "user":
                 return {"login": "Sanghvimanav"}
+            if "issues/comments?since=" in args[-1]:
+                return [[]]
             if "--paginate" in args:
                 return [self.comments]
             if "commits/main" in args[1]:

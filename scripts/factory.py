@@ -1,6 +1,6 @@
 """Read-only admission for the Mac's Codex tasks. Never executes PR code."""
 import argparse
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import json
 import re
 import subprocess
@@ -178,6 +178,85 @@ def report(task, config, main, today):
                 training_frozen=gate == "freeze")
 
 
+def owner_comments(number):
+    pages = gh("api", "--paginate", "--slurp",
+               f"repos/{PROJECT}/issues/{number}/comments?per_page=100")
+    return [c for page in pages for c in page if c["user"]["login"] == PROJECT.split("/")[0]]
+
+
+def rework(job, pr):
+    """Only a specific failure on the admitted PR revision can trigger a fix."""
+    mode = job["task"]
+    job = dict(job, task="waiting")
+    if mode not in ("check-ci", "independent-review-before-merge", "independent-review-for-owner"):
+        return job
+    if (pr["isDraft"] or pr["reviewDecision"] == "CHANGES_REQUESTED"
+            or pr["mergeStateStatus"] in ("DIRTY", "BEHIND", "UNKNOWN")):
+        return job
+    number, head = job["pr"], job["head"]
+    marker = f'<!-- hex-review:{number}:{job["main"]}:{head} -->'
+    reviews = [c for c in owner_comments(number) if c["body"].splitlines()[:1] == [marker]]
+    if reviews:
+        if (len(reviews) != 1 or
+                reviews[0]["body"].splitlines()[1:2] != ["<!-- hex-verdict:rework -->"]):
+            return job
+        job["review"] = reviews[0]["id"]
+    if mode == "check-ci":
+        checks = pr["statusCheckRollup"]
+        if not checks or any(c.get("status") != "COMPLETED" for c in checks):
+            return job
+        failed = [c for c in checks if c.get("conclusion") not in ("SUCCESS", "SKIPPED")]
+        if not failed or any(c.get("conclusion") != "FAILURE" or c.get("workflowName") not in
+                             ("Godot Tests", "Value Model Tests", "AI Arena") for c in failed):
+            return job
+        job["failed_checks"] = sorted(c["name"] for c in failed)
+    elif not reviews:
+        return job
+
+    claims = []
+    for c in owner_comments(job["ticket"]):
+        line = c["body"].partition("\n")[0]
+        if line.startswith(f"<!-- hex-rework:{number}:"):
+            match = re.fullmatch(rf"<!-- hex-rework:{number}:([1-3]):([a-f0-9]{{40}}) -->", line)
+            if not match or int(match[1]) != len(claims) + 1:
+                return dict(job, task="escalate")
+            claims.append(match[2])
+    if head in claims:
+        return dict(job, task="claimed", attempt=claims.index(head)+1)
+    if len(claims) >= 3:
+        return dict(job, task="escalate")
+    attempt = len(claims) + 1
+    return dict(job, task="rework", attempt=attempt,
+                marker=f"<!-- hex-rework:{number}:{attempt}:{head} -->")
+
+
+def finding_patterns(comments):
+    """Repeated comments and revisions on a single PR count once per category."""
+    groups = {}
+    for c in comments:
+        if c["user"]["login"] != PROJECT.split("/")[0]:
+            continue
+        lines = c["body"].splitlines()
+        if len(lines) < 3 or lines[1] not in ("<!-- hex-verdict:rework -->", "<!-- hex-verdict:owner -->"):
+            continue
+        review = re.fullmatch(r"<!-- hex-review:([0-9]+):[a-f0-9]{40}:[a-f0-9]{40} -->", lines[0])
+        tags = re.fullmatch(r"<!-- hex-findings:([a-z0-9,-]+) -->", lines[2])
+        if not review or not tags or not c["html_url"].startswith(
+                f"https://github.com/{PROJECT}/pull/{review[1]}#"):
+            continue
+        for tag in tags[1].split(","):
+            if tag and tag != "none":
+                groups.setdefault(tag, set()).add(int(review[1]))
+    return {tag:sorted(prs) for tag, prs in groups.items() if len(prs) >= 2}
+
+
+def recent_patterns():
+    since = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    pages = gh("api", "--paginate", "--slurp",
+               f"repos/{PROJECT}/issues/comments?since={since}&per_page=100")
+    return finding_patterns(c for page in pages for c in page if c["created_at"] >= since)
+
+
 def snapshot(task="work"):
     # Read authorization only from the git host's main branch.
     main = gh("api", f"repos/{PROJECT}/commits/main", "--jq", ".sha | @json")
@@ -200,7 +279,10 @@ def snapshot(task="work"):
                 or any(e["kind"] != "experiment" for e in comparisons)):
             raise ValueError("Invalid comparison roster")
     if task in ("plan", "retro"):
-        return report(task, config, main, date.today())
+        result = report(task, config, main, date.today())
+        if result["task"] in ("retro", "plan"):
+            result["recurring_findings"] = recent_patterns()
+        return result
     for entry in config["tickets"]:
         n = entry["number"]
         if type(n) is not int or n <= 0 or not entry["scope"].strip():
@@ -243,11 +325,13 @@ def snapshot(task="work"):
                  gh("api", f"repos/{PROJECT}/git/matching-refs/heads/factory/{n}")):
             return result
         result["task"] = decide(ticket, entry, pr, main)
+        if task == "rework" and pr:
+            return rework(result, pr)
         return result
     return {"task": "complete", "main": main}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("task", nargs="?", choices=["work", "plan", "retro"], default="work")
+    parser.add_argument("task", nargs="?", choices=["work", "plan", "retro", "rework"], default="work")
     print(json.dumps(snapshot(parser.parse_args().task), indent=2))
