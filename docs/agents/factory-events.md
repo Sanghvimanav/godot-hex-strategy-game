@@ -70,7 +70,7 @@ for the same role and revision, including an interrupted run. Reconcile any
 uncertain publication on GitHub before authorizing recovery. Do not clear
 merge claims or blindly rerun a task.
 
-Required local tests and both PR checks remain mandatory. For prose or links
+Use the [Mac runner selection](factory.md#mac-runner) for local checks. Both PR checks remain mandatory. For prose or links
 verify claims, targets and preserved commands. Run optional integration for
 affected behavior or explicit acceptance criteria. Avoid running it solely
 because text mentions an integration test.

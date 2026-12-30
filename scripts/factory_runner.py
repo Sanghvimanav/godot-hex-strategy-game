@@ -20,12 +20,17 @@ def git_path(root, option):
     return Path(result.rstrip("\n")).resolve(strict=True)
 
 
-def check(work, command):
+def linked_common(work):
     common = git_path(Path(__file__).resolve().parents[1], "--git-common-dir")
     if (git_path(work, "--show-toplevel") != work
             or git_path(work, "--git-common-dir") != common
             or git_path(work, "--git-dir").parent != common / "worktrees"):
         raise ValueError("Select a linked worktree of the factory repository")
+    return common
+
+
+def check(work, command):
+    common = linked_common(work)
     launcher = work / "scripts/ai"
     if launcher.resolve(strict=True) != launcher or not launcher.is_file():
         raise ValueError("Expected a regular scripts/ai in the selected worktree")
