@@ -1,5 +1,6 @@
 """Synthetic GitHub boundary, no network or live merge."""
 import json
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -10,7 +11,7 @@ BASE, HEAD = "a"*40, "b"*40
 OWNER = "Sanghvimanav"
 PASS = (f"<!-- hex-review:2:{BASE}:{HEAD} -->\n<!-- hex-verdict:pass -->\n"
         "<!-- hex-findings:none -->\n<!-- hex-axes:standards=pass,spec=pass -->\n"
-        "Standards passed. Spec passed.")
+        "<!-- hex-context:{context} -->\nStandards passed. Spec passed.")
 
 
 class MergeGate(unittest.TestCase):
@@ -38,7 +39,7 @@ class MergeGate(unittest.TestCase):
                 conclusion="success", path=".github/workflows/"+file,
                 head_repository=dict(full_name=factory.PROJECT),
                 pull_requests=[dict(number=2, head=dict(sha=HEAD), base=dict(sha=BASE))])
-        self.comment = dict(user=dict(login=OWNER), id=99, body=PASS, created_at="now", updated_at="now")
+        self.comment = dict(user=dict(login=OWNER), id=99, body=PASS.format(context=self.admit()["review_context"]), created_at="now", updated_at="now")
 
     def gh(self, *args):
         if args[:2] == ("pr", "view"):
@@ -87,13 +88,14 @@ class MergeGate(unittest.TestCase):
         self.assertEqual(result["task"], "merge")
         self.assertEqual(result["review_context"], before["review_context"])
         self.ticket["body"] += " changed"
-        self.assertNotEqual(self.admit(review_id=99)["review_context"], before["review_context"])
+        self.assertEqual(self.admit(review_id=99)["task"], "hold")
 
     def test_blocked_or_ambiguous_reviews(self):
         self.comments.append(self.comment)
-        for body in [PASS.replace("spec=pass", "spec=fail"), PASS.replace(HEAD, BASE),
-                     PASS.replace("verdict:pass", "verdict:owner"), PASS.replace("none", "scope"),
-                     PASS + "\n<!-- hex-verdict:rework -->"]:
+        posted = self.comment["body"]
+        for body in [posted.replace("spec=pass", "spec=fail"), posted.replace(HEAD, BASE),
+                     posted.replace("verdict:pass", "verdict:owner"), posted.replace("none", "scope"),
+                     posted + "\n<!-- hex-verdict:rework -->"]:
             with self.subTest(body=body), patch.dict(self.comment, body=body):
                 self.assertEqual(self.admit(review_id=99)["task"], "hold")
         self.assertEqual(self.admit(review_id=100)["task"], "hold")
@@ -118,14 +120,19 @@ class MergeGate(unittest.TestCase):
     def test_bound_squash_rechecks_inputs_and_modes(self):
         import merge_gate
 
+        common = self.enterContext(tempfile.TemporaryDirectory())
         context = self.admit()["review_context"]
+        with patch.object(self, "comments", [dict(id=100, body="owner objection")]):
+            replay = self.admit()["review_context"]
         self.comments.append(self.comment)
         config = dict(active=True, tickets=[self.entry])
         mode = "100644"
         target = "main"
 
         def read(command, **kwargs):
-            if command[0] == "git":
+            if command[0] == "/usr/bin/git":
+                if command[1] == "rev-parse":
+                    return common
                 return f":100644 {mode} abc def M\tdocs/ai/checks.md\n1\t1\tdocs/ai/checks.md\n"
             return json.dumps(config)
 
@@ -148,6 +155,8 @@ class MergeGate(unittest.TestCase):
             self.comments.append(dict(id=100, body="owner objection"))
             with self.assertRaises(ValueError):
                 merge_gate.merge(2, BASE, HEAD, 99, context)
+            with self.assertRaises(ValueError):
+                merge_gate.merge(2, BASE, HEAD, 99, replay)
             self.comments.pop()
             mode = "120000"
             with self.assertRaises(ValueError):
@@ -161,3 +170,6 @@ class MergeGate(unittest.TestCase):
             merge_gate.merge(2, BASE, HEAD, 99, context)
             self.assertEqual(run.call_args.args[0], ["gh", "pr", "merge", "2", "-R", factory.PROJECT,
                                                    "--squash", "--match-head-commit", HEAD])
+            with self.assertRaises(ValueError):
+                merge_gate.merge(2, BASE, HEAD, 99, context)
+            run.assert_called_once()

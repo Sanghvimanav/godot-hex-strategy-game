@@ -1,5 +1,6 @@
 """Only the independent reviewer calls this after posting its fresh pass."""
 import argparse
+from pathlib import Path
 import re
 import subprocess
 
@@ -8,7 +9,7 @@ import factory
 
 def verify_diff(base, head, files):
     diff = subprocess.check_output([
-        "git", "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv",
+        "/usr/bin/git", "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv",
         "--raw", "--numstat", "--no-renames", base, head, "--"], text=True, timeout=45)
     rows = diff.splitlines()
     expected = {f["path"]: f["changeType"] for f in files}
@@ -44,6 +45,15 @@ def merge(pr, base, head, review_id, context):
     if (latest["state"] != "OPEN" or latest["baseRefName"] != "main" or latest["baseRefOid"] != base
             or latest["headRefOid"] != head or latest["mergeStateStatus"] != "CLEAN"):
         raise ValueError("PR changed during review")
+    # Claim before the remote mutation. A lost response requires manual reconciliation.
+    common = subprocess.check_output(
+        ["/usr/bin/git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cwd=Path(__file__).resolve().parent, text=True, timeout=15)
+    claim = Path(common.rstrip("\n")) / "hex-merge-claims" / str(review_id)
+    try:
+        claim.mkdir(parents=True)
+    except FileExistsError as error:
+        raise ValueError("Review already used. Reconcile manually.") from error
     subprocess.run(["gh", "pr", "merge", str(pr), "-R", project, "--squash",
                     "--match-head-commit", head], check=True, timeout=45)
     if (factory.gh("pr", "view", str(pr), "-R", project, "--json", "state")["state"] != "MERGED"

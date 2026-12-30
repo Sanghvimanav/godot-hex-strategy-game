@@ -19,6 +19,20 @@ import weakness_report
 import research_iteration
 
 
+def queue_reason(entry):
+    return f"Approved factory ticket {entry['number']} entry {digest(encode(entry))}"
+
+
+def verify_arm(state, exp, plan, entry):
+    item = state["experiments"][exp]
+    reasons = [e["reason"] for e in state["events"]
+               if e["action"] == "queue" and e["experiment_id"] == exp]
+    if (item["plan"] != plan or item["attempt_id"] != exp + ":1"
+            or reasons != [queue_reason(entry)]):
+        raise ValueError("Experiment does not match the approved ticket and plan")
+    return item
+
+
 def plans(controller, entry):
     control, trial = entry["comparison"]
     for plan in (control, trial):
@@ -30,9 +44,8 @@ def plans(controller, entry):
     # Perform the controller's cross-arm freeze check on a read-only snapshot.
     state = controller.status()
     for exp, plan in zip(ids, (control, trial)):
-        prior = state["experiments"].get(exp)
-        if prior and (prior["plan"] != plan or prior["attempt_id"] != exp + ":1"):
-            raise ValueError("Conflicting prior experiment")
+        if exp in state["experiments"]:
+            verify_arm(state, exp, plan, entry)
     if ids[1] not in state["experiments"]:
         state["experiments"].setdefault(ids[0], dict(plan=control, evidence=[]))
         research_iteration.freeze(state, trial)
@@ -112,14 +125,13 @@ def check_current(controller, job, seconds=0):
 
 def run_pair(controller, job, pair):
     # Freeze both arms before playing. Never retry even one reserved attempt.
-    for plan in pair.values():
+    for exp, plan in pair.items():
         check_current(controller, job)
-        controller.queue(plan, f"Approved factory ticket {job['ticket']}")
+        queued = controller.queue(plan, queue_reason(job["entry"]))
+        verify_arm(queued, exp, plan, job["entry"])
     for exp, plan in pair.items():
         state = check_current(controller, job)
-        item = state["experiments"][exp]
-        if item["attempt_id"] != exp + ":1" or item["plan"] != plan:
-            raise ValueError("Plan or attempt changed")
+        item = verify_arm(state, exp, plan, job["entry"])
         if controller.report(exp)["record"]["status"] == "planned":
             if item["evidence"] or any(e.get("attempt") == exp + ":1" for e in state["events"]):
                 raise ValueError("Reconcile prior attempt")
@@ -129,12 +141,10 @@ def run_pair(controller, job, pair):
             raise ValueError("Incomplete attempt. Operator reconciliation required")
 
 
-def evidence(controller, pair):
+def evidence(controller, pair, entry):
     state = controller.read_snapshot()
     for exp, plan in pair.items():
-        item = state["experiments"][exp]
-        if item["plan"] != plan or item["attempt_id"] != exp + ":1":
-            raise ValueError("Unbound evidence")
+        item = verify_arm(state, exp, plan, entry)
         run = controller.report(exp)
         if run["record"]["status"] != "completed" or "arena:" + run["sha256"] not in item["evidence"]:
             raise ValueError("Missing completed Arena evidence")
@@ -182,17 +192,14 @@ def result_body(controller, entry, pair, report, decision):
 
 
 def comments(number):
-    pages = factory.gh("api", "--paginate", "--slurp",
-                       f"repos/{factory.PROJECT}/issues/{number}/comments?per_page=100")
-    return [c["body"] for page in pages for c in page
-            if c["user"]["login"] == factory.PROJECT.split("/")[0]]
+    return [c["body"] for c in factory.owner_comments(number)]
 
 
 def delivered(entry):
     """Recheck the controller and exact public receipt before advancing."""
     controller = Controller(PRIVATE)
     pair = plans(controller, entry)
-    report, decision = evidence(controller, pair)
+    report, decision = evidence(controller, pair, entry)
     return bool(decision and result_body(controller, entry, pair, report, decision)
                 in comments(entry["number"]))
 
@@ -232,7 +239,7 @@ def cycle(action, review=None):
     check_current(controller, job)
     if action == "run":
         run_pair(controller, job, pair)
-    report, decision = evidence(controller, pair)
+    report, decision = evidence(controller, pair, job["entry"])
     if decision is None:
         trial = list(pair)[1]
         if action == "run":

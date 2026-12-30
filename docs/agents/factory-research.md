@@ -77,7 +77,11 @@ checkout, the installed Godot 4.6 executable and Python 3.11.
 python3.11 -B scripts/factory_research.py run
 ```
 
-The bridge queues both plans before any games. It rechecks GitHub and the
+The bridge queues both plans before any games. Each queue event records the
+digest of the approved entry, including its ticket digest. Resume, finish
+and delivery checks reject unbound or mismatched events, even when another
+approved draft names identical plans. Leave older events intact and use
+fresh IDs for a revised comparison. The bridge rechecks GitHub and the
 private authorization before each arm and delegates all reservations,
 settlement, replay and verification to the controller. Prior completed arms
 are reused. An interrupted or failed attempt stops further measurement.

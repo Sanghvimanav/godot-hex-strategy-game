@@ -14,9 +14,16 @@ class RunnerTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.work = self.root / "test worktree"
-        self.runner = self.root / "scripts/factory_runner.py"
+        self.runner = self.root / "scripts/fixture_runner.py"
         self.runner.parent.mkdir()
-        shutil.copy(Path(__file__).with_name(self.runner.name), self.runner)
+        shutil.copy(Path(__file__).with_name("factory_runner.py"), self.runner.parent)
+        # Both invocations share this fixture's lock, even across linked worktrees.
+        self.runner.write_text("""from pathlib import Path
+import factory_runner
+
+factory_runner.LOCK = Path(__file__).with_name("runner.lock")
+raise SystemExit(factory_runner.main())
+""")
         ai = self.root / "scripts/ai"
         ai.write_text("""#!/bin/sh
 set -eu
@@ -40,7 +47,12 @@ exit 17
         self.git("worktree", "add", "-q", "--detach", self.work)
 
     def git(self, *args):
-        subprocess.run(["/usr/bin/git", *args], cwd=self.root, check=True)
+        subprocess.run(
+            ["/usr/bin/git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", *args],
+            cwd=self.root, check=True,
+            env={"PATH": "/usr/bin:/bin", "HOME": str(self.root), "TMPDIR": str(self.root),
+                 "GIT_CONFIG_NOSYSTEM": "1"},
+        )
 
     def invoke(self, *args, work=None):
         return subprocess.run(
@@ -71,6 +83,7 @@ exit 17
         ai.write_text(f'#!/bin/sh\n"$PYTHON" "{self.runner}" --worktree "{other}" doctor\n')
         nested = self.invoke("test")
         self.assertEqual(nested.returncode, 75, nested.stderr)
+        self.assertIn(str(self.runner.with_name("runner.lock")), nested.stderr)
         self.assertNotIn("engine", nested.stdout)
         self.assertEqual(self.invoke("doctor", work=other).returncode, 17)
 

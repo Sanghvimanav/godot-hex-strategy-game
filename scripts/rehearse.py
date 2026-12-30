@@ -2,6 +2,7 @@
 import json
 from collections import defaultdict
 from datetime import datetime, timezone
+from itertools import count
 from pathlib import Path
 import subprocess
 from unittest.mock import patch
@@ -23,6 +24,7 @@ class Cycle(TicketCycle):
         self.runs = {}
         self.jobs = {}
         self.db = defaultdict(list)
+        self.comment_ids = count(1)
         self.prs = {}
         self.repo_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.repo_dir.cleanup)
@@ -134,14 +136,15 @@ class Cycle(TicketCycle):
 
     def post(self, n, body):
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        comment_id = next(self.comment_ids)
         self.db[n].append(
             dict(
                 body=body,
-                id=len(self.db[n]) + 1,
+                id=comment_id,
                 user=dict(login="Sanghvimanav"),
                 created_at=now,
                 updated_at=now,
-                html_url=f"https://github.com/{factory.PROJECT}/pull/{n}#issuecomment-1",
+                html_url=f"https://github.com/{factory.PROJECT}/pull/{n}#issuecomment-{comment_id}",
             )
         )
 
@@ -239,7 +242,8 @@ class Cycle(TicketCycle):
         head = job["head"]
         review = self.post(
             number,
-            f"<!-- hex-review:{number}:{self.main}:{head} -->\n<!-- hex-verdict:pass -->\n<!-- hex-findings:none -->\n<!-- hex-axes:standards=pass,spec=pass -->",
+            f"<!-- hex-review:{number}:{self.main}:{head} -->\n<!-- hex-verdict:pass -->\n<!-- hex-findings:none -->\n<!-- hex-axes:standards=pass,spec=pass -->\n"
+            f'<!-- hex-context:{job["review_context"]} -->',
         )
         with self.assertRaisesRegex(ValueError, "Unapproved path"):
             merge_gate.verify_diff(self.main, head, [dict(path="outside", changeType="ADDED")])
@@ -278,7 +282,9 @@ class Cycle(TicketCycle):
             self.jobs[i] = dict(run_id=i, run_attempt=1, name=name, conclusion=conclusion.lower())
 
     def diff(self, command, **kwargs):
-        self.assertEqual(command[:3], ["git", "--no-replace-objects", "diff"])
+        if command == ["/usr/bin/git", "rev-parse", "--path-format=absolute", "--git-common-dir"]:
+            return self.git(*command[1:])
+        self.assertEqual(command[:3], ["/usr/bin/git", "--no-replace-objects", "diff"])
         return self.git(*command[1:])
 
     def squash(self, command, **kwargs):

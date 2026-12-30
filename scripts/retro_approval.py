@@ -17,7 +17,7 @@ def prepare(task, number, perspective, category, path):
         raise ValueError("Expected a new unassigned, unblocked retro ticket")
     line = approval_line(job["marker"], ticket, perspective, category, path)
     existing = subprocess.check_output(
-        ["git", "ls-tree", job["main"], "--", path], text=True, timeout=15)
+        ["/usr/bin/git", "ls-tree", job["main"], "--", path], text=True, timeout=15)
     if RETRO_LIMITS[category][1] == "MODIFIED":
         if not existing.startswith("100644 blob "):
             raise ValueError("Expected an existing documentation file")
