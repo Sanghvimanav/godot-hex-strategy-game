@@ -40,7 +40,13 @@ The [updated roadmap](../../AI_ROADMAP.md#v22a-priority--demonstrate-self-improv
 
 ### Phase 1 findings
 
-[C0 passed the memorization check](phase1-e01.md). [E04-C](phase1-e04c.md) extended the [optimizer](phase1-e02.md) and [dataset](phase1-e04b.md) comparisons. On 1,000 decisions, SGD at 1,000 updates improved held loss and hits over 200 updates for all five initializations. AdamW reached both thresholds sooner. Retain the 200-update control for play. The longer fit scored 56.25% across 20 opening pairs, with a 95% interval of 45.0–67.5%. [Rotations](phase1-e03.md) helped across frames but reduced original-frame accuracy. The [audited practice data](phase1-human-import.md) improved [teacher imitation in the mixed fit](phase1-human-fit.md). Both results need more than two development openings for confirmation. [Protecting an interception](phase1-e05.md) fixed the scripted case without changing either repeated game. Playing strength and promotion remain separate decisions.
+[C0 passed the memorization check](phase1-e01.md). [E04-C](phase1-e04c.md) established the [C0 learning recipe](learning-plan.md) and extended the [optimizer](phase1-e02.md) and [dataset](phase1-e04b.md) comparisons. On 1,000 decisions, SGD at 1,000 updates improved held loss and hits over 200 updates for all five initializations. AdamW reached both thresholds sooner. Retain the 200-update control for play. The longer fit scored 56.25% across 20 opening pairs, with a 95% interval of 45.0–67.5%. [Rotations](phase1-e03.md) helped across frames but reduced original-frame accuracy. The [audited practice data](phase1-human-import.md) improved [teacher imitation in the mixed fit](phase1-human-fit.md). Both results need more than two development openings for confirmation. [Protecting an interception](phase1-e05.md) fixed the scripted case without changing either repeated game. Playing strength and promotion remain separate decisions.
+
+## Phase 2 findings
+
+[Policy plus value scored 54.2%](phase2-results.md) against the retained policy alone across six development pairs. The interval included parity and neither arm faced a Command rush by turn five. The separate opponent-order audit found no reduction in missed dangers.
+
+The [frozen C0 comparison](c0-abcd-results.md) tested 1,000 updates against the 200-update control. Adding logistic value raised the observed score from 50.0% to 66.7%, but the gain disappeared when one Midfield opening was omitted. Neural value scored 45.8% with either reply method. Learned replies gained 25 points as Zerg and lost 25 as Terran. Review these findings with the owner before activating Phase 3.
 
 ## V2.1 review before V2.2
 

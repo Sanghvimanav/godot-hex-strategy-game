@@ -1,0 +1,27 @@
+{
+  "recommended": {"C0": "c0-v1"},
+  "proven_gameplay_checkpoint": null,
+  "experimental": [],
+  "play_control_steps": 200,
+  "recipes": {
+    "c0-v1": {
+      "compatibility": {"model": "C0", "dataset": "E04-B", "teacher": "Sentinel-4x4", "decisions": 1000, "held": 44},
+      "settings": {
+        "optimizer": "SGD",
+        "rate": 0.1,
+        "steps": 1000,
+        "batch_size": 16,
+        "distinct": true,
+        "rotate": false,
+        "demonstrations": false,
+        "sampler_seed": 225,
+        "seeds": [225, 226, 227, 228, 229]
+      },
+      "evidence": "0ca903f docs/ai/phase1-e04c.md (#271, #272)",
+      "selection": "Held cross-entropy fell 0.904 nats and top-1 hits rose 31.6 on average. Both improved for 5/5 seeds versus update 200. Play score 56.25% (95% interval 45–67.5%) retained control."
+    }
+  },
+  "history": [
+    {"version": "c0-v1", "change": "#277 initial C0 learning recommendation, no gameplay change"}
+  ]
+}

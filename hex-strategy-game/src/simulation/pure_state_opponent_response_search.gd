@@ -105,6 +105,49 @@ static func search(
 		opponent_pool,
 		opponent_max_plans
 	)
+	# Only re-rank the observer's ordinary root pool. Keep the same width and
+	# freeze replies before our own candidate generation or proposal inference.
+	const Position = preload("res://src/battle/ai/position_value.gd")
+	var reply_trace := {}
+	var ranker = tactical_settings.get("reply_ranker")
+	if tactical_settings.has("reply_checkpoint"):
+		invalid.error = "invalid_reply_checkpoint"
+		var source = tactical_settings.reply_checkpoint
+		if not source is Dictionary or ranker != null or game_state.get("observer_group") != group_name \
+				or not fixed_other_group_actions.is_empty() or evaluator_mode != EVALUATOR_HANDWRITTEN \
+				or not game_state.get("command_hexes", {}).has_all([group_name, opponent_group_name]):
+			return invalid
+		const Policy = preload("res://src/battle/ai/proposal_model.gd")
+		var policy_source = tactical_settings.get("proposal_checkpoint")
+		var shared: bool = policy_source is Dictionary and source.get("sha256") == policy_source.get("sha256")
+		var model := Policy.load_checkpoint(source) if shared else Position.load_reply(source)
+		if shared and (model.get("format") != Policy.Spatial.FORMAT or not model.get("attention")):
+			return invalid
+		if model.is_empty():
+			return invalid
+		reply_trace = {"sha256": source.sha256, "evaluations": 0, "sample": {},
+			"width": opponent_candidates.size(), "selected": [], "pool_size": opponent_pool.size()}
+		if shared:
+			ranker = Policy.rank_replies.bind(model, reply_trace)
+		else:
+			ranker = Position.Reply.rank.bind(model, reply_trace)
+	if ranker != null and not opponent_candidates.is_empty():
+		invalid.error = "invalid_reply_selection"
+		var width := opponent_candidates.size()
+		var indices: Array = ranker.call(game_state, opponent_pool, width)
+		if indices.size() != width:
+			return invalid
+		var selected := []
+		for i in indices:
+			if not i is int or i < 0 or i >= opponent_pool.size() or opponent_pool[i] in selected:
+				return invalid
+			selected.append(opponent_pool[i])
+		opponent_candidates = PureStatePlanIntents.select_opponent_candidates(
+			game_state, opponent_group_name, selected, opponent_max_plans)
+		if opponent_candidates.size() != width:
+			return invalid
+		if not reply_trace.is_empty():
+			reply_trace.selected = indices
 	if opponent_candidates.is_empty():
 		opponent_candidates = [{"actions": [], "proposal_score": 0.0, "intent": PureStatePlanIntents.HOLD}]
 	var counter_condition_cells := PureStateCounterConditioning.get_condition_cells(opponent_candidates)
@@ -325,6 +368,19 @@ static func search(
 	if tactical_settings.get("audit_proposal_replies", false):
 		insertion.before = own_candidates.map(func(row): return row.actions)
 	var learned := {}
+	var value_model := {}
+	var value_trace := {}
+	if tactical_settings.has("value_checkpoint"):
+		invalid.error = "invalid_value_checkpoint"
+		var source = tactical_settings.value_checkpoint
+		if not source is Dictionary or game_state.get("observer_group") != group_name \
+				or evaluator_mode != EVALUATOR_HANDWRITTEN or tactical_settings.get("selective_depth", false) \
+				or not fixed_other_group_actions.is_empty():
+			return invalid
+		value_model = Position.load_checkpoint(source)
+		if value_model.is_empty():
+			return invalid
+		value_trace = {"sha256": source.sha256, "evaluations": 0, "sample": {}}
 	var timing := {}
 	if tactical_settings.has("proposal_checkpoint"):
 		const Model = preload("res://src/battle/ai/proposal_model.gd")
@@ -606,6 +662,17 @@ static func search(
 						breakdown.early_return = EARLY_RETURN_BONUS
 						breakdown.total += breakdown.early_return
 						return_active = true
+				if not value_model.is_empty() and breakdown.terminal == 0 and not breakdown.draw and breakdown.termination_reason == "":
+					var prediction := Position.predict(value_model, next_state)
+					if not is_finite(prediction) or prediction < 0 or prediction > 1:
+						invalid.error = "invalid_value_observation"
+						return invalid
+					# One objective weight at either extreme, neutral at a draw.
+					breakdown.value_bonus = (2 * prediction - 1) * PureStateEvaluator.OBJECTIVE_WEIGHT
+					breakdown.total += breakdown.value_bonus
+					if value_trace.evaluations == 0:
+						value_trace.sample = {"state": next_state, "prediction": prediction}
+					value_trace.evaluations += 1
 				if selective and breakdown.valid:
 					var continuation := _continue_threat(next_state, group_name, opponent_group_name, depth)
 					if not continuation.is_empty():
@@ -759,6 +826,10 @@ static func search(
 				if ranked[rank].worst_response_actions == reply:
 					trace.distinct_threats.worst_ranks.append(rank)
 		diagnostics.replacement_trace = trace
+	if not reply_trace.is_empty():
+		diagnostics.reply = reply_trace
+	if not value_trace.is_empty():
+		diagnostics.value = value_trace
 	return diagnostics
 
 

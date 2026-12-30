@@ -68,6 +68,33 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 		result.suite.map_profile = SELF_PLAY
 		roster.erase("balanced")
 	if comparison:
+		const Value = preload("res://src/battle/ai/position_value.gd")
+		if request.has("reply"):
+			if not request.reply is Dictionary:
+				return {}
+			var shared_policy := not Arena.Proposal.resolve_checkpoint(request.reply).is_empty()
+			if not shared_policy and Value.load_reply(request.reply).is_empty():
+				return {}
+			if request.mode == "identity":
+				return request.reply
+			if shared_policy != (request.get("ablation") == "F"):
+				return {}
+			if shared_policy and (not request.get("checkpoint") is Dictionary or request.reply.sha256 != request.checkpoint.sha256):
+				return {}
+		if request.has("value"):
+			if not request.value is Dictionary:
+				return {}
+			var value_model := Value.load_checkpoint(request.value)
+			if value_model.is_empty():
+				return {}
+			if request.mode == "identity":
+				return request.value
+			if (request.get("ablation") == "G") != (value_model.format == Value.Neural.MAP):
+				return {}
+			if (request.get("ablation") in ["E", "F"]) != (value_model.format == Value.Neural.FULL):
+				return {}
+			if (request.get("ablation") in ["C", "D"]) != (value_model.format == Value.Neural.FORMAT):
+				return {}
 		if not request.get("checkpoint") is Dictionary:
 			return {}
 		var checkpoint := Arena.Proposal.resolve_checkpoint(request.checkpoint)
@@ -88,6 +115,24 @@ func evaluate(request: Dictionary, output_path := "") -> Dictionary:
 				return {}
 			roster[Arena.SENTINEL].settings.proposal_checkpoint = control
 			request.erase("control")
+		var baseline = roster[Arena.SENTINEL].settings.get("proposal_checkpoint")
+		if request.has("reply") != (request.get("ablation") in ["D", "F"]):
+			return {}
+		if request.has("reply"):
+			roster.learned.settings.reply_checkpoint = request.reply
+			request.erase("reply")
+		if request.has("ablation"):
+			if request.ablation not in ["A", "B", "C", "D", "E", "F", "G"] or request.has("value") != (request.ablation != "A"):
+				return {}
+			if not baseline is Dictionary or baseline.sha256 == checkpoint.sha256:
+				return {}
+			roster.learned.ablation = request.ablation
+			request.erase("ablation")
+		if request.has("value"):
+			if not roster.learned.has("ablation") and baseline != checkpoint:
+				return {}
+			roster.learned.settings.value_checkpoint = request.value
+			request.erase("value")
 	if request == {"mode": "identity"}:
 		return result
 	if request.get("mode") not in ["play", "replay", "rehearse", "recheck"]:
@@ -258,6 +303,11 @@ func play_game(pair: Dictionary, challenger: int, saved: Dictionary) -> Dictiona
 			row.views[side] = view
 			row[side + "_actions"] = legal
 			row[side + "_search_simulations"] = int(row.work[side].simulations)
+			# A failed follow-up leaves a legal root available to live play.
+			# Value comparisons require the published refinement on both seats.
+			if comparison and row.work[side].completed_stage < 2 and (
+					pair.roster.learned.has("ablation") or pair.roster.learned.settings.has("value_checkpoint")):
+				return {}
 			if comparison and row.work[side].completed_stage == 0:
 				return {}
 			if (training or comparison) and not Targets.capture(row, side, SIDES[1-index], choice,

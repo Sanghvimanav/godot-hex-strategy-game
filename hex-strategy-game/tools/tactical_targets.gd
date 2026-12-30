@@ -38,6 +38,23 @@ static func capture(row: Dictionary, side: String, other: String, choice: Dictio
 		if row.insertion.before.size() != row.insertion.after.size() \
 				or row.insertion.before.size() > choice.settings.own_max_plans:
 			return false
+	if choice.settings.has("reply_checkpoint"):
+		var reply: Dictionary = diagnostics.get("reply", {})
+		if reply.get("sha256") != choice.settings.reply_checkpoint.sha256 or row.has("reply"):
+			return false
+		row.reply = reply
+	if choice.settings.has("value_checkpoint"):
+		var trace: Dictionary = diagnostics.get("value", {})
+		if trace.get("sha256") != choice.settings.value_checkpoint.sha256 or row.has("value"):
+			return false
+		row.value = trace.duplicate()
+		row.value.evaluations += depth.get("value_evaluations", 0)
+		if row.value.evaluations > 0:
+			var sample: Dictionary = trace.sample if trace.evaluations > 0 else depth.value_sample
+			var turn := int(row.turn) + (1 if trace.evaluations > 0 else 2)
+			var seen := GameplayAI.new().observe(sample.state, "value", turn, side)
+			row.value.sample = {"state": seen, "inputs": Inputs.from_view(seen),
+				"turn": turn, "prediction": sample.prediction}
 	if choice.settings.has("proposal_checkpoint"):
 		var model: Dictionary = diagnostics.get("learned_proposal", {})
 		if model.get("sha256") != choice.settings.proposal_checkpoint.sha256:

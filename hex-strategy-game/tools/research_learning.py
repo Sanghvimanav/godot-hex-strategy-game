@@ -5,15 +5,16 @@ import json
 import re
 
 from experiment_records import check_pools, validate_record
+import learning_plan
 from research_execution import private_root
 from research_comparison import report
 from research_resources import Admission, _Ledger
 
 
-def intact(root, digest):
+def intact(root, digest, *, directory="checkpoints"):
     if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
         return False
-    path = root / "checkpoints" / digest
+    path = root / directory / digest
     if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
         return False
     try:
@@ -37,7 +38,16 @@ def training_blocker(root, state, record, ledger, request=None):
             or not scope.is_file() or scope.is_symlink()):
         return "inactive_v2"
     try:
-        approval = json.loads(scope.read_text())
+        approval = json.loads(scope.read_text(), object_pairs_hook=learning_plan.unique_fields)
+        if "issue_plan" in record["frozen_conditions"]:
+            plan = record["frozen_conditions"]["issue_plan"]
+            if (not isinstance(approval["records"], list)
+                    or approval.get("registry") != plan["registry"]
+                    or any(e["action"] == "reserve" and e["experiment"] == record["experiment_id"]
+                           and e.get("training") != record for e in state["events"])
+                    or not any(json.dumps(candidate, sort_keys=True) == json.dumps(record, sort_keys=True)
+                               for candidate in approval["records"])):
+                return "inactive_v2"
         remaining = (datetime.fromisoformat(approval["expires_at"]) - ledger.now).total_seconds()
         if (approval["scope"] != "v2-training" or record not in approval["records"]
                 or remaining <= 0 or (request and request.seconds > remaining)):
@@ -63,24 +73,39 @@ def _matches_comparison(frozen, checkpoint):
     return frozen["phase"] == "comparison" and checkpoint == expected
 
 
+def validate_dispatch(record, request, *, resume_from=None):
+    frozen = validate_record(record)["frozen_conditions"]
+    compute_only = resume_from is not None and frozen.get("phase") == "training" and request.games == 0
+    if reason := request.invalid_reason(compute_only=compute_only):
+        raise ValueError(reason)
+    budget = frozen.get("budget")
+    phase = frozen.get("phase")
+    if (record["experiment_id"] != request.experiment or record["status"] != "planned"
+            or record["measurements"] or "backfill" in record
+            or frozen["execution"]["runner_type"] != "local"
+            or type(frozen.get("generation")) is not int or frozen["generation"] < 1
+            or phase not in ("calibration", "training", "comparison")
+            or frozen["execution"]["worker_count"] != 1
+            or not isinstance(budget, dict)
+            or any(type(budget.get(key)) is not int or budget[key] < 1 for key in ("games", "compute_seconds"))
+            or (phase == "training") != bool(record["pipeline"].get("training_source_ids"))):
+        raise ValueError("invalid_training")
+    if "issue_plan" in frozen and phase == "training":
+        spec = frozen["issue_plan"]
+        inputs = spec["inputs"]
+        evaluation = inputs[frozen["fixture_or_seed_source"]]
+        source, = record["pipeline"]["training_source_ids"]
+        if inputs[source] == evaluation:
+            raise ValueError("overlapping_inputs")
+        binding = dict(learning_plan.C0, revision=frozen["code_revision"].removeprefix("git:"),
+                       data_sha256=inputs[source], split_sha256=evaluation)
+        learning_plan.verify_binding(spec["snapshot"], binding, spec["recipe"])
+    return compute_only
+
+
 class Training(Admission):
     def dispatch(self, record, request, *, resume_from=None):
-        frozen = validate_record(record)["frozen_conditions"]
-        compute_only = resume_from is not None and frozen.get("phase") == "training" and request.games == 0
-        if reason := request.invalid_reason(compute_only=compute_only):
-            raise ValueError(reason)
-        budget = frozen.get("budget")
-        phase = frozen.get("phase")
-        if (record["experiment_id"] != request.experiment or record["status"] != "planned"
-                or record["measurements"] or "backfill" in record
-                or frozen["execution"]["runner_type"] != "local"
-                or type(frozen.get("generation")) is not int or frozen["generation"] < 1
-                or phase not in ("calibration", "training", "comparison")
-                or frozen["execution"]["worker_count"] != 1
-                or not isinstance(budget, dict)
-                or any(type(budget.get(key)) is not int or budget[key] < 1 for key in ("games", "compute_seconds"))
-                or (phase == "training") != bool(record["pipeline"].get("training_source_ids"))):
-            raise ValueError("invalid_training")
+        compute_only = validate_dispatch(record, request, resume_from=resume_from)
         private_root(self.controller)
         sample = self._sample()
         with self.controller.locked_status() as state:

@@ -1,4 +1,5 @@
 """Short public rehearsal. No measured or private inputs."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,7 @@ class GenerationTest(unittest.TestCase):
             request = Path(d) / "request.json"
             request.write_text(json.dumps(dict(arm="narrow", fixture=True)))
             out = Path(d) / "play"
-            subprocess.run([os.environ["GODOT"], "--headless", "--path", PROJECT,
+            subprocess.run([os.environ["GODOT"], "--headless", "--path", PROJECT, "--log-file", Path(d) / "fixture.log",
                             "res://tools/phase1_generation.tscn", "--", request, out], timeout=20, check=True)
             turn, = json.loads(out.read_text())["history"]
             for side in ("terran", "zerg"):
@@ -33,14 +34,22 @@ class GenerationTest(unittest.TestCase):
             traces = []
             for name in ("play", "replay"):
                 out = Path(d) / name
-                subprocess.run([os.environ["GODOT"], "--headless", "--path", PROJECT,
+                subprocess.run([os.environ["GODOT"], "--headless", "--path", PROJECT, "--log-file", Path(d) / "fixture.log",
                                 "res://tools/phase1_generation.tscn", "--", request, out],
                                timeout=20, check=True)
                 traces.append(json.loads(out.read_text()))
             self.assertEqual(*traces)
+            self.assertEqual(traces[0]["outcome"], dict(winner="", draw=False, termination_reason="turn_limit"))
             self.assertEqual(len(traces[0]["history"]), 1)
             turn, = traces[0]["history"]
-            self.assertTrue(turn["after"])
+            self.assertEqual(traces[0]["format"], "tactical_generation_v2")
+            self.assertEqual(traces[0]["game_id"], "explore:1")
+            self.assertIs(type(traces[0]["turns"]), int)
+            self.assertEqual(traces[0]["turns"], 1)
+            self.assertEqual(traces[0]["final_sha256"], turn["after"])
+            for field, source in [("generator_sha256", "tools/phase1_generation.gd"),
+                                  ("rules_sha256", "src/simulation/pure_state_command_hex_rules.gd")]:
+                self.assertEqual(traces[0][field], hashlib.sha256((PROJECT / source).read_bytes()).hexdigest())
             for side in ("terran", "zerg"):
                 row = turn[side]
                 project(row["state"], row["inputs"], 1)

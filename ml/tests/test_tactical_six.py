@@ -5,9 +5,30 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "hex-strategy-game/tools"))
 from economy_transfer import _geometry
+
+
+class ReplayTransportTest(unittest.TestCase):
+    def test_replay_preserves_godot_score_tokens(self):
+        from tactical_six import TacticalSuite
+        suite = TacticalSuite()
+        pair = dict(suite=suite.fixture_identity, cap=1, **suite._case(1), roster=suite._roster())
+        raw = json.dumps(pair)[:-1] + ',"games":[{"score":-0.0000234567891234567}]}'
+
+        def inspect(command, **kwargs):
+            request = Path(command[-2]).read_text()
+            self.assertEqual(json.loads(request)["record"], json.loads(raw))
+            self.assertIn(raw, request)
+            raise TimeoutError("stop before game verification")
+
+        with tempfile.TemporaryDirectory() as temp, patch("subprocess.run", side_effect=inspect):
+            folder = Path(temp)
+            (folder / "rehearse.json").write_text(raw)
+            with self.assertRaisesRegex(TimeoutError, "stop before game verification"):
+                suite.replay_saved(folder, "godot", "fixture", 30, sys.stdout, fixture=True)
 
 
 @unittest.skipUnless(os.getenv("GODOT"), "set GODOT for tactical fixtures")

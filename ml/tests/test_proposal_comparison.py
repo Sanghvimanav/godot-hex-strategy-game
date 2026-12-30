@@ -255,3 +255,283 @@ class ComparisonTest(unittest.TestCase):
             self.assertNotIn("score", overall)
             self.assertIsNone(overall["resolved_only_score"])
             self.assertEqual(overall["caps"], 2)
+
+    def _value(self):
+        path = self.root / "value.json"
+        path.write_text(json.dumps(dict(format="tactical_position_value_v1",
+            weights=[i/10 for i in range(12)], train_sha256="a"*64)))
+        return dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_fixed_control_ablation_swaps_both_policies_and_replays(self):
+        import proposal_comparison as comparison
+        path = self.root / "control.json"
+        path.write_bytes(Path(self.checkpoint["path"]).read_bytes())
+        control = dict(self.checkpoint, path=str(path))
+        candidate = self._move_model()
+        value = self._value()
+        for arm, model in [("A", None), ("B", value)]:
+            folder = self.root / arm
+            plan, attempt = comparison.rehearse(folder, self.godot, candidate,
+                                                ablation=arm, control=control, value=model)
+            self.assertEqual(plan["ablation"], arm)
+            self.assertFalse(attempt["failure"])
+            self.assertEqual(comparison.verify_pair(plan, folder, self.godot, 30), attempt)
+            pair = json.loads((folder / "rehearse.json").read_bytes())
+            for game in pair["games"]:
+                turn, = game["history"]
+                self.assertEqual("value" in turn, arm == "B")
+                settings = []
+                for team in ("challenger_group", "champion_group"):
+                    work = turn["work"][game[team]]
+                    self.assertEqual(work["completed_stage"], 2)
+                    opts = work["effective_settings"].copy()
+                    policy = candidate if team == "challenger_group" else control
+                    self.assertEqual(opts.pop("proposal_checkpoint")["sha256"], policy["sha256"])
+                    self.assertEqual(opts.pop("value_checkpoint", None), model if policy == candidate else None)
+                    settings.append(opts)
+                self.assertEqual(*settings)
+            report = comparison.report(plan, [folder])
+            self.assertEqual(report["paired"]["primary"]["mean"], .5)
+            self.assertEqual(report["control_sha256"], control["sha256"])
+
+    def test_fixed_control_requires_explicit_matching_arm_and_distinct_policies(self):
+        import proposal_comparison as comparison
+        value = self._value()
+        path = self.root / "control.json"
+        path.write_bytes(Path(self.checkpoint["path"]).read_bytes())
+        control = dict(self.checkpoint, path=str(path))
+        candidate = self._move_model()
+        for arm, baseline, model in [(None, control, value), ("A", control, value),
+                                     ("B", control, None), ("B", candidate, value),
+                                     ("A", None, None), ("unknown", control, value)]:
+            with self.subTest(arm=arm), self.assertRaisesRegex(ValueError, "policy|ablation"):
+                comparison.preflight(self.godot, [20013], 30, candidate, control=baseline,
+                                     value=model, ablation=arm, **self._allocation())
+
+    def _save_model(self, name, model):
+        path = self.root / name
+        path.write_text(json.dumps(model))
+        return dict(path=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+    def test_spatial_value_and_shared_policy_replay(self):
+        import proposal_comparison as comparison
+        from ml.tests.test_c0_value import policy, reference, evidence
+        from ml.tests.test_phase2_value import ValueTest
+        from c0_value import fit
+        from shared_reply import verify_samples
+        import spatial_policy
+        ValueTest.setUpClass()
+        src = policy()
+        src.update(input_schema="proposal_inputs_v1", source_id="fixture", datasets={"fixture": {}},
+                   plan_sha256="f"*64, parent=None, ancestry=[], train_ids_sha256="d"*64, corpus_sha256="e"*64,
+                   parameters=sum(p.numel() for p in spatial_policy._model(225, True).parameters()),
+                   dtype="float64", hex_width=12, hex_layers=2)
+        train, held = [reference(10202)], [reference(10201)]
+        model, _ = fit(train, held, ValueTest.reservation, src, full=True, evidence=evidence(train, held))
+        candidate = self._save_model("shared.json", src)
+        value = self._save_model("spatial.json", model)
+        for arm in "EF":
+            folder = self.root / arm
+            plan, attempt = comparison.rehearse(folder, self.godot, candidate, control=self.checkpoint,
+                                                  ablation=arm, value=value, reply=candidate if arm == "F" else None)
+            self.assertEqual(comparison.verify_pair(plan, folder, self.godot, 45), attempt)
+            games = json.loads((folder / "rehearse.json").read_bytes())["games"]
+            for game in games:
+                self.assertEqual("reply" in game["history"][0], arm == "F")
+        with self.assertRaisesRegex(ValueError, "shared reply"):
+            comparison._Comparison(candidate, control=self.checkpoint, value=value, ablation="F", reply=self.checkpoint)
+        games[0]["history"][0]["reply"]["sha256"] = "0"*64
+        with self.assertRaises(ValueError):
+            verify_samples(candidate, games)
+
+    def _neural_models(self):
+        from full_game_dev import digest
+        policy = json.loads(Path(self.checkpoint["path"]).read_bytes())
+        control = self._save_model("control.json", dict(policy, epoch=2))
+        value = dict(format="c0_position_value_v1", train_sha256="a"*64, policy_sha256=digest(policy),
+                     recipe=dict(seed=225, updates=150, rate=.01, decay=.01),
+                     project={"weight": [[0.] * 28] * 12, "bias": [0.] * 12},
+                     head={"0.weight": [[0.] * 48] * 8, "0.bias": [0.] * 8,
+                           "2.weight": [[0.] * 8], "2.bias": [1.]})
+        return control, self._save_model("neural.json", value)
+
+    def test_neural_value_replays_only_with_its_source_policy(self):
+        import proposal_comparison as comparison
+        control, value = self._neural_models()
+        plan, attempt = comparison.rehearse(self.folder, self.godot, self.checkpoint, control=control,
+                                           ablation="C", value=value)
+        self.assertEqual(comparison.verify_pair(plan, self.folder, self.godot, 30), attempt)
+        pair = json.loads((self.folder / "rehearse.json").read_bytes())
+        for game in pair["games"]:
+            turn, = game["history"]
+            self.assertAlmostEqual(turn["value"]["sample"]["prediction"], .7310585786)
+            self.assertNotIn("reply", turn)
+        for arm, candidate, baseline in [("B", self.checkpoint, control), ("C", control, self.checkpoint)]:
+            with self.assertRaisesRegex(ValueError, "value"):
+                comparison.rehearse(self.root / arm, self.godot, candidate, control=baseline,
+                                    ablation=arm, value=value)
+
+    def test_reply_model_replays_at_the_original_root_width(self):
+        import proposal_comparison as comparison
+        control, value = self._neural_models()
+        reply = self._save_model("reply.json", dict(format="c0_reply_v1", hidden=[[0.]*11]*16,
+                                                    output=[[0.]*17]*70))
+        plan, attempt = comparison.rehearse(self.folder, self.godot, self.checkpoint, control=control,
+                                           ablation="D", value=value, reply=reply)
+        self.assertEqual(comparison.verify_pair(plan, self.folder, self.godot, 30), attempt)
+        pair = json.loads((self.folder / "rehearse.json").read_bytes())
+        for game in pair["games"]:
+            turn, = game["history"]
+            trace = turn["reply"]
+            self.assertEqual(trace["sha256"], reply["sha256"])
+            self.assertEqual(len(trace["selected"]), trace["width"])
+            for team in ("challenger_group", "champion_group"):
+                opts = turn["work"][game[team]]["effective_settings"]
+                self.assertLessEqual(trace["width"], opts["opponent_max_plans"])
+                self.assertEqual(opts.get("reply_checkpoint"), reply if team == "challenger_group" else None)
+        for arm, descriptor in [("C", reply), ("D", None), ("D", value), ("D", self.checkpoint)]:
+            with self.assertRaisesRegex(ValueError, "reply"):
+                comparison.rehearse(self.root / arm, self.godot, self.checkpoint,
+                                    control=control, ablation=arm, value=value, reply=descriptor)
+
+    def test_value_requires_same_policy_and_valid_local_checkpoint_before_play(self):
+        import proposal_comparison as comparison
+        value = self._value()
+        def plan(control, descriptor):
+            return comparison.preflight(self.godot, [20013], 30, self.checkpoint,
+                                        control=control, value=descriptor, **self._allocation())
+        with self.assertRaises(ValueError):
+            plan(None, value)
+        matched = plan(self.checkpoint, value)
+        self.assertEqual(matched["value"], value)
+        settings = matched["roster"]["learned"]["settings"].copy()
+        self.assertEqual(settings.pop("value_checkpoint"), value)
+        self.assertEqual(settings, matched["roster"]["vanguard_sentinel"]["settings"])
+        for broken in (dict(value, sha256="f"*64), self.checkpoint):
+            with self.assertRaises(ValueError):
+                plan(self.checkpoint, broken)
+
+    def test_value_inference_on_actual_successor_replays_and_matches_python(self):
+        import proposal_comparison as comparison
+        import phase2_value
+        value = self._value()
+        plan, attempt = comparison.rehearse(self.folder, self.godot, self.checkpoint,
+                                           control=self.checkpoint, value=value)
+        self.assertFalse(attempt["failure"])
+        pair = json.loads((self.folder / "rehearse.json").read_bytes())
+        for game in pair["games"]:
+            turn, = game["history"]
+            trace = turn["value"]
+            self.assertEqual(trace["sha256"], value["sha256"])
+            work = turn["work"][game["challenger_group"]]
+            self.assertGreater(trace["evaluations"], work["root_simulations"])
+            self.assertLessEqual(trace["evaluations"], work["simulations"])
+            sample = trace["sample"].copy()
+            self.assertEqual(sample["state"]["observer_group"], game["challenger_group"])
+            self.assertEqual(sample["turn"], 2)
+            prediction = sample.pop("prediction")
+            self.assertAlmostEqual(prediction, phase2_value.predict(json.loads(Path(value["path"]).read_bytes()),
+                                                                   **sample))
+        self.assertEqual(comparison.verify_pair(plan, self.folder, self.godot, 30), attempt)
+        report = comparison.report(plan, [self.folder])
+        self.assertEqual(report["paired"]["primary"]["mean"], .5)
+        self.assertEqual(report["paired"]["caps_as_losses"]["mean"], 0)
+        pair["games"][-1]["history"][-1]["value"]["sample"]["prediction"] = 0
+        path = self.folder / "rehearse.json"
+        path.write_text(json.dumps(pair))
+        attempt["source_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        (self.folder / "attempt.json").write_text(json.dumps(attempt))
+        with self.assertRaisesRegex(ValueError, "value prediction"):
+            comparison.verify_pair(plan, self.folder, self.godot, 30)
+
+    def test_live_value_failure_has_legal_rest_but_no_measured_decision(self):
+        from tactical_six import initial_from_cells
+        source = self.root / "opening.json"
+        source.write_text(json.dumps(dict(initial=initial_from_cells([(1, 0), (3, 0), (5, 0)]))))
+        result = self.root / "fallback.json"
+        project = Path(__file__).resolve().parents[2] / "hex-strategy-game"
+        subprocess.run([self.godot, "--headless", "--log-file", self.root / "fixture.log",
+                        "--path", project, "res://tests/proposal_arena.tscn", "--", source, result,
+                        self.checkpoint["path"], self.checkpoint["sha256"], "invalid_value"],
+                       check=True, timeout=30)
+        for seat in json.loads(result.read_bytes()).values():
+            self.assertEqual(seat["fallback"], "rest")
+            self.assertTrue(seat["legal"])
+            self.assertFalse(seat["valid_for_measurement"])
+
+
+class CommandReportTest(unittest.TestCase):
+    def test_rush_boundary_death_and_matched_failure_by_faction(self):
+        from phase2_comparison import commands, paired
+
+        def state(occupants):
+            return dict(command_hexes={"terran": [1, 0], "zerg": [-1, 0]},
+                        groups=[dict(name="terran", units=[]), dict(name="zerg", units=[
+                            dict(unit_id=i, health=1, cell=[1, 0]) for i in occupants])])
+
+        def game(held):
+            history = [dict(turn=i, state_before=state([]), state_after=state([4] if i == 5 else []))
+                       for i in range(1, 6)]
+            history.append(dict(turn=6, state_before=state([4]), state_after=state([4] if held else [])))
+            return commands(history)
+
+        lost, stopped = game(True), game(False)
+        self.assertEqual(lost["arrival"], 5)
+        self.assertEqual(lost["leader"], "zerg")
+        self.assertTrue(lost["rush"])
+        self.assertEqual(stopped["events"][0]["result"], "killed")
+        rows = [dict(seed=1, sentinel="terran", winner="zerg", reason="command_hex_capture", command=lost),
+                dict(seed=1, sentinel="zerg", winner="", reason="turn_limit", command=stopped)]
+        summary = paired(rows)
+        self.assertEqual(summary["primary"]["mean"], .25)
+        self.assertEqual(summary["caps_as_losses"]["mean"], 0)
+        self.assertEqual(summary["critical_reviews"], [dict(seed=1, defender="terran")])
+
+    def test_defense_counts_split_each_entry_by_arm_faction_and_timing(self):
+        from phase2_comparison import paired
+
+        rows = [
+            dict(seed=1, sentinel="terran", winner="", reason="turn_limit", command=dict(events=[
+                dict(defender="terran", rush=True, result="killed"),
+                dict(defender="terran", rush=False, result="held"),
+                dict(defender="zerg", rush=False, result="departed")])),
+            dict(seed=1, sentinel="zerg", winner="", reason="turn_limit", command=dict(events=[
+                dict(defender="zerg", rush=True, result="censored"),
+                dict(defender="terran", rush=True, result="held")]))]
+        summary = paired(rows)
+        self.assertEqual(summary["defense"]["learned"], dict(killed=1, held=1, censored=1, opportunities=2))
+        detail = summary["defense_by_faction"]
+        self.assertEqual(detail["learned"]["terran"]["early"], dict(killed=1, opportunities=1))
+        self.assertEqual(detail["learned"]["terran"]["late"], dict(held=1, opportunities=1))
+        self.assertEqual(detail["learned"]["zerg"]["early"], dict(censored=1, opportunities=0))
+        self.assertEqual(detail["control"]["zerg"]["late"], dict(departed=1, opportunities=1))
+        self.assertEqual(detail["control"]["terran"]["early"], dict(held=1, opportunities=1))
+        self.assertEqual(detail["control"]["terran"]["late"], dict(opportunities=0))
+
+
+class ValueParityTest(unittest.TestCase):
+    def test_depth_sample_and_terminal_turn_require_matching_retained_value(self):
+        from ml.tests.test_phase2_value import pair
+        from phase2_comparison import verify_value_samples
+
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "value.json"
+        path.write_text(json.dumps(dict(format="tactical_position_value_v1", weights=[0.] * 12,
+                                        train_sha256="a"*64)))
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        descriptor = dict(path=str(path), sha256=sha)
+        view = pair(10202, turns=3)[0]["history"][2]["terran"]
+        sample = dict(state=view["state"], inputs=view["inputs"], turn=3, prediction=.5)
+        trace = dict(sha256=sha, evaluations=1, sample=sample)
+        terminal = dict(sha256=sha, evaluations=0, sample={})
+        games = [dict(challenger_group="terran", history=[
+            dict(turn=1, value=trace), dict(turn=2, value=terminal)])]
+        verify_value_samples(descriptor, games)
+        for broken in (dict(trace, sha256="0"*64), dict(trace, sample={}), dict(trace, evaluations=0),
+                       dict(trace, sample=dict(sample, prediction=None))):
+            with self.subTest(fields=broken.keys()), self.assertRaises(ValueError):
+                games[0]["history"][0]["value"] = broken
+                verify_value_samples(descriptor, games)
+        games[0]["history"][0]["value"] = trace
+        path.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "checkpoint"):
+            verify_value_samples(descriptor, games)

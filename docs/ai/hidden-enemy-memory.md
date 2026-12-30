@@ -22,3 +22,13 @@ Coverage fractions express geometric reach. They are not calibrated likelihoods 
 ## Replay check
 
 Run `res://tools/hidden_review.tscn` headlessly with one of `control`, `memory`, `fire`, `home`, `combined`, `sentinel` followed by private Terran trace paths after Godot's `--`. Keep output private. Check the final verification count and script errors. Compare fixed positions for decision attribution. In separate continuations, reuse recorded human orders only while legal and never score an incomplete game as a win.
+
+## Deferred Phase 2 design · Using C0 with enemy tracks
+
+The shared-policy comparison F ranks replies from visible actors only. Sentinel’s existing handwritten memory remains active. Extending neural prediction to hidden enemies is a separate proposal. It has no effect on the measured variants.
+
+Use the [public enemy roster and enemy tracks](../../CONTEXT.md) as the boundary for inference. Before contact, infer a unit only if the rules explicitly disclosed it to that seat. If the roster gives a type but no cell, keep all feasible unseen locations. If it gives a spawn, start there and expand with elapsed turns. Without a roster or a prior sighting, leave the enemy unknown. Never infer a roster from the map seed, evaluation family, replay or opponent submission. The current comparison openings provide no public roster.
+
+For example, a publicly listed Zergling with no disclosed spawn could be approaching either flank. A visible empty lane rules out its current presence in that lane. It does not establish a location on the other flank. After contact, update its track from the sighting. Clear disproved tracks and confirmed losses. Keep any estimate of a threat to Command separate from a real occupation, legal actor or guaranteed attack.
+
+A future test should compare identical observation histories backed by different hidden worlds. At fixed search work the estimates and decisions must agree. Check roster absent, roster without spawn, disclosed spawn, lost sight, active stun, reacquisition, confirmed death and match reset. Measure early Command defense and false alarms separately by faction, keeping gameplay as the primary outcome. No change to public information rules or campaign activation is proposed.

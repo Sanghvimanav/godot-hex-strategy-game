@@ -28,6 +28,26 @@ mirrored fixture on relevant changes. It needs no private data or PyTorch.
 
 See [read-only research status](research-status.md) for the controller and dashboard snapshot.
 
+## Require Godot learning tests
+
+Value Model Tests runs this check on every pull request after Python discovery.
+From the repository root with the Python environment above and Godot 4.6 on
+PATH, run
+
+```sh
+"$PYTHON" -m scripts.check_godot_learning
+```
+
+Set `GODOT` to override the executable. The runner resolves and exports it,
+adds its directory to PATH and imports the project headlessly before loading
+`test_proposal_e05`, `test_proposal_comparison`, `test_phase1_demos`, `test_c0_value`
+and `test_c0_reply`.
+These modules use public and synthetic fixtures, including temporary snapshots.
+They need no private demonstrations. The verbose output lists tests and totals.
+A missing executable, failed import, skip, failure or missing required case
+fails the check. Keep `REQUIRED` in `scripts/check_godot_learning.py` current
+when adding or renaming Godot cases.
+
 ## Audit the stopped pilot
 
 Run `scripts/ai experiment audit` with the private #140 archive available
