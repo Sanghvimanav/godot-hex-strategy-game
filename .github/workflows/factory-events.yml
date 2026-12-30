@@ -6,7 +6,7 @@ on:
   issue_comment:
     types: [created]
   workflow_run:
-    workflows: [Godot Tests, Value Model Tests]
+    workflows: [Godot Tests, Value Model Tests, AI Arena]
     types: [requested, completed]
   push:
     branches: [main]

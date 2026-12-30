@@ -84,10 +84,8 @@ class Dispatch(unittest.TestCase):
                 "complete",
                 "research",
                 "creator-test",
-                "claimed",
                 "blocked",
                 "waiting",
-                "escalate",
                 "refresh",
                 "await-experiment",
             )
@@ -99,6 +97,27 @@ class Dispatch(unittest.TestCase):
         self.job.update(task="rework", head="b" * 40, pr=302)
         self.tick(1001)
         self.assertEqual(self.launch.call_args.args[0], "rework")
+
+    def test_contention_during_admission_preserves_pending_work(self):
+        lock = self.root / "hex-factory.lock"
+        self.lookup.side_effect = lambda **kw: (lock.mkdir(), self.job)[1]
+        self.assertEqual(self.tick(), "busy")
+        self.launch.assert_not_called()
+        lock.rmdir()
+        self.lookup.side_effect = None
+        self.launch.side_effect = lambda *args: self.assertTrue(lock.exists())
+        self.tick(30)
+        self.launch.assert_called_once()
+        self.assertFalse(lock.exists())
+
+    def test_interrupted_or_exhausted_work_only_escalates(self):
+        self.job.update(task="claimed", head="b" * 40, pr=302)
+        self.tick()
+        self.signal.return_value = 2
+        self.job.update(task="escalate")
+        self.tick()
+        self.launch.assert_called_once()
+        self.assertEqual(self.launch.call_args.args[0], "owner")
 
     def test_uncertain_run_is_not_repeated(self):
         self.launch.side_effect = RuntimeError("interrupted")
@@ -131,6 +150,12 @@ class Routing(unittest.TestCase):
         del self.config["event_dispatch"]
         self.assertEqual(self.current(), "paused")
 
+    def test_wait_for_mergeability(self):
+        self.fixture.pr["mergeStateStatus"] = "UNKNOWN"
+        self.assertEqual(self.current(), "waiting")
+        self.fixture.pr["mergeStateStatus"] = "CLEAN"
+        self.assertEqual(self.current(), "independent-review-before-merge")
+
     def test_live_transition_through_real_admission(self):
         check = self.fixture.pr["statusCheckRollup"][0]
         check.update(status="IN_PROGRESS", conclusion=None)
@@ -153,7 +178,14 @@ class Routing(unittest.TestCase):
         for name in ("Godot Tests", "Value Model Tests"):
             self.assertIn(name, source)
         with patch.object(
-            factory, "gh", return_value=dict(workflow_runs=[dict(id=301)])
+            factory,
+            "gh",
+            return_value=dict(
+                workflow_runs=[
+                    dict(id=302, path="unrelated"),
+                    dict(id=301, path=".github/workflows/factory-events.yml"),
+                ]
+            ),
         ) as gh:
             self.assertEqual(dispatch.signal(), 301)
             self.assertIn("status=success&branch=main", gh.call_args.args[1])

@@ -4,14 +4,15 @@ Use [factory admission](factory.md) for all decisions. The GitHub workflow sends
 a signal by completing a single job on standard Ubuntu. It has no token
 permissions, checkout, secrets, PR inputs in shell commands or deployment steps.
 It handles ready labels, issue closure and reopening, marked owner review comments,
-main pushes, and requests and completions for Godot Tests and Value Model Tests
+main pushes, and requests and completions for Godot Tests and Value Model Tests plus applicable AI Arena checks
 on factory PRs. A skipped or spoofed signal cannot authorize work.
 
 The Mac reads the latest successful signal every 30 seconds while awake.
 No port or webhook receiver is exposed. Delivery depends on Actions queue
 latency. The Mac coalesces signals and reconciles current admission every
 15 minutes even if the signal read fails. One process holds a local file lock
-through each run. A busy factory keeps the cursor unchanged. A missed event
+through each run. It takes the shared factory lock before claiming a role
+and releases it after the child returns. The child never acquires it again. A busy factory keeps the cursor unchanged. A missed event
 does not require replaying old instructions.
 
 | Admitted state | Mac task |
@@ -20,7 +21,8 @@ does not require replaying old instructions.
 | pending CI on a known eligible PR | Read-only preliminary review against pinned Git objects |
 | specific failed code check or independent correction | Bounded rework under the original claim rules |
 | review candidate | Fresh Standards and Spec review after checks, then the usual gate if eligible |
-| hold, incomplete, owner escalation or other task | No Codex dispatch. Inspect local status |
+| interrupted or exhausted rework | Escalate once to the owner without repeating the attempt |
+| hold, incomplete or other task | No Codex dispatch. Inspect local status |
 
 The preview can run during CI. Its notes are private, tied to the exact ticket,
 base, PR and head and advisory only. The final reviewer must verify all evidence
@@ -46,7 +48,9 @@ plutil -lint "$agent"
 launchctl bootstrap "gui/$(id -u)" "$agent"
 ```
 
-Both active and event_dispatch must be true in the owner-approved main roster.
+Only enable events after checking that the ChatGPT account uses included
+capacity with no paid overage or credit fallback. CLI login alone cannot
+verify billing settings. Both active and event_dispatch must be true in the owner-approved main roster.
 Keep the existing ticket and file limits. Leave event_dispatch absent or false
 to disable launches. Use the standard emergency stop for in-flight runs.
 To unload the local watcher use the command below and remove only its own plist

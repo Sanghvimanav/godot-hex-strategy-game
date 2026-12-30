@@ -561,6 +561,8 @@ def snapshot(task="work", *, review_id=None, dispatch=False):
                 return result
         result["task"] = decide(ticket, entry, pr, main)
         if dispatch and pr:
+            if pr["mergeStateStatus"] == "UNKNOWN":
+                return dict(result, task="waiting")
             correction = rework(result, pr)
             if correction["task"] != "waiting":
                 return correction
