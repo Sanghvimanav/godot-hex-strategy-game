@@ -1,1 +1,219 @@
-{"active": false, "tickets": []}
+{
+  "active": true,
+  "event_dispatch": true,
+  "milestone_ticket": 319,
+  "retro_auto_approval": true,
+  "retro_auto_merge": true,
+  "tickets": [
+    {
+      "kind": "experiment",
+      "scope": "Matched familiar development smoke only. Report paired score and faction effects. No qualification, tuning or training.",
+      "comparison": [
+        {
+          "record": {
+            "record_schema_version": 1,
+            "experiment_id": "exp-p3-faction-base",
+            "created_at": "2026-12-30T23:00:07.744811+00:00",
+            "status": "planned",
+            "hypothesis": "Measure fixed search on both seats.",
+            "controlled_change": "Hold unflagged 2x4 search fixed",
+            "frozen_conditions": {
+              "code_revision": "git:478275ea0d73099781e64cc5394ff01710dab4f2",
+              "rules_version": "478275ea0d73099781e64cc5394ff01710dab4f2",
+              "fixture_or_seed_source": "arena-v4-other-public-openings",
+              "challenger": {
+                "kind": "handwritten",
+                "identifier": "baseline",
+                "model_or_checkpoint": "not_applicable",
+                "configuration": "{\"flags\": {}, \"name\": \"baseline\", \"own\": 2, \"replies\": 4}"
+              },
+              "handwritten_evaluator": {
+                "kind": "handwritten",
+                "identifier": "fixed",
+                "model_or_checkpoint": "not_applicable",
+                "configuration": "{\"name\": \"fixed\", \"own\": 2, \"replies\": 4}"
+              },
+              "execution": {
+                "runner_type": "local",
+                "hardware": "mac-cpu",
+                "worker_count": 1,
+                "decision_time_budget_ms": 5000
+              },
+              "seeds": [
+                160081,
+                168000,
+                175919,
+                183838,
+                191757,
+                199676,
+                207595,
+                215514
+              ]
+            },
+            "data_sources": [
+              {
+                "source_id": "arena-v4-other-public-openings",
+                "role": "familiar_evaluation"
+              }
+            ],
+            "raw_evidence": [],
+            "pipeline": {
+              "started_at": "2026-12-30T23:00:07.744811+00:00",
+              "candidate_pipeline_elapsed_seconds": null,
+              "final_evaluation_elapsed_seconds": null,
+              "total_experiment_elapsed_seconds": null,
+              "cycles": [],
+              "training_source_ids": []
+            },
+            "authorship": {
+              "hypothesis": "agent",
+              "interpretation": "agent",
+              "next_decision": "agent"
+            },
+            "interpretation": "Awaiting measured evidence.",
+            "next_decision": "Audit receipts before review.",
+            "evidence_quality": "not_yet_measured",
+            "promotion_gate": {
+              "gate_version": "phase-1-v1",
+              "state": "not_assessed",
+              "snapshot": {
+                "fixture": "micro-arena-v1"
+              }
+            },
+            "measurements": [],
+            "amendments": []
+          },
+          "observation": "In #271 Zerg alone arrived first 25 times versus eight for Terran. Test whether reply diversity changes paired results by faction at fixed search breadth. Diagnostic only.",
+          "metric": "match_score",
+          "success": "Fully resolved paired gain >=2pp and >1.96 opening SE, no regression blocks.",
+          "failure": "Reject conduct or timing violations. Investigate >5pp declines. Caps inconclusive, sensitivity as losses.",
+          "control_revision": "git:478275ea0d73099781e64cc5394ff01710dab4f2",
+          "opponents": [
+            "fixed@git:478275ea0d73099781e64cc5394ff01710dab4f2"
+          ],
+          "pool": "development",
+          "budget": {
+            "games": 16,
+            "compute_seconds": 720,
+            "usd": 0
+          },
+          "seconds_per_game": 45,
+          "stop_points": [
+            16
+          ],
+          "allow_retry": false
+        },
+        {
+          "record": {
+            "record_schema_version": 1,
+            "experiment_id": "exp-p3-faction-threats",
+            "created_at": "2026-12-30T23:00:07.745250+00:00",
+            "status": "planned",
+            "hypothesis": "Diversifying replies improves paired match score against the fixed baseline. Report Terran and Zerg separately to detect uneven effects.",
+            "controlled_change": "Enable distinct_threats",
+            "frozen_conditions": {
+              "code_revision": "git:478275ea0d73099781e64cc5394ff01710dab4f2",
+              "rules_version": "478275ea0d73099781e64cc5394ff01710dab4f2",
+              "fixture_or_seed_source": "arena-v4-other-public-openings",
+              "challenger": {
+                "kind": "handwritten",
+                "identifier": "distinct_threats",
+                "model_or_checkpoint": "not_applicable",
+                "configuration": "{\"flags\": {\"distinct_threats\": true}, \"name\": \"distinct_threats\", \"own\": 2, \"replies\": 4}"
+              },
+              "handwritten_evaluator": {
+                "kind": "handwritten",
+                "identifier": "fixed",
+                "model_or_checkpoint": "not_applicable",
+                "configuration": "{\"name\": \"fixed\", \"own\": 2, \"replies\": 4}"
+              },
+              "execution": {
+                "runner_type": "local",
+                "hardware": "mac-cpu",
+                "worker_count": 1,
+                "decision_time_budget_ms": 5000
+              },
+              "seeds": [
+                160081,
+                168000,
+                175919,
+                183838,
+                191757,
+                199676,
+                207595,
+                215514
+              ]
+            },
+            "data_sources": [
+              {
+                "source_id": "arena-v4-other-public-openings",
+                "role": "familiar_evaluation"
+              }
+            ],
+            "raw_evidence": [],
+            "pipeline": {
+              "started_at": "2026-12-30T23:00:07.745250+00:00",
+              "candidate_pipeline_elapsed_seconds": null,
+              "final_evaluation_elapsed_seconds": null,
+              "total_experiment_elapsed_seconds": null,
+              "cycles": [],
+              "training_source_ids": []
+            },
+            "authorship": {
+              "hypothesis": "agent",
+              "interpretation": "agent",
+              "next_decision": "agent"
+            },
+            "interpretation": "Awaiting measured evidence.",
+            "next_decision": "Audit receipts before review.",
+            "evidence_quality": "not_yet_measured",
+            "promotion_gate": {
+              "gate_version": "phase-1-v1",
+              "state": "not_assessed",
+              "snapshot": {
+                "fixture": "micro-arena-v1"
+              }
+            },
+            "measurements": [],
+            "amendments": []
+          },
+          "observation": "In #271 Zerg alone arrived first 25 times versus eight for Terran. Test whether reply diversity changes paired results by faction at fixed search breadth. Diagnostic only.",
+          "metric": "match_score",
+          "success": "Fully resolved paired gain >=2pp and >1.96 opening SE, no regression blocks.",
+          "failure": "Reject conduct or timing violations. Investigate >5pp declines. Caps inconclusive, sensitivity as losses.",
+          "control_revision": "git:478275ea0d73099781e64cc5394ff01710dab4f2",
+          "opponents": [
+            "fixed@git:478275ea0d73099781e64cc5394ff01710dab4f2"
+          ],
+          "pool": "development",
+          "budget": {
+            "games": 16,
+            "compute_seconds": 720,
+            "usd": 0
+          },
+          "seconds_per_game": 45,
+          "stop_points": [
+            16
+          ],
+          "allow_retry": false,
+          "iteration": {
+            "control": "exp-p3-faction-base",
+            "stage": "smoke",
+            "direction": "faction_reply_coverage",
+            "approach": "distinct_threats",
+            "activity": "weakness",
+            "target_pp": 2
+          }
+        }
+      ],
+      "number": 321,
+      "ticket_sha256": "25b8a062e24965d476078afd7ca8d600319bc5a04bb5067cea0ceb14c375a552"
+    },
+    {
+      "kind": "engineering",
+      "number": 320,
+      "scope": "Build the offline Phase 3 input validator and tests for #266 using synthetic fixtures only. New standalone ml/phase3_inputs.py and ml/tests/test_phase3_inputs.py only. No measured work, training, private reads, network, changes to existing code, activation or changes to rules. Owner review before merge.",
+      "auto_merge_files": []
+    }
+  ]
+}

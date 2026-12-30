@@ -13,7 +13,7 @@ orchestrator on this Mac. Each runner uses a fresh disposable worktree for
 implementation or read-only Git objects for review. Codex run history and
 GitHub checks suffice without a separate observability platform.
 
-All six triggers start paused. Keep the local factory checkout fixed and
+Start new installations paused. In persistent operation keep the engineering timers off when GitHub events are enabled. Keep the local factory checkout fixed and
 owner controlled. Only the owner can change its instructions. To activate,
 the owner approves a PR to main containing docs/agents/factory.json with
 active true and ordered tickets, then enables the desired Codex tasks.
@@ -31,7 +31,19 @@ Start with one ticket. No label, comment, roadmap goal or earlier approval
 activates any task. For an immediate stop pause all tasks and cancel any
 active runs. Remove authorization on main before resuming. Research and its
 controller remain separate and require separate authority. Do not use the
-20,000-decision dataset. The Phase 2 stack and Phase 3 are outside this pilot.
+20,000-decision dataset. Phase 3 admission covers only the roster on main. A generation validator grants no authority to fit a model. Require an eligible frozen parent, an agreed protocol and separate approval before real training.
+
+## Research direction and architecture
+
+Each milestone plan and substantive retro compares the actual code and latest gameplay evidence with the [research review](../ai/competitive-ai.md) and [learning plan](../ai/v2-learning.md). Cite the current revision and relevant primary sources. Identify the most important gap and a concrete reason to close it or leave the design alone. Record the decision on the existing milestone thread. Reuse matching tickets.
+
+- From [AlphaGo Zero](https://deepmind.google/blog/alphago-zero-starting-from-scratch/), examine how search can improve policy targets and how outcomes can correct value estimates. Check that compared legal plans face common replies under the same budget. This game has simultaneous hidden orders. Never invent visit counts or let a player see the other commitment.
+- From [AlphaStar](https://deepmind.google/blog/alphastar-grandmaster-level-in-starcraft-ii-using-multi-agent-reinforcement-learning/), examine opponent coverage and recurring exploits. Check both factions and fixed references. Require evidence that a simpler diagnostic is inadequate before proposing league training.
+- Trace observations, joint actions, search, training targets, replay and independent evaluation. Flag any gap between deployed and assessed behavior, and any contact between training and evaluation data. Major design changes require owner review.
+
+Before proposing or running an experiment, name the gameplay failure and the decision each outcome could change. Check earlier results and cheaper replay evidence first. Identify what differs from failed or inconclusive attempts. Verify that the proposed intervention actually changes behavior before attributing a score change to it. Stop redundant sampling when the mechanism never fires or the next measurement cannot change the decision. Record limitations, cost, uncertainty and the next discriminating test. Never broaden an authorization to pursue it.
+
+If the first outstanding ticket requires human input, preserve the hold and end the run. An idle event listener can still check admission. Never generate filler work, repeat an outstanding request or skip a dependency.
 
 For lower latency use [GitHub events on the Mac](factory-events.md) instead
 of the three engineering timers. Keep both modes off during migration.
