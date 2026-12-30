@@ -26,7 +26,7 @@ Python tests that require `GODOT` skip. With `--integration`, the launcher
 passes the resolved Godot executable in `GODOT` so those tests can run.
 
 For example, the default Python run skips
-`SpatialReplayTest.test_hidden_moves_do_not_change_replayed_inputs_or_live_decisions`.
+[`SpatialReplayTest.test_hidden_moves_do_not_change_replayed_inputs_or_live_decisions`](../../ml/tests/test_spatial_observation.py).
 With `--integration`, this public test checks that different hidden enemy
 moves leave replayed inputs and live decisions unchanged.
 
