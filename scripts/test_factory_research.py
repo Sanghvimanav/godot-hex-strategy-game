@@ -36,20 +36,23 @@ class TicketCycle(unittest.TestCase):
         self.controller = Arena(Path(temp.name).resolve())
         self.controller.runs = {}
         self.controller.start("isolated test")
-        self.entry = dict(number=8, kind="experiment", scope="paired probe", comparison=list(pair()))
-        self.config = dict(active=True, milestone_ticket=7, tickets=[self.entry])
-        self.issue = dict(number=8, url="test", state="OPEN", stateReason=None, assignees=[],
+        proposal_entry = dict(number=8, kind="experiment", scope="paired probe", comparison=list(pair()))
+        self.proposal = dict(milestone_ticket=7, entry=proposal_entry)
+        self.issue = dict(number=8, title="Matched probe", body="Test both factions.", url="test",
+                          state="OPEN", stateReason=None, assignees=[],
                           labels=[dict(name="ready-for-agent")], blockedBy=dict(nodes=[], totalCount=0),
                           closedByPullRequestsReferences=[])
         self.comments = []
         self.permit = self.controller.root / "factory-approval.json"
-        self.approve()
         for mock in [patch.object(bridge, "Controller", return_value=self.controller),
                      patch.object(factory, "gh", side_effect=self.gh),
                      patch.object(factory.subprocess, "check_output", side_effect=lambda *a, **k: json.dumps(self.config)),
                      patch.object(bridge.subprocess, "run", side_effect=self.write)]:
             mock.start()
             self.addCleanup(mock.stop)
+        self.entry = bridge.draft(self.proposal)["entry"]
+        self.config = dict(active=True, milestone_ticket=7, tickets=[self.entry])
+        self.approve()
 
     def approve(self, hours=3):
         self.permit.write_text(json.dumps(dict(scope="factory-development",
@@ -80,6 +83,30 @@ class TicketCycle(unittest.TestCase):
         else:
             self.fail(cmd)
 
+    def test_draft_binds_exact_ticket_without_changing_proposal(self):
+        proposal = self.proposal
+        approved = bridge.draft(proposal)
+        self.assertNotIn("ticket_sha256", proposal["entry"])
+        self.assertEqual(len(approved["entry"]["ticket_sha256"]), 64)
+        self.issue["body"] += "\n"
+        self.assertNotEqual(bridge.draft(proposal)["binding"], approved["binding"])
+        self.assertFalse(self.controller.status()["experiments"])
+        self.assertFalse(self.comments)
+
+    def test_draft_rejects_wrong_or_incomplete_response(self):
+        for change in (dict(number=9), dict(body=None), dict(title=None)):
+            with self.subTest(change=change), patch.dict(self.issue, change):
+                with self.assertRaises(ValueError):
+                    bridge.draft(self.proposal)
+
+    def test_unapproved_ticket_changes_stop_before_queue(self):
+        for field, value in (("number", 9), ("title", "Another probe"), ("body", "")):
+            with self.subTest(field=field), patch.dict(self.issue, {field: value}):
+                self.assertEqual(bridge.cycle("run")["task"], "hold")
+        del self.entry["ticket_sha256"]
+        self.assertEqual(bridge.cycle("preview")["task"], "hold")
+        self.assertFalse(self.controller.status()["experiments"])
+
     def test_preview_and_pause(self):
         self.controller.pause("test")
         before = self.controller.history.read_bytes()
@@ -103,11 +130,36 @@ class TicketCycle(unittest.TestCase):
         self.assertEqual(bridge.cycle("run")["task"], "hold")
         self.assertFalse(self.controller.status()["experiments"])
 
-    def test_delivery_after_lost_response(self):
+    def review(self):
         result = bridge.cycle("run")
         self.assertEqual(result["task"], "review")
-        review = dict(trial=result["trial"], replays={}, regression_review="Passed",
-                      tradeoffs="PRIVATE review", findings=[])
+        return dict(trial=result["trial"], replays={}, regression_review="Passed",
+                    tradeoffs="PRIVATE review", findings=[])
+
+    def test_edit_during_closure_invalidates_delivery(self):
+        review = self.review()
+
+        def edit(cmd, **kwargs):
+            self.write(cmd, **kwargs)
+            if cmd[2] == "close":
+                self.issue["body"] += " New objective."
+
+        with patch.object(bridge.subprocess, "run", side_effect=edit), self.assertRaises(ValueError):
+            bridge.cycle("finish", review)
+        self.assertEqual(factory.snapshot()["task"], "evidence-gap")
+        self.assertEqual(factory.snapshot("plan")["task"], "evidence-gap")
+
+    def test_replacing_approved_title_cannot_reuse_old_receipt(self):
+        with patch.dict(self.issue, title="Different objective"):
+            revised = bridge.draft(self.proposal)["entry"]
+        self.assertEqual(bridge.cycle("finish", self.review())["task"], "delivered")
+        self.issue["title"] = "Different objective"
+        self.config["tickets"] = [revised]
+        self.assertEqual(factory.snapshot()["task"], "evidence-gap")
+
+    def test_delivery_after_lost_response(self):
+        review = self.review()
+
         def lost(cmd, **kwargs):
             self.write(cmd, **kwargs)
             raise TimeoutError
