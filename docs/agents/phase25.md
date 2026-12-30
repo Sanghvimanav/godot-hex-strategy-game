@@ -44,3 +44,20 @@ Those tickets still need a reviewed real adapter, frozen parent, disjoint
 training and unfamiliar assessment pools, limits, stopping rules, tactical
 and latency checks, private permission and independent activation.
 No real training, playtest, release, spending or default changes here.
+
+## Reproduce locally
+
+Track R and E on #296, G and D on #297 and L on #298. Run these checks
+from the trusted checkout. They use fixtures with no GitHub writes.
+The last command exercises both the normal path and refusal paths.
+
+```sh
+export PATH=/usr/bin:$PATH
+python3.11 -B -m unittest discover -s scripts -v
+python3.11 -B scripts/rehearse.py
+```
+
+Also run the [Mac checks](factory.md#mac-runner) in a clean linked worktree,
+including integration separately. Keep the [learning fixture](factory-learning.md)
+apart from the [comparison bridge](factory-research.md). A live scheduled
+task, GitHub merge and human games are outside this rehearsal.

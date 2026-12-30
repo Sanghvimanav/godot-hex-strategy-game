@@ -35,7 +35,7 @@ controller remain separate and require separate authority. Do not use the
 
 ## Shared protocol
 
-For build and review run `python3 scripts/factory.py` in the trusted factory checkout. It only
+For build and review run `python3.11 -B scripts/factory.py` in the trusted factory checkout. It only
 reads GitHub and verifies any completed comparisons against local evidence. Take the first incomplete approved ticket. Never skip a hold.
 Verify the ticket still matches scope, every textual dependency is complete,
 and no other branch, linked PR or maintainer discussion conflicts. Check that
@@ -43,7 +43,7 @@ the project remains public and the existing checks use free standard runners.
 Stop on uncertain cost or access. No paid fallback.
 
 Use atomic mkdir of hex-factory.lock under the absolute shared Git directory
-(git rev-parse --path-format=absolute --git-common-dir). Only its creator
+(/usr/bin/git rev-parse --path-format=absolute --git-common-dir). Only its creator
 may proceed. Hold through the run, remove only the empty directory on exit.
 If busy, end. A stale lock requires owner inspection. Compare fresh admission
 with the original before each mutation. A changed state ends the run.
@@ -51,6 +51,27 @@ After creating the branch admission will hold. Before opening the PR verify
 the only change was that exact remote branch at the tested SHA, main and
 authorization are unchanged, ticket is still eligible and no PR exists.
 Never overwrite or resume a partial publication automatically.
+
+## Mac runner
+
+Use Apple Git at /usr/bin/git throughout. Create a disposable linked worktree
+in the same repository as this trusted checkout. Keep the Python 3.11 virtual
+environment in hex-factory-env under the absolute shared Git directory.
+The tested Mac environment uses torch 2.5.1 and Godot 4.6 in Applications.
+Only the owner provisions the environment. From the trusted checkout run
+these commands with WORK set to the disposable worktree's absolute path.
+
+```sh
+python3.11 -B scripts/factory_runner.py --worktree "$WORK" doctor
+python3.11 -B scripts/factory_runner.py --worktree "$WORK" test
+```
+
+For integration checks append `--integration` to test. Serialize tests across
+worktrees. Exit 75 means busy. Wait for a later trigger and report a stale
+lock locally. Never delete someone else's lock. The runner puts Godot on
+PATH for subprocesses. The game suite needs a local ENet socket. If denied,
+report the restriction. Never bypass it or mark the check passed.
+For factory changes run the [Phase 2.5 rehearsal](phase25.md) separately.
 
 ## Build task hourly on the hour
 
@@ -77,11 +98,13 @@ rule and publication limits apply to every skill and subagent.
 4. Commit with the ticket reference. Use `code-review` against the admitted
    base SHA for standards and ticket compliance. Commit in-scope fixes and
    rerun affected tests. This review cannot authorize a merge or replace the
-   independent review task. Run scripts/ai doctor and scripts/ai test plus
+   independent review task. Run the Mac runner doctor and test commands plus
    focused checks per AGENTS.md on the final revision. Inspect errors and skips.
 
 Allow two local attempts in this run only. On persistent failure replace
-ready-for-agent with ready-for-human and record a concise safe blocker on the
+ready-for-agent with ready-for-human if available. If missing, remove
+ready-for-agent alone and report the missing label locally. Never create
+labels. Record a concise safe blocker on the
 ticket. Rework applies only after a PR exists. If unable to write, report locally and stop.
 Publish one non-draft PR from factory/N, recording tested SHA, checks and base.
 The PR triggers normal GitHub checks. The next review trigger sees the PR.
@@ -120,6 +143,10 @@ substituting actual PR number, full SHAs, verdict and categories.
 <!-- hex-findings:missing-test,scope -->
 ```
 
+A passing verdict requires `hex-verdict:pass`, `hex-findings:none` and a
+fourth line exactly `<!-- hex-axes:standards=pass,spec=pass -->`.
+Keep the two reports below this header. Do not include any further markers.
+
 Choose rework only for concrete, reproducible findings within the approved
 scope. Choose owner for disputed requirements, sensitive changes or decisions
 that need human review. Choose pass with none for a clean result. Use stable
@@ -141,8 +168,21 @@ weakened assertions or expensive workloads. Escalate any doubt.
 
 After posting, recheck admission, comments, unresolved threads, passing CI,
 base, head and scope. Require no new input except this run's own comment.
-Use gh pr merge with --squash and --match-head-commit HEAD_SHA, never admin,
-auto-merge or a deferred merge. Verify merged state and ticket closure.
+Record review_context before posting. Keep both Git objects locally in
+the trusted checkout. Normal admission holds a reviewed pair. Only this
+run may supply its new numeric comment ID and original context to the
+following command from the trusted checkout.
+
+```sh
+python3.11 -B scripts/merge_gate.py PR BASE_SHA HEAD_SHA REVIEW_COMMENT_ID REVIEW_CONTEXT
+```
+
+The command verifies the exact pass, check provenance, current inputs and
+regular text diff, then requests a head-bound squash and verifies closure.
+Additional checks outside the two known workflows require owner review.
+Never call a merge command directly, use admin, retry or defer a merge.
+GitHub main remains unprotected. A concurrent base update after the final
+read is possible. Inspect the resulting merge before relying on it.
 If anything fails after posting, leave to owner. A completed ticket admits
 the next approved ticket on the next build trigger. At the end, report the
 milestone outcome and outstanding decisions once. No run waits for a person.
@@ -172,7 +212,7 @@ Never run PR code before inspecting the diff and confirming trusted provenance.
    implement and diagnosing-bugs skills to isolate the cause. Use tdd for
    behavioral fixes at the agreed boundary. Change only the named defects.
    Commit with the ticket reference. Use code-review against the prior head,
-   then run focused checks and the full build checks on the final revision.
+   then run focused checks and the Mac runner doctor and test commands on the final revision.
    A failed local fix goes to the owner. No speculative second push.
 4. Verify unchanged claimed admission and remote SHA immediately before a
    single fast-forward push to the existing factory/N branch. Never force,
@@ -215,8 +255,13 @@ A factory improvement requires owner review even when its diff is small.
 
 ## Plan task every six hours at 00:45, 06:45, 12:45 and 18:45 local
 
-Run `python3 scripts/factory.py plan`. Completion of the approved work tickets
-makes planning eligible. Compare the full milestone scope with the approved
+Run `python3.11 -B scripts/factory.py plan`. Completion of the approved work tickets
+makes planning eligible only after verifying a linked merged PR into main
+whose merge commit is on main for each engineering ticket. Only the owner
+can record a nonempty delivery_exception reason on main for a ticket.
+Open approved retro work still holds planning if its ready label is removed
+or pickup is disabled. Explicitly defer via owner removal of the approval
+or closure as not planned. Compare the full milestone scope with the approved
 list, merged revisions, checks, acceptance criteria, negative results and safe
 evidence summaries. A missing deliverable, failed objective or inconclusive
 measurement calls for a recovery proposal. Never infer success from closure.
@@ -273,7 +318,7 @@ approves the next scope separately on main. Nothing activates research.
 
 ## Retro task daily at 15:15 local
 
-Run `python3 scripts/factory.py retro`. Check for activity across all three
+Run `python3.11 -B scripts/factory.py retro`. Check for activity across all three
 perspectives since the last retro, looking back up to seven days. End quietly
 if all three were inactive. Report once per local date on the milestone ticket.
 At milestone close, review the full milestone and build on prior daily reports.
