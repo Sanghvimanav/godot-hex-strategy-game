@@ -55,8 +55,32 @@ Never overwrite or resume a partial publication automatically.
 
 ## Build task hourly on the hour
 
-The hourly trigger admits one implement result. Use scripts/ai doctor and
-scripts/ai test plus focused checks per AGENTS.md. Inspect errors and skips.
+The hourly trigger admits one implement result. Read the applicable skills
+from `~/.codex/skills/<name>/SKILL.md`. If a required skill is unavailable,
+report the local blocker and end. The shared lock, one-ticket scope, no-merge
+rule and publication limits apply to every skill and subagent.
+
+1. Use `implement` for the admitted ticket. Fetch the ticket and linked
+   specification with gh. Record the title, acceptance criteria and approved
+   scope in the run log. Resolve facts from the code and project decisions.
+2. For a multi-ticket specification, use `implement-spec` to check dependencies
+   and coordinate this ticket alone. Verify that all prerequisites are met.
+   Delegate this ticket to one fresh implementer using `implement` in the
+   isolated worktree at the admitted base. Keep publication with the outer
+   task. Leave sibling tickets for later admissions. Skip integration branches,
+   merges, draft PRs and direct ticket closure.
+3. Use `tdd` for behavior changes and regressions. Record the public test
+   boundary from the approved scope or accepted specification and what it
+   covers. If the boundary is unclear, follow the blocker protocol with a
+   recommendation. Verify one failing behavior, implement the smallest
+   passing change, then repeat. Expected red tests do not consume a retry.
+   For prose-only work verify the changed claims and links.
+4. Commit with the ticket reference. Use `code-review` against the admitted
+   base SHA for standards and ticket compliance. Commit in-scope fixes and
+   rerun affected tests. This review cannot authorize a merge or replace the
+   independent review task. Run scripts/ai doctor and scripts/ai test plus
+   focused checks per AGENTS.md on the final revision. Inspect errors and skips.
+
 Allow two local attempts in this run only. On persistent failure replace
 ready-for-agent with ready-for-human and record a concise safe blocker on the
 ticket. No automatic rework. If unable to write, report locally and stop.
