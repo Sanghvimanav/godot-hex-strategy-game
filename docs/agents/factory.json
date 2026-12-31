@@ -2,6 +2,12 @@
   "active": true,
   "event_dispatch": true,
   "milestone_ticket": 319,
+  "science": {
+    "grant": 325,
+    "ticket": 266,
+    "generation": 1,
+    "independent_of": [320]
+  },
   "retro_auto_approval": true,
   "retro_auto_merge": true,
   "tickets": [
