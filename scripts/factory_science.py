@@ -191,7 +191,7 @@ def execute(worker, proposal, review):
     publish(f"Completed {fingerprint}. {games} launches including replay, {seconds}s, USD 0. "
             f"{stats['unique']} unique training decisions ({3600*stats['unique']/seconds:.1f}/worker-hour), "
             f"{stats['changed']} differed from proposal. {stats['caps']} caps excluded. "
-            f"Held actor NLL by opening, parent {stats['parent']}, child {stats['child']}. "
+            f"Held actor NLL and autonomous exact joint hits by opening, parent {stats['parent']}, child {stats['child']}. "
             f"Decision — {stats['decision']}. No strength or promotion claim.")
 
 
@@ -209,7 +209,9 @@ def cycle():
     write(FOLDER / "frozen.json", proposal)
     publish(f"Independent scientific review passed for {fingerprint} on {revision}. "
             "C0 A, frozen handwritten evaluation and replies, 4 train and 2 held geometries, "
-            "32 SGD updates. Stop unless both held losses fall. No strength claim.")
+            "32 SGD updates. Stop on any cap or fewer than two disagreements per faction and opening. "
+            "Require net independent joint-plan gains for each faction and lower NLL on each held "
+            "opening. No strength claim.")
     current, environment = admission(worker)
     if encode(propose(FOLDER, current, environment, TICKETS, created)) != encode(proposal):
         raise ValueError("proposal changed")

@@ -70,17 +70,57 @@ def targets(games):
                         or chosen != team_digest(turn[side + "_actions"])):
                     raise ValueError("invalid target")
                 if actor_targets(row):
-                    yield key, row, chosen != team_digest(model["actions"])
+                    row["labels"]["parent_plan"] = team_digest(model["actions"])
+                    yield key, row, chosen != row["labels"]["parent_plan"]
+
+
+def coverage(rows, minimum):
+    counts = dict.fromkeys(SIDES, 0)
+    for row in rows:
+        labels = row["labels"]
+        proposal = labels["proposal"]
+        chosen = proposal["plans"][proposal["selected_rank"]]["actions"]
+        if team_digest(chosen) != labels["parent_plan"]:
+            counts[row["state"]["observer_group"]] += 1
+    if min(counts.values()) < minimum:
+        raise ValueError("insufficient search disagreement per side and opening")
+    return counts
+
+
+def joint_scores(group, decode, *, parent):
+    # No recorded teammate choices enter either sweep of the deployed decoder.
+    hits = dict.fromkeys(SIDES, 0)
+    for row in group:
+        predicted = team_digest(decode(row["state"], row["inputs"], row["turn"]))
+        labels = row["labels"]
+        if parent and predicted != labels["parent_plan"]:
+            raise ValueError("parent decoder disagrees with Godot")
+        proposal = labels["proposal"]
+        chosen = proposal["plans"][proposal["selected_rank"]]["actions"]
+        hits[row["state"]["observer_group"]] += int(predicted == team_digest(chosen))
+    return hits
+
+
+def decision(stats):
+    # On identical rows the change in hits is corrections minus regressions.
+    for before, after in zip(stats["parent"], stats["child"], strict=True):
+        if (after["nll"] >= before["nll"]
+                or any(after["joint"][side] <= before["joint"][side] for side in SIDES)):
+            return "stop"
+    return "propose paired evaluation"
 
 
 def collect(protocol, folder, descriptor, poll, deadline):
     batches, traces, seen = {}, {}, set()
     changed = caps = 0
+    disagreements = []
     for split in ("train", "held"):
         current = set()
         for seed in protocol["pools"][split]:
             games, traces[str(seed)] = generate(seed, folder, descriptor, poll, deadline)
             caps += sum(game["status"] == "turn_limit" for game in games)
+            if caps:
+                raise ValueError("capped game invalidates feasibility test")
             batch = batches[seed] = {}
             for key, row, differs in targets(games):
                 if key in seen:
@@ -89,14 +129,13 @@ def collect(protocol, folder, descriptor, poll, deadline):
                     batch[key] = row
                     current.add(key)
                     changed += int(differs and split == "train")
-            if not batch:
-                raise ValueError("no terminal examples for geometry")
+            disagreements.append(coverage(batch.values(), protocol["min_disagreements"]))
         seen.update(current)
     train = {k: v for seed in protocol["pools"]["train"] for k, v in batches[seed].items()}
     if len(train) < protocol["batch"] or not changed:
         raise ValueError("insufficient search signal")
     held = [list(batches[s].values()) for s in protocol["pools"]["held"]]
-    return train, held, dict(traces=traces, changed=changed, caps=caps, unique=len(train))
+    return train, held, dict(traces=traces, disagreements=disagreements, changed=changed, caps=caps, unique=len(train))
 
 
 def fit(folder, record, poll, deadline):
@@ -114,7 +153,12 @@ def fit(folder, record, poll, deadline):
     optimizer = torch.optim.SGD(net.parameters(), lr=protocol["rate"])
     rng = random.Random(protocol["sampler_seed"])
 
-    def evaluate():
+    def decode(state, inputs, turn):
+        poll()
+        board = spatial_policy.encode(state, inputs, turn)
+        return spatial_policy._decode(parent, net, state, inputs, board)["actions"]
+
+    def evaluate(is_parent):
         losses = []
         with torch.no_grad():
             for group in held:
@@ -124,10 +168,11 @@ def fit(folder, record, poll, deadline):
                     loss, _, actors = measure(net, [prepare(row, 0)])
                     total += float(loss) * actors
                     count += actors
-                losses.append(total / count)
+                hits = joint_scores(group, decode, parent=is_parent)
+                losses.append(dict(nll=total / count, joint=hits, decisions=len(group)))
         return losses
 
-    stats["parent"] = evaluate()
+    stats["parent"] = evaluate(True)
     rows = list(train.values())
     for _ in range(protocol["updates"]):
         poll()
@@ -138,9 +183,8 @@ def fit(folder, record, poll, deadline):
             raise ValueError("nonfinite objective")
         loss.backward()
         optimizer.step()
-    stats["child"] = evaluate()
-    stats["decision"] = ("propose paired evaluation" if all(
-        c < p for c, p in zip(stats["child"], stats["parent"], strict=True)) else "stop")
+    stats["child"] = evaluate(False)
+    stats["decision"] = decision(stats)
     weights = {k: v.tolist() for k, v in net.state_dict().items()}
     source = record["pipeline"]["training_source_ids"][0]
     child = dict(parent, source_id=source, datasets={**parent["datasets"], source: {str(s): stats["traces"][str(s)] for s in protocol["pools"]["train"]}},
