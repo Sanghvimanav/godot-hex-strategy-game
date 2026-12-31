@@ -566,8 +566,12 @@ before dispatch. Schedule no follow-up automatically. Investigate a hold or
 interruption on #266 and reconcile the controller before any new protocol.
 
 Count both seats and replay against the 24-game reservation. The 30-minute
-cap includes import, generation and fitting. Exclude capped games, preserve
-seat outcomes and compare actor loss on both held starts. Report the fit in
+cap includes import, generation and fitting. Stop on any capped game. Require at least two distinct decisions where search
+disagrees with the parent for each faction on every opening. Preserve seat
+outcomes. Decode plans from observations and legal options alone, checking
+parent parity against Godot. Only propose paired evaluation if exact joint
+matches increase for each faction on each held start and conditional actor
+loss also falls on both starts. Report the fit in
 the private in-progress Experiment pending #266 evaluation. No value head
 changes here. Loss alone cannot demonstrate improvement. Keep the paired
 fresh comparison, creator stop, owner promotion and release gates unchanged.

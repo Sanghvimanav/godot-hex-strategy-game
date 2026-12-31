@@ -113,3 +113,33 @@ class Science(unittest.TestCase):
             with patch.object(factory, "gh", side_effect=["a"*40, ticket]):
                 with self.assertRaisesRegex(ValueError, "previous measurement"):
                     science.admission(self.worker)
+
+
+class SearchSignal(unittest.TestCase):
+    def test_disagreements_and_independent_decoding(self):
+        from science_fit import coverage, joint_scores, team_digest
+        prior, target = [{"unit_id": 1, "x": 1}], [{"unit_id": 1, "x": 2}]
+        rows = [dict(state=dict(observer_group=side), inputs={}, turn=turn,
+                     labels=dict(parent_plan=team_digest(prior), proposal=dict(
+                         selected_rank=0, plans=[dict(actions=target)])))
+                for turn in (1, 2) for side in ("terran", "zerg")]
+        with self.assertRaisesRegex(ValueError, "insufficient"):
+            coverage(rows[:-1], 2)
+        self.assertEqual(coverage(rows, 2), dict(terran=2, zerg=2))
+        def independent(state, inputs, turn):
+            self.assertEqual(set(state), {"observer_group"})
+            self.assertEqual(inputs, {})
+            return target
+        with self.assertRaisesRegex(ValueError, "parent decoder"):
+            joint_scores(rows, independent, parent=True)
+        self.assertEqual(joint_scores(rows, independent, parent=False), dict(terran=2, zerg=2))
+
+    def test_aggregate_or_conditional_gain_cannot_mask_regression(self):
+        from science_fit import decision
+        baseline = dict(nll=2, joint=dict(terran=2, zerg=1))
+        improved = dict(nll=1, joint=dict(terran=3, zerg=2))
+        stats = dict(parent=[baseline, baseline], child=[improved, improved])
+        self.assertEqual(decision(stats), "propose paired evaluation")
+        for failed in (dict(nll=2), dict(joint=dict(terran=10, zerg=0)), dict(joint=baseline["joint"])):
+            stats["child"][1] = improved | failed
+            self.assertEqual(decision(stats), "stop")
