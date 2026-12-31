@@ -51,6 +51,10 @@ def allocate(prior):
     groups = dict(train=take("training", "vanguard", 4), held=take("training", "back_line", 2))
     for pool, count in (("development", 1), ("diagnostic", 1), ("selection", 6), ("v22", 1)):
         groups[pool] = take("validation", "deep_wing", count) + take("validation", "midfield", count)
+    from phase1_demos import check_independent
+    for snapshot in history["practice"]:
+        check_independent(snapshot, [dict(opening(s)["initial"], arena_metadata=dict(scenario_seed=s))
+                                     for ids in groups.values() for s in ids])
     pools = dict(training=groups["train"] + groups["held"],
                  **{key: groups[key] for key in ("development", "diagnostic", "selection", "v22")})
     reserve_openings({k: [opening(s)["initial"] for s in ids] for k, ids in pools.items()}, history)

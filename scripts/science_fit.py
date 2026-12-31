@@ -152,4 +152,19 @@ def fit(folder, record, poll, deadline):
                  plan_sha256=digest(encode(record)))
     write(folder / "metrics.json", stats)
     poll()
+    child["metrics_sha256"] = digest(encode(stats))
     return encode(child)
+
+
+def verify_evidence(folder, child, record):
+    stats = json.loads((folder / "metrics.json").read_bytes())
+    if digest(encode(stats)) != json.loads(child)["metrics_sha256"]:
+        raise ValueError("changed metrics")
+    pools = record["frozen_conditions"]["protocol"]["pools"]
+    for seed in pools["train"] + pools["held"]:
+        trace = folder / f"{seed}-play/result.json"
+        replay = folder / f"{seed}-replay/result.json"
+        if (digest(trace.read_bytes()) != stats["traces"][str(seed)]
+                or json.loads(replay.read_bytes()) != {"verified": True}):
+            raise ValueError("changed replay evidence")
+    return stats

@@ -13,7 +13,7 @@ from factory_research import PRIVATE, ROOT, GODOT, eligible, ticket_digest
 from research_execution import local_conditions, private_root, remaining, run
 from research_learning import Training
 from science_protocol import REQUEST, propose, encode, digest
-from science_fit import fit, write
+from science_fit import fit, write, verify_evidence
 
 HOME = Path.home() / "Library/Application Support/HexFactory"
 FOLDER = HOME / "s01"
@@ -37,6 +37,7 @@ def authority():
         raise ValueError("standing grant disabled")
 
 
+@factory.verified_reads
 def admission(worker):
     authority()
     private_root(worker.controller)
@@ -44,13 +45,17 @@ def admission(worker):
     if (config["active"] is not True or config["milestone_ticket"] != 319
             or config.get("science") != dict(grant=325, ticket=266, generation=1, independent_of=[320])
             or [item["number"] for item in config["tickets"]] != [321, 320]
-            or any(factory.checkpoint_gate(entry) for entry in config["tickets"])
             or git("status", "--porcelain") or git("remote", "get-url", "origin")
             != "https://github.com/" + factory.PROJECT + ".git"):
         raise ValueError("factory hold")
     revision = git("rev-parse", "HEAD")
     if revision != factory.gh("api", f"repos/{factory.PROJECT}/commits/main", "--jq", ".sha | @json"):
         raise ValueError("runner update required")
+    previous = factory.gh("issue", "view", "321", "-R", factory.PROJECT, "--json",
+                          "number,state,stateReason,title,body")
+    if (previous["state"] != "CLOSED" or previous["stateReason"] != "COMPLETED"
+            or factory.completion_gate(config["tickets"][0], previous, revision)):
+        raise ValueError("unverified previous measurement")
     for number, expected in TICKETS.items():
         issue = factory.gh("issue", "view", number, "-R", factory.PROJECT, "--json",
                            "number,title,body,state,labels,assignees,closedByPullRequestsReferences,blockedBy")
@@ -141,10 +146,15 @@ def execute(worker, proposal, review):
         try:
             poll()
             project = FOLDER / "game"
-            git("checkout-index", "--all", "--prefix=" + str(project) + "/")
+            project.mkdir()
+            archive = FOLDER / "source.tar"
+            revision = record["frozen_conditions"]["code_revision"].removeprefix("git:")
+            git("archive", "--format=tar", "--output=" + str(archive), revision, "hex-strategy-game")
+            subprocess.run(["/usr/bin/tar", "-xf", archive, "-C", project], check=True, timeout=30)
             run([GODOT, "--headless", "--path", str(project / "hex-strategy-game"), "--import"],
                 FOLDER, poll, deadline)
             child = fit(FOLDER, record, poll, deadline)
+            stats = verify_evidence(FOLDER, child, record)
             storage = PRIVATE / "checkpoints"
             storage.mkdir(exist_ok=True)
             if storage.is_symlink():
@@ -164,7 +174,6 @@ def execute(worker, proposal, review):
                if event["action"] == "finish" and event["attempt"] == REQUEST.attempt]
     if finish["failed"] is not False or finish["checkpoint"] != checkpoint:
         raise ValueError("unverified settlement")
-    stats = json.loads((FOLDER / "metrics.json").read_bytes())
     write(FOLDER / "child-receipt.json", dict(checkpoint=checkpoint, seconds=seconds, games=games,
                                        protocol=fingerprint, stats=stats))
     from experiment_records import validate_record

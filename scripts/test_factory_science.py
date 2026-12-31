@@ -21,10 +21,11 @@ class Science(unittest.TestCase):
         self.worker.controller.start("fixture")
         self.enterContext(patch.multiple(science, PRIVATE=self.root, FOLDER=self.folder))
         self.enterContext(patch.object(science, "git"))
+        self.enterContext(patch.object(science.subprocess, "run"))
         self.enterContext(patch.object(science, "publish"))
         self.enterContext(patch.object(science, "run"))
         self.fit = self.enterContext(patch.object(science, "fit"))
-        history = dict(reserved=[], comparison=[], rehearsal=[], calibration=[])
+        history = dict(practice=[], reserved=[], comparison=[], rehearsal=[], calibration=[])
         with patch.object(protocol, "select", return_value={}), patch.object(
                 protocol, "checked", return_value=dict(history=history, pools={})):
             self.plan = protocol.propose(self.folder, "a"*40, {}, {}, science.now().isoformat())
@@ -48,9 +49,18 @@ class Science(unittest.TestCase):
         def fixture(folder, record, poll, deadline):
             for _ in range(12):
                 poll(2)
-            science.write(folder / "metrics.json", dict(unique=16, changed=2, caps=0,
-                          parent=[1, 1], child=[1, 1], decision="stop"))
-            return b"fixture"
+            traces = {}
+            pools = record["frozen_conditions"]["protocol"]["pools"]
+            for seed in pools["train"] + pools["held"]:
+                for mode in ("play", "replay"):
+                    target = folder / f"{seed}-{mode}"
+                    target.mkdir()
+                    science.write(target / "result.json", {"verified": True})
+                traces[str(seed)] = science.digest(science.encode({"verified": True}))
+            stats = dict(unique=16, changed=2, caps=0, traces=traces,
+                         parent=[1, 1], child=[1, 1], decision="stop")
+            science.write(folder / "metrics.json", stats)
+            return science.encode(dict(metrics_sha256=science.digest(science.encode(stats))))
         self.fit.side_effect = fixture
         self.execute()
         self.assertEqual(self.worker.report()["games"]["used"], 24)
@@ -85,3 +95,21 @@ class Science(unittest.TestCase):
         (self.folder / "parent.json").write_text("{}")
         with self.assertRaisesRegex(ValueError, "changed evidence"):
             protocol.select(self.folder)
+
+    def test_metrics_tampering_fails_before_successful_settlement(self):
+        science.write(self.folder / "metrics.json", {})
+        self.fit.return_value = science.encode(dict(metrics_sha256="0"*64))
+        with self.assertRaisesRegex(ValueError, "changed metrics"):
+            self.execute()
+        self.assertTrue(self.worker.controller.read_snapshot()["events"][-1]["failed"])
+        self.assertFalse((self.folder / "child-receipt.json").exists())
+
+    def test_reopened_or_edited_prior_measurement_stops_admission(self):
+        from factory_science import factory
+        self.enterContext(patch.object(science, "git", side_effect=[
+            "", "https://github.com/" + factory.PROJECT + ".git", "a"*40]*2))
+        for ticket in [dict(state="OPEN"), dict(state="CLOSED", stateReason="COMPLETED",
+                       number=321, title="edited", body="changed")]:
+            with patch.object(factory, "gh", side_effect=["a"*40, ticket]):
+                with self.assertRaisesRegex(ValueError, "previous measurement"):
+                    science.admission(self.worker)
