@@ -536,3 +536,38 @@ summarizes the exit and deferred tickets only. No further routine training.
 Follow the existing resumption criteria and require new owner approval.
 A lower result permits the remaining approved queue, never automatic research.
 This gate affects factory admission only. It cannot stop an external controller.
+
+### Standing scientific authority for S01
+
+The owner delegated parent selection, protocol freeze and bounded neural fitting
+under [#325](https://github.com/Sanghvimanav/godot-hex-strategy-game/issues/325).
+The separate science entry on main authorizes one generation for #266 under
+#319. It supersedes the separate per-fit owner decision above for this scope.
+The offline synthetic validator #320 is independent. Its authorizations stay
+unchanged. S01 uses the live controller's checks and verifies actual provenance.
+Neither the comparison task nor an engineering label grants training authority.
+
+On the Mac use the trusted runner's Python 3.11 environment with
+`-B scripts/factory_science.py`. Provision the private sibling s01 directory
+with the pinned parent.json, receipt.json and allocation.json from Phase 2
+and the enabled file containing `319/266/S01`. No private inputs go in Git.
+The shared lock excludes other active workers. An existing proposal ends
+subsequent runs. Keep the controller journal and this directory across restarts.
+Remove enabled or stop the controller for immediate revocation. Closing #325
+or putting #266 on human hold blocks new admission.
+
+A is the reproducible 1,000-update C0 reference with handwritten replies and
+evaluation. B's apparent lead depended on one opening. Hold both components
+fixed while testing whether the policy can absorb its own search choices.
+A fresh read-only reviewer checks the proposal fingerprint and evidence,
+including symmetry exclusions and held families. Only an unqualified pass
+can freeze it. Recheck main, tickets, controller, runtime and private inputs
+before dispatch. Schedule no follow-up automatically. Investigate a hold or
+interruption on #266 and reconcile the controller before any new protocol.
+
+Count both seats and replay against the 24-game reservation. The 30-minute
+cap includes import, generation and fitting. Exclude capped games, preserve
+seat outcomes and compare actor loss on both held starts. Report the fit in
+the private in-progress Experiment pending #266 evaluation. No value head
+changes here. Loss alone cannot demonstrate improvement. Keep the paired
+fresh comparison, creator stop, owner promotion and release gates unchanged.
