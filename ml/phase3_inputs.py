@@ -54,6 +54,8 @@ def validate_manifest(manifest: object) -> list[dict[str, str]]:
     revision = manifest.get("source_revision")
     if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{40}", revision):
         reject("source_revision", "expected full lowercase Git revision")
+    elif revision == "0" * 40:
+        reject("source_revision", "Git null object ID is not a revision")
     if not _unique_list(manifest.get("opponent_sha256s"), _digest):
         reject("opponent_sha256s", "expected distinct fixed opponent digests")
     if not _unique_list(manifest.get("seeds"), lambda n: _integer(n, 0)):

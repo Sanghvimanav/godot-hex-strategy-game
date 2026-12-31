@@ -35,6 +35,7 @@ class Phase3InputsTest(unittest.TestCase):
             ("parent_sha256", "latest"),
             ("parent_sha256", "g" * 64),
             ("source_revision", "deadbee"),
+            ("source_revision", "0" * 40),
             ("opponent_sha256s", ["current"]),
             ("opponent_sha256s", []),
             ("seeds", [True]),
@@ -83,6 +84,7 @@ class Phase3InputsTest(unittest.TestCase):
         valid = json.dumps(proposal())
         for payload, success in [
             (valid, True),
+            (json.dumps(dict(proposal(), source_revision="0" * 40)), False),
             ("{", False),
             ("null", False),
             (json.dumps(dict(proposal(), replay="skip")), False),
