@@ -43,7 +43,7 @@ Each milestone plan and substantive retro compares the actual code and latest ga
 
 Before proposing or running an experiment, name the gameplay failure and the decision each outcome could change. Check earlier results and cheaper replay evidence first. Identify what differs from failed or inconclusive attempts. Verify that the proposed intervention actually changes behavior before attributing a score change to it. Stop redundant sampling when the mechanism never fires or the next measurement cannot change the decision. Record limitations, cost, uncertainty and the next discriminating test. Never broaden an authorization to pursue it.
 
-If the first outstanding ticket requires human input, preserve the hold and end the run. An idle event listener can still check admission. Never generate filler work, repeat an outstanding request or skip a dependency.
+Ordered rosters stop at the first outstanding ticket. Only an owner-reviewed [independent group](factory-events.md#independent-preparation) can select a different ticket, preserving every blocked ticket's hold. An idle event listener can still check admission. Never generate filler work, repeat an outstanding request or skip a dependency.
 
 For lower latency use [GitHub events on the Mac](factory-events.md) instead
 of the three engineering timers. Keep both modes off during migration.
@@ -53,7 +53,7 @@ Select local checks from the final Git diff as described below.
 ## Shared protocol
 
 For build and review run `python3.11 -B scripts/factory.py` in the trusted factory checkout. It only
-reads GitHub and verifies any completed comparisons against local evidence. Take the first incomplete approved ticket. Never skip a hold.
+reads GitHub and verifies any completed comparisons against local evidence. Use the admitted ticket. Preserve every hold. For independent event groups use the dispatch result throughout the run.
 Verify the ticket still matches scope, every textual dependency is complete,
 and no other branch, linked PR or maintainer discussion conflicts. Check that
 the project remains public and the existing checks use free standard runners.

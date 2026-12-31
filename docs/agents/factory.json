@@ -215,5 +215,19 @@
       "scope": "Build the offline Phase 3 input validator and tests for #266 using synthetic fixtures only. New standalone ml/phase3_inputs.py and ml/tests/test_phase3_inputs.py only. No measured work, training, private reads, network, changes to existing code, activation or changes to rules. Owner review before merge.",
       "auto_merge_files": []
     }
-  ]
+  ],
+  "independent": {
+    "comparison": 321,
+    "wake_comparison": true,
+    "preparations": [
+      {
+        "number": 320,
+        "ticket_sha256": "a1cdcc1492efd4b7443a83c3d84e6895e3cbe671b93c91739bedf139a3f43b60",
+        "paths": [
+          "ml/phase3_inputs.py",
+          "ml/tests/test_phase3_inputs.py"
+        ]
+      }
+    ]
+  }
 }
