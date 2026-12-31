@@ -551,8 +551,7 @@ On the Mac use the trusted runner's Python 3.11 environment with
 `-B scripts/factory_science.py`. Provision the private sibling s01 directory
 with the pinned parent.json, receipt.json and allocation.json from Phase 2
 and the enabled file containing `319/266/S01`. No private inputs go in Git.
-The shared lock excludes other active workers. An existing proposal ends
-subsequent runs. Keep the controller journal and this directory across restarts.
+The shared lock excludes other active workers. A verified, unmeasured scientific hold can enter the revision process below. Keep the controller journal and this directory across restarts.
 Remove enabled or stop the controller for immediate revocation. Closing #325
 or putting #266 on human hold blocks new admission.
 
@@ -566,8 +565,35 @@ before dispatch. Schedule no follow-up automatically. Investigate a hold or
 interruption on #266 and reconcile the controller before any new protocol.
 
 Count both seats and replay against the 24-game reservation. The 30-minute
-cap includes import, generation and fitting. Exclude capped games, preserve
-seat outcomes and compare actor loss on both held starts. Report the fit in
+cap includes import, generation and fitting. Stop on any capped game. Require at least two distinct decisions where search
+disagrees with the parent for each faction on every opening. Preserve seat
+outcomes. Decode plans from observations and legal options alone, checking
+parent parity against Godot. Only propose paired evaluation if exact joint
+matches increase for each faction on each held start and conditional actor
+loss also falls on both starts. Report the fit in
 the private in-progress Experiment pending #266 evaluation. No value head
 changes here. Loss alone cannot demonstrate improvement. Keep the paired
 fresh comparison, creator stop, owner promotion and release gates unchanged.
+
+#### Scientific rework before measurement
+
+Under #325 the Mac can revise the held #266 protocol without another owner
+decision. The original proposal and verdict are pinned by content. Each
+revision gets a private directory, a new fingerprint, and a fresh read-only
+scientific reviewer. The reviewer sees prior concerns as evidence and checks
+all seven criteria again. Only a live unanimous pass on unchanged inputs can
+freeze a proposal. Each submission and decision goes on #266.
+
+The runner applies stricter controls from [the revision rules](../../scripts/science_rework.py).
+It checks C0 cell and attention inputs even when raw observer histories differ.
+It rejects conflicting labels and overlap across splits. Both plans must have
+completed refinement on the same replies. A tied worst score requires a clear
+average advantage. Further target concerns require a strict worst-score gain.
+Utility concerns raise the disagreement threshold and then require preservation
+of every previously correct held plan. These controls accumulate.
+
+Stop after three submissions, an unsupported finding, exhausted controls,
+a partial run, or any attempted measurement. Preserve evidence for inspection.
+Never repeat an unchanged proposal or use a stored pass. This authority covers
+the first S01 generation only. It cannot edit its own scripts, change resource
+limits, retry measured work, alter promotion criteria or grant new permissions.

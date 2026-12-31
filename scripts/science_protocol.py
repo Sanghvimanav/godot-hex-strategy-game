@@ -71,7 +71,7 @@ def propose(folder, revision, runtime, tickets, created):
     plan.update(experiment_id=EXP, created_at=created,
                 hypothesis="A C0 child can better predict search choices on unseen Back-line starts.",
                 controlled_change="Fit the proposal alone to its parent's replayed joint decisions.",
-                next_decision="Stop unless held loss falls across both openings. No strength claim.",
+                next_decision="Require net joint gains for both factions and lower NLL on both openings. No strength claim.",
                 data_sources=[dict(source_id=source, role="self_play_training"),
                               dict(source_id=fixture, role="familiar_evaluation")])
     plan["pipeline"].update(started_at=created, training_source_ids=[source])
@@ -87,11 +87,14 @@ def propose(folder, revision, runtime, tickets, created):
                       train="Vanguard", held="Back-line", selection="Deep Wing and Midfield",
                       checked_pools=list(groups)), ticket_hashes=tickets, lineage=lineage, runtime=runtime,
                                 receipt=RECEIPT, history=ALLOCATION, pools=groups,
-                                target="Replay published legal joint choice, deterministic engine ties, no visits",
-                                labels="seat score 1/0/0.5, exclude 60-turn caps and duplicates",
+                                target="Replay legal joint choices. Exclude interrupted or tied refinement, require parent comparison. No visits",
+                                labels="seat score 1/0/0.5, stop on any 60-turn cap, deduplicate C0 features and reject conflicting labels",
                                 optimizer="SGD", rate=0.01, updates=32, batch=16, sampler_seed=266,
-                                guard="Require changed search targets and 16 unique train decisions",
-                                evaluation="Mean actor NLL per held geometry, fixed replies and handwritten value. "
+                                min_disagreements=2,
+                                guard="Require two unique disagreements per side on every opening and 16 train rows",
+                                evaluation="Require independent two-sweep decoder parity with Godot parent and "
+                                "net exact joint hits gained for each faction on each held geometry plus lower "
+                                "conditional actor NLL per geometry. Feasibility only, fixed replies and value. "
                                 "Later paired parent matches on selection only, swap factions, report caps, "
                                 "timing and uncertainty by opening before any creator test."))
     frozen["execution"]["decision_time_budget_ms"] = 5000
