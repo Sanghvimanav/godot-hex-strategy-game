@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,8 +11,70 @@ try:
     from ml.tests.test_full_game_gate import sample, gate
 except ModuleNotFoundError:
     from test_full_game_gate import sample, gate
+import ai_cli
 import confirmation
+import economy_transfer as transfer
 import sentinel_screen
+
+
+class PublicExecutableTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).absolute()
+        self.override = self.root / "Godot 4.6.app/Contents/MacOS/CustomEngine"
+        self.override.parent.mkdir(parents=True)
+        self.fallback = self.root / "bin/godot"
+        self.fallback.parent.mkdir()
+        for binary in (self.override, self.fallback):
+            binary.touch(mode=0o755)
+        self.suite = transfer.TransferSuite()
+        self.pair = dict(seed=102, suite=self.suite.public, cap=1, roster=sentinel_screen.roster()["terran"],
+                         initial=transfer._initial(102), family=transfer.FAMILIES[102 % 3], games=[])
+
+    def worker(self, command, **kwargs):
+        mode = json.loads(Path(command[-2]).read_text())["mode"]
+        self.assertIn(mode, ("rehearse", "recheck"))
+        # Stop at the recheck process boundary before evidence processing.
+        if mode == "recheck":
+            return subprocess.CompletedProcess(command, 1, stdout="")
+        Path(command[-1]).write_text(json.dumps(self.pair))
+        return subprocess.CompletedProcess(command, 0, stdout="")
+
+    def test_public_workers_use_doctor_executable(self):
+        for override, search in ((self.override, self.root), (self.override, self.fallback.parent),
+                                 (None, self.fallback.parent)):
+            with self.subTest(override=override, search=search), tempfile.TemporaryDirectory() as temp, \
+                    patch.dict(os.environ, PATH=str(search)), \
+                    patch("subprocess.check_output", return_value="4.6.stable") as version, \
+                    patch("subprocess.run", side_effect=self.worker) as run:
+                if override is None:
+                    os.environ.pop("GODOT", None)
+                else:
+                    os.environ["GODOT"] = str(override)
+                expected = ai_cli.godot()
+                self.assertEqual(expected, str(override or self.fallback))
+                version.reset_mock()
+                with self.assertRaisesRegex(ValueError, "invalid economy transfer recheck"):
+                    self.suite.rehearse(Path(temp))
+                with self.assertRaisesRegex(ValueError, "invalid economy transfer recheck"):
+                    self.suite.replay_saved(Path(temp), public=True)
+                self.assertEqual([call.args[0] for call in version.call_args_list],
+                                 [[expected, "--version"]] * 2)
+                self.assertEqual([(call.args[0][0], Path(call.args[0][-1]).name) for call in run.call_args_list],
+                                 [(expected, "rehearse.json"), (expected, "recheck.json"),
+                                  (expected, "recheck.json")])
+
+    def test_invalid_override_never_launches_public_children(self):
+        (self.root / "rehearse.json").write_text(json.dumps(self.pair))
+        with patch.dict(os.environ, GODOT=str(self.root / "missing"), PATH=str(self.fallback.parent)), \
+                patch("subprocess.check_output") as version, patch("subprocess.run", side_effect=self.worker) as run:
+            with self.assertRaisesRegex(ValueError, "GODOT"):
+                self.suite.rehearse(self.root)
+            with self.assertRaisesRegex(ValueError, "GODOT"):
+                self.suite.replay_saved(self.root, public=True)
+            version.assert_not_called()
+            run.assert_not_called()
 
 
 class TransferTest(unittest.TestCase):

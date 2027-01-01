@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 
+import ai_cli
 from full_game_dev import digest
 from handwritten_arena import PROJECT, ROLES, clean_revision
 from sentinel_screen import ARMS, roster
@@ -112,9 +113,10 @@ class TransferSuite:
 
     def rehearse(self, folder, *, multi_turn=False):
         """Exposed test pairs only. Cannot produce confirmation evidence."""
+        godot = ai_cli.godot()
         with (folder / "process.log").open("w") as log:
             seed = 104 if multi_turn else 102
-            manifest, traces = self._pair(folder, "godot", "public", seed, 45, log, public=True)
+            manifest, traces = self._pair(folder, godot, "public", seed, 45, log, public=True)
         # Exercise the same downstream verifier without relabelling a public
         # opening, manufacturing an approval, or touching a persistent ledger.
         import confirmation
@@ -148,10 +150,11 @@ class TransferSuite:
         """Rebuild a saved pair in a fresh process. Never dispatch planning on replay."""
         pair = json.loads((folder / ("rehearse.json" if public else "play.json")).read_bytes())
         revision = "public" if public else clean_revision()
+        godot = ai_cli.godot() if public else "godot"
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             with (work / "process.log").open("w") as log:
-                return self._verify(work, "godot", time.monotonic()+60, log, pair, pair["seed"], revision, public)
+                return self._verify(work, godot, time.monotonic()+60, log, pair, pair["seed"], revision, public)
 
     def _verify(self, folder, godot, deadline, log, pair, seed, revision, public):
         identity = self.public if public else self.identity
