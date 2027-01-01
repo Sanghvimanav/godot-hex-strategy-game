@@ -15,22 +15,39 @@ from proposal_r03 import arm_settings, fit_arms
 from sentinel_screen import roster
 
 
-def _validate_slot_history(history, run, controls, start):
+def _validate_slot_history(history, run, controls, start, applied):
+    if not isinstance(applied, list) or len(applied) != len(history):
+        raise ValueError("missing or extra applied turns")
     state = start
     for number, turn in enumerate(history, 1):
         after = turn.get("after") if isinstance(turn, dict) else None
         if not isinstance(after, str) or not re.fullmatch("[0-9a-f]{64}", after):
             raise ValueError("missing synthetic state digest")
+        record = applied[number - 1]
+        decision = record.get("decision_sha256") if isinstance(record, dict) else None
+        if not isinstance(decision, str) or not re.fullmatch("[0-9a-f]{64}", decision):
+            raise ValueError("missing applied decision digest")
+        transition = dict(run_id=run, turn=number, controls=controls, before=state,
+                          decision_sha256=decision, after=after, terminal=number == len(history))
+        if digest(record) != digest(transition):
+            raise ValueError("unmatched applied transition")
         # Exact rows exclude embedded decision replays, including turn["control"].
-        expected = dict(source="live", run_id=run, turn=number, controls=controls,
+        expected = dict(source="live", applied_sha256=digest(record), run_id=run,
+                        turn=number, controls=controls,
                         before=state, after=after, terminal=number == len(history))
         if digest(turn) != digest(expected):
             raise ValueError(f"mixed or inconsistent evidence in {run} turn {number}")
         state = after
 
 
-def validate_synthetic_slot_games(games, *, seed, opening, checkpoints):
-    """Check one synthetic swap per model and slot without verifying simulator transitions."""
+def validate_synthetic_slot_games(games, *, seed, opening, checkpoints, applied_by_run=None):
+    """Match histories to separate synthetic applied turns, without simulating play.
+
+    The fixture supplies independent records keyed by run. This checks consistency,
+    not the authenticity of either input.
+    """
+    if not isinstance(applied_by_run, dict):
+        raise ValueError("missing applied turns")
     if (type(seed) is not int or not isinstance(opening, dict) or not opening
             or not isinstance(games, list) or not isinstance(checkpoints, dict)
             or checkpoints.keys() != arm_settings().keys()
@@ -72,7 +89,9 @@ def validate_synthetic_slot_games(games, *, seed, opening, checkpoints):
                         controls=controls, status="terminal", turns=len(history))
         if digest(header) != digest(expected):
             raise ValueError(f"unmatched whole-game controls in {run}")
-        _validate_slot_history(history, run, controls, start)
+        _validate_slot_history(history, run, controls, start, applied_by_run.get(run))
+    if runs != applied_by_run.keys():
+        raise ValueError("unmatched applied runs")
     if remaining:
         raise ValueError(f"missing slot games: {sorted(remaining)}")
 

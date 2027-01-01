@@ -29,6 +29,9 @@ class SlotPlanTest(unittest.TestCase):
 
 class WholeGameSlotTest(unittest.TestCase):
     def setUp(self):
+        self.make_games()
+
+    def make_games(self, matching=False):
         from full_game_dev import digest
         from sentinel_screen import roster
 
@@ -36,6 +39,7 @@ class WholeGameSlotTest(unittest.TestCase):
         self.checkpoints = {name: digest(["fixture", name]) for name in ("A", "B", "C0")}
         sentinel = roster()
         self.games = []
+        self.applied = {}
         for model, checkpoint in self.checkpoints.items():
             for side, other in (("terran", "zerg"), ("zerg", "terran")):
                 for slot in ("enabled", "disabled"):
@@ -48,11 +52,17 @@ class WholeGameSlotTest(unittest.TestCase):
                         budget_ms=planner["identity"]["deadline_ms"],
                         proposal_sha256=checkpoint if slot == "enabled" else None)
                     history = []
+                    self.applied[run] = []
                     state = digest(self.opening)
-                    turns = 2 if slot == "enabled" else 3
+                    turns = 2 if matching or slot == "enabled" else 3
                     for number in range(1, turns + 1):
-                        after = digest([run, number])
+                        after = digest(["shared" if matching else run, number])
+                        record = dict(run_id=run, turn=number, controls=controls.copy(),
+                                      before=state, after=after, terminal=number == turns,
+                                      decision_sha256=digest(["orders", run, number]))
+                        self.applied[run].append(record)
                         history.append(dict(source="live", run_id=run, turn=number,
+                                            applied_sha256=digest(record),
                                             controls=controls.copy(), before=state, after=after,
                                             terminal=number == turns))
                         state = after
@@ -63,7 +73,8 @@ class WholeGameSlotTest(unittest.TestCase):
 
     def check(self, games):
         from proposal_r04 import validate_synthetic_slot_games
-        validate_synthetic_slot_games(games, seed=17, opening=self.opening, checkpoints=self.checkpoints)
+        validate_synthetic_slot_games(games, seed=17, opening=self.opening,
+                                      checkpoints=self.checkpoints, applied_by_run=self.applied)
 
     def test_independent_games_can_diverge_and_finish_at_different_turns(self):
         self.check(self.games[::-1])
@@ -89,12 +100,38 @@ class WholeGameSlotTest(unittest.TestCase):
             self.check(self.games)
 
     def test_independent_runs_can_match_state_for_state(self):
+        self.make_games(matching=True)
+        self.check(self.games)
+
+    def test_relabeling_identical_transitions_is_not_independent_play(self):
+        self.make_games(matching=True)
         enabled, disabled = self.games[:2]
-        disabled["turns"] = enabled["turns"]
         disabled["history"] = [
             dict(turn, run_id=disabled["run_id"], controls=disabled["controls"].copy())
             for turn in enabled["history"]]
-        self.check(self.games)
+        with self.assertRaises(ValueError):
+            self.check(self.games)
+
+    def test_applied_turns_must_match_decision_and_transition_once(self):
+        from full_game_dev import digest
+
+        enabled, disabled = self.games[:2]
+        run = disabled["run_id"]
+        records = self.applied[run]
+        original = records[1]
+        for replacement in ([], [original, original], [records[0]],
+                            [self.applied[enabled["run_id"]][1]],
+                            [dict(original, decision_sha256=self.checkpoints["A"])]):
+            self.applied[run] = records[:1] + replacement + records[2:]
+            with self.assertRaises(ValueError):
+                self.check(self.games)
+
+        # Even a matching reference cannot excuse a conflicting transition.
+        self.applied[run] = records
+        original["after"] = self.checkpoints["B"]
+        disabled["history"][1]["applied_sha256"] = digest(original)
+        with self.assertRaises(ValueError):
+            self.check(self.games)
 
     def test_requires_opening_chain_and_explicit_disabled_evidence_through_terminal(self):
         for index, field in ((0, "before"), (1, "controls"), (1, "run_id"),
