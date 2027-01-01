@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Memory = preload("res://src/simulation/hidden_memory.gd")
+const Home = preload("res://src/simulation/hidden_home.gd")
 const Fixtures = preload("res://tests/test_pure_state_opponent_response_search.gd")
 
 
@@ -87,4 +88,47 @@ static func run_all(tests: Node) -> bool:
 		tests._fail("Public deployment should advance, then reset on a new match")
 		return false
 	tests._pass("Observation-only hidden movement, coverage, reacquisition and contradictions")
+	return _test_command_timing(tests)
+
+
+static func _test_command_timing(tests: Node) -> bool:
+	var ready := _command_view(0)
+	var hidden_stun := _command_view(2)
+	var risk := Home.prepare(ready, "zerg", ready.tracks)
+	if not ready.groups[1].units.is_empty() or not ready.tracks.has(2) \
+			or ready.tracks[2].age != 1 or Vector2i(3, 0) not in ready.tracks[2].cells \
+			or risk.get("threat") != 2 or risk.get("eta") != 1:
+		tests._fail("The unseen Marine can be one move from Command after a ready sighting")
+		return false
+	if hidden_stun != ready or Home.prepare(hidden_stun, "zerg", hidden_stun.tracks) != risk:
+		tests._fail("A stun outside sight must leave the observation, memory and Command threat unchanged")
+		return false
+	tests._pass("Hidden readiness cannot change remembered Command threats")
+
+	var visible_stun := _command_view(1)
+	var delayed := Home.prepare(visible_stun, "zerg", visible_stun.tracks)
+	if not visible_stun.groups[1].units.is_empty() or not visible_stun.tracks.has(2) \
+			or visible_stun.tracks[2].cells != [Vector2i(2, 0)] \
+			or delayed.get("threat") != 2 or delayed.get("eta") != 2:
+		tests._fail("A visible one-turn stun blocks the first move and delays possible Command arrival by one turn")
+		return false
+	tests._pass("Observed stun delays the remembered Command threat by one turn")
 	return true
+
+
+static func _command_view(stun_turn: int) -> Dictionary:
+	var hydra := Fixtures._make_unit(1, "res://src/unit/definitions/hydralisk.tres", Vector2i.ZERO)
+	var marine := Fixtures._make_unit(2, "res://src/unit/definitions/marine.tres", Vector2i(2, 0))
+	var world := {
+		"hex_radius": 4, "tile_resources": {}, "command_hexes": {"zerg": [4, 0], "terran": [-4, 0]},
+		"groups": [{"name": "zerg", "units": [hydra]}, {"name": "terran", "units": [marine]}],
+	}
+	var seat := GameplayAI.new()
+	var settings := {"hidden_memory": true}
+	var stun := {"kind": "Stun", "duration": 1, "pending_first_tick": false}
+	marine.effects = [stun] if stun_turn == 1 else []
+	seat.observe(world, "command", 1, "zerg", settings)
+	# Move the observer away so even a Marine forced to stand still disappears.
+	hydra.cell = [-1, 0]
+	marine.effects = [stun] if stun_turn == 2 else []
+	return seat.observe(world, "command", 2, "zerg", settings)
