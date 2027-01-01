@@ -1,5 +1,6 @@
 """Local no-game resource admission for simulated research workers."""
 
+import re
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -41,6 +42,26 @@ class Request:
         return None
 
 
+DIAGNOSTIC = "exp-p3-266-common-reply-1"
+
+
+def diagnostic_history(event):
+    return (event.get("experiment") == DIAGNOSTIC or event.get("experiment_id") == DIAGNOSTIC
+            or any(str(event.get(k, "")).startswith(DIAGNOSTIC + ":") for k in ("attempt", "attempt_id")))
+
+
+def diagnostic_request(request, review):
+    return (request.experiment == DIAGNOSTIC
+            and request.attempt == request.experiment + ":1"
+            and not request.invalid_reason(compute_only=True) and request.seconds <= 1800
+            and type(review) is dict and set(review) == {
+                "revision", "protocol_sha256", "runner_sha256", "entry", "standards", "spec", "scientific"}
+            and all(review[k] is True for k in ("standards", "spec", "scientific"))
+            and all(type(review[k]) is str and re.fullmatch(pattern, review[k])
+                    for k, pattern in (("revision", "[a-f0-9]{40}"), ("entry", "[A-Za-z_]\\w*"),
+                                       ("protocol_sha256", "[a-f0-9]{64}"), ("runner_sha256", "[a-f0-9]{64}"))))
+
+
 def _valid_usage(row, seconds, games, failed, overrun=False):
     return (type(failed) is bool and type(seconds) is int and 0 < seconds
             and (seconds <= row["seconds"] or (failed and overrun is True))
@@ -61,12 +82,27 @@ class _Ledger:
         self.day = self.now.astimezone(PACIFIC).date().isoformat()
         self.rows = {}
         self.failures = 0
-        for event in events:
+        diagnostic_attempt = None
+        for index, event in enumerate(events):
             if event["action"] == "reserve":
                 request = Request(event["experiment"], event["attempt"], event["seconds"],
                                   event["games"], event["incremental_usd"])
                 since = datetime.fromisoformat(event["since"])
                 compute_only = event.get("compute_only") is True and "training" in event
+                if diagnostic_attempt and "failed" not in self.rows[diagnostic_attempt]:
+                    raise ValueError("invalid_accounting")
+                if "diagnostic" in event:
+                    if (any(diagnostic_history(e) for e in events[:index])
+                            or any("failed" not in row for row in self.rows.values())
+                            or set(event) != {"action", "reason", "at", "day", "since", "experiment",
+                                              "attempt", "seconds", "games", "incremental_usd",
+                                              "compute_only", "diagnostic"}):
+                        raise ValueError("invalid_accounting")
+                    diagnostic_attempt = request.attempt
+                    if ("training" in event or event.get("compute_only") is not True
+                            or not diagnostic_request(request, event["diagnostic"])):
+                        raise ValueError("invalid_accounting")
+                    compute_only = True
                 if (request.invalid_reason(compute_only=compute_only) or request.attempt in self.rows
                         or since.utcoffset() is None
                         or event["day"] != since.astimezone(PACIFIC).date().isoformat()):
@@ -162,11 +198,17 @@ class Admission:
         # Raise outside the transaction so the safety pause commits.
         raise ValueError("invalid_usage")
 
-    def _finish_locked(self, state, attempt, seconds, games, failed, settle_overrun, **details):
+    def _finish_locked(self, state, attempt, seconds, games, failed, settle_overrun, *, diagnostic_owner=False, **details):
         ledger = _Ledger(state["events"], self.clock())
         row = ledger.rows.get(attempt)
         if not row or "failed" in row:
             raise ValueError("invalid_completion")
+        # Only the supervisor may release a live diagnostic. After verified
+        # worker loss, ordinary reconciliation can charge the full expired lease.
+        if "diagnostic" in row and not diagnostic_owner and not (
+                failed is True and type(seconds) is int and seconds >= row["seconds"]
+                and ledger.now >= datetime.fromisoformat(row["since"]) + timedelta(seconds=row["seconds"])):
+            raise ValueError("active_diagnostic")
         if _valid_usage(row, seconds, games, failed, settle_overrun):
             if seconds > row["seconds"]:
                 state.pause("worker_overrun")
@@ -203,6 +245,9 @@ class Admission:
                 state.append("usage", "worker game count", attempt=attempt, games=games)
             if reason := self._blocked(state, ledger, sample, attempt):
                 return reason
+            if "diagnostic" in row and (state["mode"] != "running" or state.get("simulation")
+                                        or state.get("schedule") or row["experiment"] in state["experiments"]):
+                return "inactive_diagnostic"
             if "training" in row:
                 from research_learning import training_blocker
                 if reason := training_blocker(self.controller.root, state, row["training"], ledger):
@@ -293,6 +338,8 @@ class Admission:
         if not reason and "training" in details:
             from research_learning import training_blocker
             reason = training_blocker(self.controller.root, state, details["training"], ledger, request)
+        if not reason and any("diagnostic" in row for row in ledger.open):
+            return "concurrency"
         if not reason and reserve:
             state.append("reserve", "simulated local worker", day=ledger.day,
                          since=ledger.now.isoformat(), **asdict(request), **details)
