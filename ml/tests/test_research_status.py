@@ -56,25 +56,41 @@ class StatusTests(unittest.TestCase):
     def test_operator_context_is_scoped_to_revision_and_time(self):
         self.controller.queue(self.plan, "PRIVATE")
         dashboard = Dashboard(root=self.root)
-        data = dashboard.summary()["operations"]
-        self.assertEqual(data["retained_challengers"], "unknown")
         path = self.root / "operations.json"
+
+        def check_views(expected_context, expected_scope, expected_check_ins):
+            before = {p: p.read_bytes() for p in self.root.iterdir()}
+            result = self.status("--overview")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            overview = json.loads(result.stdout)
+            summary = dashboard.summary()
+            self.assertNotIn("PRIVATE", result.stdout)
+            self.assertNotIn("PRIVATE", json.dumps(summary))
+            self.assertEqual(before, {p: p.read_bytes() for p in self.root.iterdir()})
+            for name, view in (("overview", overview), ("dashboard", summary["operations"])):
+                with self.subTest(view=name):
+                    self.assertEqual(view["operator_context"], expected_context)
+                    self.assertEqual(view["approval_scope"], expected_scope)
+                    self.assertEqual(view["check_ins"], expected_check_ins)
+            return summary["operations"]
+
+        data = check_views("unknown", "unknown", "disabled")
+        self.assertEqual(data["retained_challengers"], "unknown")
         context = dict(version=1, observed_at=data["as_of"], integration_revision=data["integration_revision"],
                        retained_challengers=["defense-v1"], unanswered_questions=["command-defense"],
                        check_ins="paused", approval_scope="review_only", notes="PRIVATE")
         path.write_text(json.dumps(context))
-        current = dashboard.summary()["operations"]
+        current = check_views("current", "review_only", "paused")
         self.assertEqual(current["retained_challengers"], ["defense-v1"])
         self.assertEqual(current["unanswered_questions"], ["command-defense"])
-        self.assertEqual(current["approval_scope"], "review_only")
-        self.assertEqual(current["check_ins"], "paused")
-        self.assertNotIn("PRIVATE", json.dumps(current))
+        for version in (True, 1.0):
+            with self.subTest(version=version):
+                path.write_text(json.dumps(dict(context, version=version)))
+                check_views("unknown", "unknown", "unknown")
         for change in (dict(integration_revision="0"*40),
                        dict(observed_at=(datetime.now(timezone.utc)-timedelta(days=1)).isoformat())):
             path.write_text(json.dumps(dict(context, **change)))
-            stale = dashboard.summary()["operations"]
-            self.assertEqual(stale["operator_context"], "stale")
-            self.assertEqual(stale["approval_scope"], "unknown")
+            check_views("stale", "unknown", "unknown")
         path.unlink()
         path.symlink_to(self.root / "queue.json")
         self.assertEqual(dashboard.summary()["operations"]["operator_context"], "unknown")

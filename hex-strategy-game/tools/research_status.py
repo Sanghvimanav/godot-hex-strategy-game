@@ -30,7 +30,8 @@ def context(controller, sha, now):
     try:
         record = local_json(path)
         observed = datetime.fromisoformat(record["observed_at"])
-        if (record["version"] != 1 or record["check_ins"] not in ("disabled", "paused", "enabled")
+        if (type(record["version"]) is not int or record["version"] != 1
+                or record["check_ins"] not in ("disabled", "paused", "enabled")
                 or record["approval_scope"] not in ("none", "review_only", "supervised_step")):
             return unknown
         for name in ("retained_challengers", "unanswered_questions"):
