@@ -8,7 +8,8 @@ const Strength = preload("res://tools/vanguard_strength.gd")
 const CLOSE_GAP := PureStateOpponentResponseSearch.EARLY_RETURN_BONUS
 
 
-static func refine(view: Dictionary, side: String, other: String, base: Dictionary, stop: Callable) -> Dictionary:
+static func refine(view: Dictionary, side: String, other: String, base: Dictionary, stop: Callable,
+		synthetic_trace: Variant = null) -> Dictionary:
 	if not stop.is_valid() or view.get("observer_group") != side or not base.get("valid", false) \
 			or base.diagnostics.group_name != side or base.diagnostics.opponent_group_name != other \
 			or not base.settings.fixed_other_group_actions.is_empty():
@@ -67,19 +68,23 @@ static func refine(view: Dictionary, side: String, other: String, base: Dictiona
 		if reply.actions not in replies:
 			replies.append(reply.actions)
 	work.replies = replies.size()
+	if synthetic_trace != null:
+		synthetic_trace.begin(replies)
 	var best := {}
 	for rank in ranks:
 		var before := int(work.total_simulations)
 		var scores := []
 		for reply in replies:
 			var cell := _extend(view, side, other, ranked[rank].actions, reply, settings, stop, work, stage,
-					ranked[rank].get("hidden_score", 0.0))
+					ranked[rank].get("hidden_score", 0.0), synthetic_trace)
 			if cell.has("error"):
 				return {"valid": false, "error": cell.error, "diagnostics": result.diagnostics}
 			if cell.is_empty() or stop.call():
 				work.interrupted_simulations = work.total_simulations - before
 				return result
 			scores.append(cell.score)
+			if synthetic_trace != null:
+				synthetic_trace.record(rank, cell.score)
 		var row := {"rank": rank, "worst": scores.min(), "average": scores.reduce(
 				func(a, b): return a + b, 0.0) / scores.size()}
 		work.completed_rows.append(row)
@@ -93,11 +98,14 @@ static func refine(view: Dictionary, side: String, other: String, base: Dictiona
 
 
 static func _extend(view: Dictionary, side: String, other: String, own: Array, reply: Array,
-		settings: Dictionary, stop: Callable, work: Dictionary, stage: Dictionary = {}, hidden_score := 0.0) -> Dictionary:
+		settings: Dictionary, stop: Callable, work: Dictionary, stage: Dictionary = {}, hidden_score := 0.0,
+		synthetic_trace: Variant = null) -> Dictionary:
 	if stop.call():
 		return {}
 	var sim := PureStateSimulator.simulate_turn(view, {side: own, other: reply})
 	var next: Dictionary = sim.next_state
+	if synthetic_trace != null:
+		synthetic_trace.observe_successor(next)
 	work.total_simulations += 1
 	var leaf := PureStateEvaluator.evaluate_breakdown(next, side)
 	if leaf.terminal != 0 or leaf.draw or leaf.termination_reason != "":
