@@ -6,6 +6,7 @@ const TurnExecutionCore = preload("res://src/battle/turn_execution_core.gd")
 
 static func run_all(tests: Node) -> bool:
 	var ok := true
+	ok = _test_shared_command_arrival(tests) and ok
 	ok = _test_rollout_seats(tests) and ok
 	ok = _test_rollout_reaches_terminal_collapse_without_mutation(tests) and ok
 	ok = _test_rollout_reports_turn_limit_deterministically(tests) and ok
@@ -280,4 +281,54 @@ static func _test_rollout_seats(tests: Node) -> bool:
 			tests._fail("Arena must plan from the same observations as the live %s seat" % side)
 			return false
 	tests._pass("Arena seats plan independently before authoritative resolution")
+	return true
+
+
+static func _test_shared_command_arrival(tests: Node) -> bool:
+	for reversed in [false, true]:
+		for stays in [true, false]:
+			var world := _distant_scout_vs_zergling_state()
+			world.command_hexes = {"terran": [5, 0], "zerg": [-5, 0]}
+			world.groups[1].units[0].cell = [3, 0]
+			var marine := "res://src/unit/definitions/marine.tres"
+			var attackers := [
+				_make_unit(1, marine, Vector2i(-4, 0)),
+				_make_unit(3, marine, Vector2i(-4, -1)),
+			]
+			var arrivals := [
+				{"unit_id": 1, "action_key": "move_short", "path": [[-5, 0]], "end_point": [-5, 0]},
+				{"unit_id": 3, "action_key": "move_short", "path": [[-5, 0]], "end_point": [-5, 0]},
+			]
+			var follow_up := [
+				{"unit_id": 1, "action_key": "move_short", "path": [[-4, 0]], "end_point": [-4, 0]},
+				{"unit_id": 3, "action_key": "move_short", "path": [[-4, -1]], "end_point": [-4, -1]},
+			]
+			if stays:
+				follow_up.pop_back()
+			if reversed:
+				attackers.reverse()
+				arrivals.reverse()
+				follow_up.reverse()
+			world.groups[0].units = attackers
+			var result := PureStateGameRollout.replay_turns(world, "terran", "zerg", [
+				{"terran": arrivals, "zerg": []},
+				{"terran": follow_up, "zerg": []},
+			])
+			var context := "reversed=%s, higher ID stays=%s" % [reversed, stays]
+			if not result.valid or result.history.size() != 2 or result.turns_played != 2:
+				tests._fail("Expected two valid Command turns: " + context)
+				return false
+			var first: Dictionary = result.history[0]
+			var second: Dictionary = result.history[1]
+			if first.command_hex_occupants_after.terran != [1, 3] or first.command_hex_capture_completed.terran:
+				tests._fail("Both Marines must arrive alive without capturing: " + context)
+				return false
+			if second.command_hex_occupants_after.terran != ([3] if stays else []) \
+					or second.command_hex_capture_completed.terran != stays \
+					or result.status != ("terminal" if stays else "playing") \
+					or result.winner != ("terran" if stays else "") \
+					or result.termination_reason != ("command_hex_capture" if stays else ""):
+				tests._fail("Only a continuing Marine completes the Command hold: " + context)
+				return false
+	tests._pass("Shared Command arrival requires a continuing occupant in either order")
 	return true
