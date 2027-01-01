@@ -59,7 +59,8 @@ func plan_turn(
 
 
 ## Keep the seat's observation history and only refine completed root plans.
-static func refine_vanguard(base: Dictionary, side: String, other: String, started: int, cancelled := Callable(), replay_poll := -1) -> Dictionary:
+static func refine_vanguard(base: Dictionary, side: String, other: String, started: int,
+		cancelled := Callable(), replay_poll := -1, synthetic_trace: Variant = null) -> Dictionary:
 	const Depth = preload("res://tools/vanguard_depth.gd")
 	const Strength = preload("res://tools/vanguard_strength.gd")
 	var polls := [0]
@@ -70,7 +71,8 @@ static func refine_vanguard(base: Dictionary, side: String, other: String, start
 			return replay_poll > 0 and polls[0] >= replay_poll
 		return Time.get_ticks_usec() - started >= Strength.LIMIT_US - Strength.RESERVE_US \
 			or (cancelled.is_valid() and cancelled.call())
-	var refined := Depth.refine(base.observation, side, other, base, stop)
+	var refined := Depth.refine(base.observation, side, other, base, stop,
+			synthetic_trace if replay_poll >= 0 else null)
 	if not refined.valid:
 		return refined
 	var d: Dictionary = base.diagnostics

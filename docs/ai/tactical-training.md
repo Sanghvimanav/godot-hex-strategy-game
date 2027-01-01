@@ -93,6 +93,43 @@ Run the synthetic checks after importing Godot.
 GODOT=godot python3.11 -m unittest -v ml.tests.test_tactical_training
 ```
 
+### Private synthetic refinement evidence v1
+
+The registered Godot suite `tests/test_vanguard_depth.gd` shows how to opt
+in for a synthetic decision. Pass one fresh collector from
+`tools/refinement_evidence.gd` to both `Targets._repeat` and
+`Targets.capture` in `tools/tactical_targets.gd`. Use a fixed seed
+and poll, with zero meaning uninterrupted replay. For verification, pass
+the saved JSON row and a **new** collector to `capture` with the independently
+observed seat and settings. Omit the collector to disable capture.
+The synthetic caller checks the same five-second limit for each decision
+and replay with capture on or off. A timeout fails the check, even for an
+expected rejection. The replay itself stops at the recorded poll.
+Only the synthetic fixture opts in. Keep it out of live planning, training
+exports, inference, inspection and public reports.
+
+`refinement_evidence[side]` is independent of proposal v1. It binds the seat
+and turn to the typed observation hash, JSON-normalized work and proposal.
+For a complete comparison, `reply_ids` lists canonical hashes of modeled
+orders in their common column order. Each row gives the root rank. Each
+cell stores the hash of the first simultaneous successor and the final
+score including any follow-up adjustments. Decode the lossless binary64
+score with `cell.score_f64.hex_decode().decode_double(0)`. Take the minimum
+and arithmetic mean in column order, then compare at proposal JSON precision.
+Equal summaries can conceal different responses or successors. Keep the
+original selected rank on a tie.
+
+Replay checks the whole diagnostic against the repeated search. A missing
+required record or any mismatch fails verification. Read `status` only
+after verification. Legacy rows without the field and rest or root-only
+decisions have unavailable cells. A deadline withholds the entire matrix
+even when some proposal summaries survived. A no-contest has no matrix.
+These records cannot recover historical cells, reveal the opponent's
+intended order or certify original wall-clock timing.
+
+Stop on a replay difference, information leak, extra simulation or deadline
+violation. Disable capture and revert the reader and writer together.
+
 ## Shared proposal checkpoint (#208)
 
 The first learner is a conditional linear model shared across factions. Each
