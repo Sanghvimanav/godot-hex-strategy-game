@@ -1,15 +1,80 @@
 """Synthetic matched proposal-slot ablation. Never schedule measured games."""
 import hashlib
+from itertools import product
 import json
 from pathlib import Path
+import re
 
 from proposal_budget import Deadline
-from full_game_dev import digest
+from full_game_dev import FACTIONS, digest
 from proposal_comparison import rehearse, team_digest, verify_pair
 from proposal_dry_run import planned, validate
 from proposal_parity import check
 from proposal_r02 import paired_probes, validate_probes
 from proposal_r03 import arm_settings, fit_arms
+from sentinel_screen import roster
+
+
+def _validate_slot_history(history, run, controls, start):
+    state = start
+    for number, turn in enumerate(history, 1):
+        after = turn.get("after") if isinstance(turn, dict) else None
+        if not isinstance(after, str) or not re.fullmatch("[0-9a-f]{64}", after):
+            raise ValueError("missing synthetic state digest")
+        # Exact rows exclude embedded decision replays, including turn["control"].
+        expected = dict(source="live", run_id=run, turn=number, controls=controls,
+                        before=state, after=after, terminal=number == len(history))
+        if digest(turn) != digest(expected):
+            raise ValueError(f"mixed or inconsistent evidence in {run} turn {number}")
+        state = after
+
+
+def validate_synthetic_slot_games(games, *, seed, opening, checkpoints):
+    """Check one synthetic swap per model and slot without verifying simulator transitions."""
+    if (type(seed) is not int or not isinstance(opening, dict) or not opening
+            or not isinstance(games, list) or not isinstance(checkpoints, dict)
+            or checkpoints.keys() != arm_settings().keys()
+            or any(not isinstance(v, str) or not re.fullmatch("[0-9a-f]{64}", v)
+                   for v in checkpoints.values())
+            or len(set(checkpoints.values())) != len(checkpoints)):
+        raise ValueError("invalid synthetic opening, games or checkpoint identities")
+
+    start = digest(opening)
+    sentinel = roster()
+    remaining = set(product(checkpoints, FACTIONS, ("enabled", "disabled")))
+    runs = set()
+    for game in games:
+        if not isinstance(game, dict):
+            raise ValueError("expected synthetic game")
+        key = (game.get("model"), game.get("challenger_group"), game.get("slot"))
+        if not all(isinstance(part, str) for part in key) or key not in remaining:
+            raise ValueError("unexpected or duplicate slot game")
+        remaining.remove(key)
+        model, side, slot = key
+        run = game.get("run_id")
+        if not isinstance(run, str) or not run.strip() or run in runs:
+            raise ValueError("missing or reused game identity")
+        runs.add(run)
+
+        other, = (faction for faction in FACTIONS if faction != side)
+        planner = sentinel[side]["vanguard_sentinel"]
+        controls = dict(model=model, slot=slot, challenger_group=side, champion_group=other,
+                        checkpoint_sha256=checkpoints[model], planner_sha256=digest(planner),
+                        opponent_sha256=digest(sentinel[other]["vanguard_sentinel"]),
+                        budget_ms=planner["identity"]["deadline_ms"],
+                        proposal_sha256=checkpoints[model] if slot == "enabled" else None)
+        header = game.copy()
+        history = header.pop("history", None)
+        if not isinstance(history, list) or not history:
+            raise ValueError("missing game history")
+        expected = dict(source="synthetic_live_game", run_id=run, model=model,
+                        challenger_group=side, slot=slot, seed=seed, opening_sha256=start,
+                        controls=controls, status="terminal", turns=len(history))
+        if digest(header) != digest(expected):
+            raise ValueError(f"unmatched whole-game controls in {run}")
+        _validate_slot_history(history, run, controls, start)
+    if remaining:
+        raise ValueError(f"missing slot games: {sorted(remaining)}")
 
 
 def r04_plan():
